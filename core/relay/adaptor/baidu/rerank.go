@@ -13,7 +13,7 @@ import (
 )
 
 type RerankResponse struct {
-	Error *Error               `json:"error"`
+	*Error
 	Usage relaymodel.ChatUsage `json:"usage"`
 }
 
