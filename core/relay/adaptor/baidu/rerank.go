@@ -46,7 +46,7 @@ func RerankHandler(
 		)
 	}
 
-	if reRankResp.Error != nil && reRankResp.Error.ErrorCode != 0 {
+	if reRankResp.Error != nil && reRankResp.ErrorCode != 0 {
 		return adaptor.DoResponseResult{}, ErrorHandler(reRankResp.Error)
 	}
 

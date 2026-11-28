@@ -28,7 +28,7 @@ func TestHandlers_RootError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
-			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 			resp := &http.Response{
 				StatusCode: http.StatusOK,
