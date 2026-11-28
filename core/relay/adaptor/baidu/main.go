@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/bytedance/sonic"
 	"github.com/gin-gonic/gin"
@@ -43,6 +44,18 @@ func ConvertRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, 
 	}
 
 	request.Model = meta.ActualModel
+
+	// Wenxin only accepts string content, so flatten arrays of content parts.
+	for i, message := range request.Messages {
+		if _, ok := message.Content.([]any); !ok {
+			continue
+		}
+
+		// StringContent would prefer ReasoningContent, so clear it on the copy.
+		message.ReasoningContent = ""
+		request.Messages[i].Content = strings.TrimSuffix(message.StringContent(), "\n")
+	}
+
 	baiduRequest := ChatRequest{
 		Messages:        request.Messages,
 		Temperature:     request.Temperature,
