@@ -934,12 +934,13 @@ func buildContents(
 		case message.Role == "tool" && message.ToolCallID != "":
 			appendToolResponse(&content, message, toolCallMap)
 		case message.Role == relaymodel.RoleSystem:
-			systemContent = &relaymodel.GeminiChatContent{
-				Role: relaymodel.RoleUser,
-				Parts: []*relaymodel.GeminiPart{{
-					Text: message.StringContent(),
-				}},
+			if systemContent == nil {
+				systemContent = &relaymodel.GeminiChatContent{Role: relaymodel.RoleUser}
 			}
+
+			systemContent.Parts = append(systemContent.Parts, &relaymodel.GeminiPart{
+				Text: message.StringContent(),
+			})
 
 			continue
 		default:
