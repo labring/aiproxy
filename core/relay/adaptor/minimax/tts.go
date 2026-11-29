@@ -120,7 +120,8 @@ func patchTTSVoice(node *ast.Node) error {
 		}
 	}
 
-	if speed, ok := floatFromTTSNode(node.Get("speed")); ok && !math.IsNaN(speed) && !math.IsInf(speed, 0) {
+	speed, ok := floatFromTTSNode(node.Get("speed"))
+	if ok && !math.IsNaN(speed) && !math.IsInf(speed, 0) {
 		if _, err := voiceSetting.Set(
 			"speed",
 			ast.NewNumber(strconv.FormatFloat(speed, 'f', -1, 64)),

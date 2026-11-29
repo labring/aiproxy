@@ -29,7 +29,9 @@ func TestConvertTTSRequestFractionalSpeed(t *testing.T) {
 				t.Context(),
 				http.MethodPost,
 				"/v1/audio/speech",
-				strings.NewReader(`{"input":"Hello","voice":"male-qn-qingse","speed":`+tc.speed+`}`),
+				strings.NewReader(
+					`{"input":"Hello","voice":"male-qn-qingse","speed":`+tc.speed+`}`,
+				),
 			)
 			req.Header.Set("Content-Type", "application/json")
 
