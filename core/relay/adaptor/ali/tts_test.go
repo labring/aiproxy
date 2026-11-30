@@ -35,7 +35,9 @@ func TestConvertTTSRequestRate(t *testing.T) {
 				t.Context(),
 				http.MethodPost,
 				"/v1/audio/speech",
-				strings.NewReader(`{"model":"cosyvoice-v2","input":"hello","voice":"longxiaochun"`+tt.speedJSON+`}`),
+				strings.NewReader(
+					`{"model":"cosyvoice-v2","input":"hello","voice":"longxiaochun"`+tt.speedJSON+`}`,
+				),
 			)
 			req.Header.Set("Content-Type", "application/json")
 
