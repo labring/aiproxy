@@ -395,11 +395,7 @@ func EmbeddingHandler(
 	}
 
 	if ollamaResponse.Error != "" {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
-			ollamaResponse.Error,
-			relaymodel.ErrorTypeUpstream,
-			resp.StatusCode,
-		)
+		return adaptor.DoResponseResult{}, responseError(ollamaResponse.Error)
 	}
 
 	fullTextResponse := embeddingResponseOllama2OpenAI(meta, &ollamaResponse)

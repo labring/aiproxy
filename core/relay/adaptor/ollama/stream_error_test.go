@@ -9,13 +9,18 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/model"
+	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/ollama"
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func runOllamaHandler(t *testing.T, stream bool, body string) (*httptest.ResponseRecorder, error) {
+func runOllamaHandler(
+	t *testing.T,
+	stream bool,
+	body string,
+) (*httptest.ResponseRecorder, adaptor.Error) {
 	t.Helper()
 
 	gin.SetMode(gin.TestMode)
@@ -55,9 +60,36 @@ func TestHandlersReturnUpstreamErrorBody(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "model runner stopped")
+			assert.Equal(t, http.StatusBadGateway, err.StatusCode())
 			assert.Empty(t, recorder.Body.String())
 		})
 	}
+}
+
+func TestEmbeddingHandlerReturnsUpstreamErrorBody(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+
+	m := meta.NewMeta(
+		&model.Channel{Type: model.ChannelTypeOllama},
+		0,
+		"llama3",
+		model.ModelConfig{},
+	)
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(`{"error":"model runner stopped"}`)),
+	}
+
+	_, relayErr := ollama.EmbeddingHandler(m, c, resp)
+
+	require.Error(t, relayErr)
+	assert.Contains(t, relayErr.Error(), "model runner stopped")
+	assert.Equal(t, http.StatusBadGateway, relayErr.StatusCode())
+	assert.Empty(t, recorder.Body.String())
 }
 
 func TestStreamHandlerStopsOnMidStreamError(t *testing.T) {
