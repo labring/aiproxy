@@ -188,14 +188,43 @@ func TestClaudeStreamHandler(t *testing.T) {
 			_, err := gemini.ClaudeStreamHandler(meta, c, httpResp)
 			convey.So(err, convey.ShouldBeNil)
 
-			// Check response body for signature
-			body := w.Body.String()
-			convey.So(body, convey.ShouldContainSubstring, `"type":"thinking"`)
-			convey.So(
-				body,
-				convey.ShouldContainSubstring,
-				`"signature":"signature_stream_123"`,
-			)
+			var events []relaymodel.ClaudeStreamResponse
+
+			for _, line := range strings.Split(w.Body.String(), "\n") {
+				data, ok := strings.CutPrefix(line, "data: ")
+				if !ok {
+					continue
+				}
+
+				var event relaymodel.ClaudeStreamResponse
+
+				convey.So(json.Unmarshal([]byte(data), &event), convey.ShouldBeNil)
+
+				if event.Type == relaymodel.ClaudeStreamTypeContentBlockDelta ||
+					event.Type == relaymodel.ClaudeStreamTypeContentBlockStop {
+					events = append(events, event)
+				}
+			}
+
+			convey.So(events, convey.ShouldResemble, []relaymodel.ClaudeStreamResponse{
+				{
+					Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
+					Index: 0,
+					Delta: &relaymodel.ClaudeDelta{
+						Type:     "thinking_delta",
+						Thinking: "Thinking process...",
+					},
+				},
+				{
+					Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
+					Index: 0,
+					Delta: &relaymodel.ClaudeDelta{
+						Type:      "signature_delta",
+						Signature: "signature_stream_123",
+					},
+				},
+				{Type: relaymodel.ClaudeStreamTypeContentBlockStop, Index: 0},
+			})
 		})
 	})
 }
