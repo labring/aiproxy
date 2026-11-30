@@ -408,7 +408,7 @@ func (s *chatCompletionStreamState) handleFunctionCallArgumentsDelta(
 func (s *chatCompletionStreamState) handleResponseCompleted(
 	event *relaymodel.ResponseStreamEvent,
 ) *relaymodel.ChatCompletionsStreamResponse {
-	if event.Response == nil || event.Response.Usage == nil {
+	if event.Response == nil {
 		return nil
 	}
 
@@ -416,7 +416,11 @@ func (s *chatCompletionStreamState) handleResponseCompleted(
 		s.serviceTier = event.Response.ServiceTier
 	}
 
-	chatUsage := event.Response.Usage.ToChatUsage()
+	var chatUsage *relaymodel.ChatUsage
+	if event.Response.Usage != nil {
+		usage := event.Response.Usage.ToChatUsage()
+		chatUsage = &usage
+	}
 
 	finishReason := responseToChatFinishReason(event.Response)
 	if finishReason == relaymodel.FinishReasonStop && s.hasToolCall {
@@ -434,7 +438,7 @@ func (s *chatCompletionStreamState) handleResponseCompleted(
 				FinishReason: finishReason,
 			},
 		},
-		Usage:       &chatUsage,
+		Usage:       chatUsage,
 		Moderation:  event.Response.Moderation,
 		ServiceTier: s.serviceTier,
 		Obfuscation: event.Obfuscation,

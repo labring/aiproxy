@@ -1375,7 +1375,7 @@ func (s *claudeStreamState) handleOutputItemDone(event *relaymodel.ResponseStrea
 
 // handleResponseCompleted handles response.completed/incomplete/done event for Claude
 func (s *claudeStreamState) handleResponseCompleted(event *relaymodel.ResponseStreamEvent) {
-	if event.Response == nil || event.Response.Usage == nil {
+	if event.Response == nil {
 		return
 	}
 
@@ -1384,14 +1384,19 @@ func (s *claudeStreamState) handleResponseCompleted(event *relaymodel.ResponseSt
 		event.Response,
 		s.sawToolUse || responsesOutputHasFunctionCall(event.Response.Output),
 	)
-	claudeUsage := event.Response.Usage.ToClaudeUsage()
-	_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{
+
+	messageDelta := relaymodel.ClaudeStreamResponse{
 		Type: relaymodel.ClaudeStreamTypeMessageDelta,
 		Delta: &relaymodel.ClaudeDelta{
 			StopReason: &stopReason,
 		},
-		Usage: claudeUsage.ToStreamUsage(),
-	})
+	}
+	if event.Response.Usage != nil {
+		claudeUsage := event.Response.Usage.ToClaudeUsage()
+		messageDelta.Usage = claudeUsage.ToStreamUsage()
+	}
+
+	_ = render.ClaudeObjectData(s.c, messageDelta)
 
 	// Send message_stop
 	_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{

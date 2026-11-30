@@ -1342,17 +1342,14 @@ func (s *geminiStreamState) handleFunctionCallArgumentsDone(
 	return true
 }
 
-// handleResponseCompleted handles response.completed/done event for Gemini
+// handleResponseCompleted handles response.completed/incomplete/done event for Gemini
 func (s *geminiStreamState) handleResponseCompleted(event *relaymodel.ResponseStreamEvent) bool {
-	if event.Response == nil || event.Response.Usage == nil {
+	if event.Response == nil {
 		return false
 	}
 
-	// Send final response with usage
-	geminiUsage := event.Response.Usage.ToGeminiUsage()
 	geminiResp := relaymodel.GeminiChatResponse{
-		ModelVersion:  responseModelName(s.meta),
-		UsageMetadata: &geminiUsage,
+		ModelVersion: responseModelName(s.meta),
 		Candidates: []*relaymodel.GeminiChatCandidate{
 			{
 				Index:        0,
@@ -1363,6 +1360,11 @@ func (s *geminiStreamState) handleResponseCompleted(event *relaymodel.ResponseSt
 				},
 			},
 		},
+	}
+
+	if event.Response.Usage != nil {
+		geminiUsage := event.Response.Usage.ToGeminiUsage()
+		geminiResp.UsageMetadata = &geminiUsage
 	}
 
 	_ = render.GeminiObjectData(s.c, geminiResp)
