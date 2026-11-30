@@ -114,12 +114,12 @@ func embeddingResponse2OpenAI(
 			PromptTokens: int64(meta.RequestUsage.InputTokens),
 		},
 	}
-	for _, item := range response.Embeddings {
+	for i, item := range response.Embeddings {
 		openAIEmbeddingResponse.Data = append(
 			openAIEmbeddingResponse.Data,
 			&relaymodel.EmbeddingResponseItem{
 				Object:    `embedding`,
-				Index:     0,
+				Index:     i,
 				Embedding: item.Values,
 			},
 		)
