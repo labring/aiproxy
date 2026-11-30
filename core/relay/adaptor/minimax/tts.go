@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -119,10 +120,11 @@ func patchTTSVoice(node *ast.Node) error {
 		}
 	}
 
-	if speed, ok := floatFromTTSNode(node.Get("speed")); ok {
+	speed, ok := floatFromTTSNode(node.Get("speed"))
+	if ok && !math.IsNaN(speed) && !math.IsInf(speed, 0) {
 		if _, err := voiceSetting.Set(
 			"speed",
-			ast.NewNumber(strconv.Itoa(int(speed))),
+			ast.NewNumber(strconv.FormatFloat(speed, 'f', -1, 64)),
 		); err != nil {
 			return err
 		}
