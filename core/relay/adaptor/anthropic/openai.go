@@ -614,6 +614,7 @@ func OpenAIStreamHandler(
 	var (
 		usage      *relaymodel.ChatUsage
 		writed     bool
+		failed     bool
 		upstreamID string
 	)
 
@@ -634,7 +635,17 @@ func OpenAIStreamHandler(
 		if err != nil {
 			if writed {
 				log.Errorf("response error: %+v", err)
-				continue
+
+				if !isStreamErrorEvent(data) {
+					continue
+				}
+
+				// the upstream failed mid-stream: pass the error on
+				// instead of ending the stream as a success
+				_ = render.OpenaiObjectData(c, err)
+				failed = true
+
+				break
 			}
 
 			if usage == nil {
@@ -699,22 +710,32 @@ func OpenAIStreamHandler(
 				m.OriginModel,
 			),
 		}
-		_ = render.OpenaiObjectData(c, &relaymodel.ChatCompletionsStreamResponse{
-			ID:      openai.ChatCompletionID(),
-			Model:   m.OriginModel,
-			Object:  relaymodel.ChatCompletionChunkObject,
-			Created: time.Now().Unix(),
-			Choices: []*relaymodel.ChatCompletionsStreamResponseChoice{},
-			Usage:   usage,
-		})
+
+		if !failed {
+			_ = render.OpenaiObjectData(c, &relaymodel.ChatCompletionsStreamResponse{
+				ID:      openai.ChatCompletionID(),
+				Model:   m.OriginModel,
+				Object:  relaymodel.ChatCompletionChunkObject,
+				Created: time.Now().Unix(),
+				Choices: []*relaymodel.ChatCompletionsStreamResponseChoice{},
+				Usage:   usage,
+			})
+		}
 	}
 
-	render.OpenaiDone(c)
+	if !failed {
+		render.OpenaiDone(c)
+	}
 
 	return adaptor.DoResponseResult{
 		Usage:      usage.ToModelUsage(),
 		UpstreamID: upstreamID,
 	}, nil
+}
+
+func isStreamErrorEvent(data []byte) bool {
+	var event relaymodel.ClaudeStreamResponse
+	return sonic.Unmarshal(data, &event) == nil && event.Type == "error"
 }
 
 func OpenAIHandler(
