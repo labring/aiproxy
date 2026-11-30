@@ -31,14 +31,19 @@ func TestConvertRequestPreservesSystemMessages(t *testing.T) {
 		"gemini-2.5-flash",
 		model.ModelConfig{},
 	)
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{
+	req := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/chat/completions",
+		strings.NewReader(`{
 		"model": "gemini-2.5-flash",
 		"messages": [
 			{"role": "system", "content": "Answer in Spanish."},
 			{"role": "user", "content": "Say hello."},
 			{"role": "system", "content": "Keep it brief."}
 		]
-	}`))
+	}`),
+	)
 
 	result, err := gemini.ConvertRequest(requestMeta, req)
 	require.NoError(t, err)
