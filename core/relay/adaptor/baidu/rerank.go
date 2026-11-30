@@ -1,7 +1,9 @@
 package baidu
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/bytedance/sonic"
@@ -74,7 +76,25 @@ func RerankHandler(
 		},
 	}
 	respMap["result"] = respMap["results"]
-	delete(respMap, "results")
+
+	if results, ok := respMap["results"].([]any); ok {
+		normalized := slices.Clone(results)
+
+		for i, result := range results {
+			entry, ok := result.(map[string]any)
+			if !ok {
+				continue
+			}
+
+			if document, ok := entry["document"].(string); ok {
+				item := maps.Clone(entry)
+				item["document"] = relaymodel.Document{Text: document}
+				normalized[i] = item
+			}
+		}
+
+		respMap["results"] = normalized
+	}
 
 	jsonData, err := sonic.Marshal(respMap)
 	if err != nil {
