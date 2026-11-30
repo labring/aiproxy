@@ -106,3 +106,43 @@ func TestConvertRequestStop(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertRequestArrayContent(t *testing.T) {
+	body := `{"messages":[
+		{"role":"system","content":[{"type":"text","text":"be helpful"}]},
+		{"role":"user","content":[{"type":"text","text":"hello"},{"type":"text","text":"world"}]},
+		{"role":"assistant","reasoning_content":"thinking","content":[{"type":"text","text":"hi"}]},
+		{"role":"user","content":"bye\n"}
+	]}`
+
+	req := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/",
+		strings.NewReader(body),
+	)
+
+	result, err := ConvertRequest(&meta.Meta{ActualModel: "ernie"}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got ChatRequest
+	if err := json.NewDecoder(result.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []relaymodel.Message{
+		{Role: "user", Content: "hello\nworld"},
+		{Role: "assistant", ReasoningContent: "thinking", Content: "hi"},
+		{Role: "user", Content: "bye\n"},
+	}
+
+	if got.System != "be helpful" {
+		t.Errorf("system = %q, want %q", got.System, "be helpful")
+	}
+
+	if !reflect.DeepEqual(got.Messages, want) {
+		t.Errorf("messages = %#v, want %#v", got.Messages, want)
+	}
+}
