@@ -20,7 +20,6 @@ import (
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/labring/aiproxy/core/relay/render"
-	"github.com/labring/aiproxy/core/relay/utils"
 )
 
 type TTSMessage struct {
@@ -99,8 +98,8 @@ var ttsSupportedFormat = map[string]struct{}{
 }
 
 func ConvertTTSRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, error) {
-	request, err := utils.UnmarshalTTSRequest(req)
-	if err != nil {
+	request := relaymodel.TextToSpeechRequest{Speed: 1.0}
+	if err := common.UnmarshalRequestReusable(req, &request); err != nil {
 		return adaptor.ConvertResult{}, err
 	}
 
