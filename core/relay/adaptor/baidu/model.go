@@ -15,8 +15,8 @@ type ErrorResponse struct {
 }
 
 type ChatResponse struct {
-	Usage            *model.ChatUsage `json:"usage"`
-	*Error           `json:"error"`
+	Usage *model.ChatUsage `json:"usage"`
+	*Error
 	ID               string `json:"id"`
 	Object           string `json:"object"`
 	Result           string `json:"result"`
