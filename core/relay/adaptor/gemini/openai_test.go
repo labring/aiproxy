@@ -22,6 +22,44 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestConvertRequestPreservesSystemMessages(t *testing.T) {
+	t.Parallel()
+
+	requestMeta := meta.NewMeta(
+		&model.Channel{Type: model.ChannelTypeGoogleGemini},
+		mode.Gemini,
+		"gemini-2.5-flash",
+		model.ModelConfig{},
+	)
+	req := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/chat/completions",
+		strings.NewReader(`{
+		"model": "gemini-2.5-flash",
+		"messages": [
+			{"role": "system", "content": "Answer in Spanish."},
+			{"role": "user", "content": "Say hello."},
+			{"role": "system", "content": "Keep it brief."}
+		]
+	}`),
+	)
+
+	result, err := gemini.ConvertRequest(requestMeta, req)
+	require.NoError(t, err)
+
+	var converted relaymodel.GeminiChatRequest
+	require.NoError(t, json.NewDecoder(result.Body).Decode(&converted))
+	require.NotNil(t, converted.SystemInstruction)
+	assert.Equal(t, []*relaymodel.GeminiPart{
+		{Text: "Answer in Spanish."},
+		{Text: "Keep it brief."},
+	}, converted.SystemInstruction.Parts)
+	require.Len(t, converted.Contents, 1)
+	assert.Equal(t, relaymodel.RoleUser, converted.Contents[0].Role)
+	assert.Equal(t, []*relaymodel.GeminiPart{{Text: "Say hello."}}, converted.Contents[0].Parts)
+}
+
 func TestConvertRequest_JsonObject(t *testing.T) {
 	// Setup metadata
 	channel := &model.Channel{
