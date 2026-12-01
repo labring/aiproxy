@@ -144,86 +144,120 @@ func TestClaudeHandler(t *testing.T) {
 	})
 }
 
+// runClaudeStreamHandler converts a Gemini stream of parts to the Anthropic
+// format and returns its content block delta and stop events.
+func runClaudeStreamHandler(
+	t *testing.T,
+	parts []*relaymodel.GeminiPart,
+) []relaymodel.ClaudeStreamResponse {
+	t.Helper()
+
+	response := &relaymodel.GeminiChatResponse{
+		Candidates: []*relaymodel.GeminiChatCandidate{
+			{
+				Content: relaymodel.GeminiChatContent{Parts: parts},
+			},
+		},
+	}
+
+	respData, err := json.Marshal(response)
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+
+	_, relayErr := gemini.ClaudeStreamHandler(
+		&meta.Meta{OriginModel: "claude-3-5-sonnet-20240620"},
+		c,
+		&http.Response{
+			StatusCode: http.StatusOK,
+			Body: io.NopCloser(bytes.NewReader(
+				[]byte("data: " + string(respData) + "\n\ndata: [DONE]\n\n"),
+			)),
+		},
+	)
+	require.Nil(t, relayErr)
+
+	var events []relaymodel.ClaudeStreamResponse
+
+	for line := range strings.SplitSeq(w.Body.String(), "\n") {
+		data, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+
+		var event relaymodel.ClaudeStreamResponse
+
+		require.NoError(t, json.Unmarshal([]byte(data), &event))
+
+		if event.Type == relaymodel.ClaudeStreamTypeContentBlockDelta ||
+			event.Type == relaymodel.ClaudeStreamTypeContentBlockStop {
+			events = append(events, event)
+		}
+	}
+
+	return events
+}
+
 func TestClaudeStreamHandler(t *testing.T) {
+	thinkingDelta := relaymodel.ClaudeStreamResponse{
+		Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
+		Index: 0,
+		Delta: &relaymodel.ClaudeDelta{
+			Type:     relaymodel.ClaudeDeltaTypeThinkingDelta,
+			Thinking: "Thinking process...",
+		},
+	}
+	thinkingSignature := relaymodel.ClaudeStreamResponse{
+		Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
+		Index: 0,
+		Delta: &relaymodel.ClaudeDelta{
+			Type:      "signature_delta",
+			Signature: "signature_stream_123",
+		},
+	}
+	thinkingStop := relaymodel.ClaudeStreamResponse{
+		Type:  relaymodel.ClaudeStreamTypeContentBlockStop,
+		Index: 0,
+	}
+
 	convey.Convey("ClaudeStreamHandler", t, func() {
 		convey.Convey("should handle thinking with signature in stream", func() {
-			meta := &meta.Meta{
-				OriginModel: "claude-3-5-sonnet-20240620",
-			}
-
-			// Prepare SSE stream response
-			response := &relaymodel.GeminiChatResponse{
-				Candidates: []*relaymodel.GeminiChatCandidate{
-					{
-						Content: relaymodel.GeminiChatContent{
-							Parts: []*relaymodel.GeminiPart{
-								{
-									Text:             "Thinking process...",
-									Thought:          true,
-									ThoughtSignature: "signature_stream_123",
-								},
-							},
-						},
-					},
+			events := runClaudeStreamHandler(t, []*relaymodel.GeminiPart{
+				{
+					Text:             "Thinking process...",
+					Thought:          true,
+					ThoughtSignature: "signature_stream_123",
 				},
-			}
-
-			respData, _ := json.Marshal(response)
-			streamBody := "data: " + string(respData) + "\n\n" + "data: [DONE]\n\n"
-
-			httpResp := &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(bytes.NewReader([]byte(streamBody))),
-			}
-
-			w := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(w)
-			c.Request, _ = http.NewRequestWithContext(
-				context.Background(),
-				http.MethodPost,
-				"/",
-				nil,
-			)
-
-			_, err := gemini.ClaudeStreamHandler(meta, c, httpResp)
-			convey.So(err, convey.ShouldBeNil)
-
-			var events []relaymodel.ClaudeStreamResponse
-
-			for line := range strings.SplitSeq(w.Body.String(), "\n") {
-				data, ok := strings.CutPrefix(line, "data: ")
-				if !ok {
-					continue
-				}
-
-				var event relaymodel.ClaudeStreamResponse
-
-				convey.So(json.Unmarshal([]byte(data), &event), convey.ShouldBeNil)
-
-				if event.Type == relaymodel.ClaudeStreamTypeContentBlockDelta ||
-					event.Type == relaymodel.ClaudeStreamTypeContentBlockStop {
-					events = append(events, event)
-				}
-			}
+			})
 
 			convey.So(events, convey.ShouldResemble, []relaymodel.ClaudeStreamResponse{
+				thinkingDelta, thinkingSignature, thinkingStop,
+			})
+		})
+
+		convey.Convey("should close the thinking block with its signature first", func() {
+			events := runClaudeStreamHandler(t, []*relaymodel.GeminiPart{
+				{
+					Text:             "Thinking process...",
+					Thought:          true,
+					ThoughtSignature: "signature_stream_123",
+				},
+				{Text: "Final answer"},
+			})
+
+			convey.So(events, convey.ShouldResemble, []relaymodel.ClaudeStreamResponse{
+				thinkingDelta, thinkingSignature, thinkingStop,
 				{
 					Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
-					Index: 0,
+					Index: 1,
 					Delta: &relaymodel.ClaudeDelta{
-						Type:     "thinking_delta",
-						Thinking: "Thinking process...",
+						Type: relaymodel.ClaudeDeltaTypeTextDelta,
+						Text: "Final answer",
 					},
 				},
-				{
-					Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
-					Index: 0,
-					Delta: &relaymodel.ClaudeDelta{
-						Type:      "signature_delta",
-						Signature: "signature_stream_123",
-					},
-				},
-				{Type: relaymodel.ClaudeStreamTypeContentBlockStop, Index: 0},
+				{Type: relaymodel.ClaudeStreamTypeContentBlockStop, Index: 1},
 			})
 		})
 	})
