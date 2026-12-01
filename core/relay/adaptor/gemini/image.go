@@ -588,8 +588,10 @@ func imageStreamHandler(
 	usage := model.Usage{}
 	imageIndex := 0
 
-	var completedB64JSON string
-	var emptyResponseCandidates []*relaymodel.GeminiChatCandidate
+	var (
+		completedB64JSON        string
+		emptyResponseCandidates []*relaymodel.GeminiChatCandidate
+	)
 
 	for scanner.Scan() {
 		data := scanner.Bytes()
