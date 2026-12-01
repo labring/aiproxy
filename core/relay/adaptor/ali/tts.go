@@ -226,7 +226,7 @@ func ConvertTTSRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResul
 	}
 
 	header := make(http.Header)
-	header.Set("X-DashScope-DataInspection", "enable")
+	header.Set("X-Dashscope-Datainspection", "enable")
 
 	return adaptor.ConvertResult{
 		Header: header,
@@ -449,12 +449,12 @@ func TTSDoResponse(
 		messageType, data, err := conn.ReadMessage()
 		if err != nil {
 			return adaptor.DoResponseResult{
-					Usage: state.usage.toModelUsage(0),
-				}, relaymodel.WrapperOpenAIErrorWithMessage(
-					"ali_wss_read_msg_failed",
-					nil,
-					http.StatusInternalServerError,
-				)
+				Usage: state.usage.toModelUsage(0),
+			}, relaymodel.WrapperOpenAIErrorWithMessage(
+				"ali_wss_read_msg_failed",
+				nil,
+				http.StatusInternalServerError,
+			)
 		}
 
 		switch messageType {
@@ -491,12 +491,12 @@ func (s *ttsResponseState) handleTextMessage(
 	var msg TTSMessage
 	if err := sonic.Unmarshal(data, &msg); err != nil {
 		return true, adaptor.DoResponseResult{
-				Usage: s.usage.toModelUsage(0),
-			}, relaymodel.WrapperOpenAIErrorWithMessage(
-				"ali_wss_read_msg_failed",
-				nil,
-				http.StatusInternalServerError,
-			)
+			Usage: s.usage.toModelUsage(0),
+		}, relaymodel.WrapperOpenAIErrorWithMessage(
+			"ali_wss_read_msg_failed",
+			nil,
+			http.StatusInternalServerError,
+		)
 	}
 
 	s.usage.observe(msg.Payload.Usage)
@@ -544,12 +544,12 @@ func (s *ttsResponseState) handleTextMessage(
 		errCode := firstNonEmpty(msg.Header.ErrorCode, "ali_tts_task_failed")
 
 		return true, adaptor.DoResponseResult{
-				Usage: partialUsage,
-			}, relaymodel.WrapperOpenAIErrorWithMessage(
-				errMsg,
-				errCode,
-				ttsTaskFailedStatusCode(msg.Header.ErrorCode),
-			)
+			Usage: partialUsage,
+		}, relaymodel.WrapperOpenAIErrorWithMessage(
+			errMsg,
+			errCode,
+			ttsTaskFailedStatusCode(msg.Header.ErrorCode),
+		)
 	default:
 		return false, adaptor.DoResponseResult{}, nil
 	}

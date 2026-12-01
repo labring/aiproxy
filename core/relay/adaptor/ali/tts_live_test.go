@@ -26,6 +26,7 @@ import (
 func TestAliTTSLive(t *testing.T) {
 	envFile := os.Getenv("AIPROXY_TTS_DEV_ENV_FILE")
 	channelID := os.Getenv("AIPROXY_TTS_LIVE_CHANNEL_ID")
+
 	if envFile == "" || channelID == "" {
 		t.Skip(
 			"set AIPROXY_TTS_DEV_ENV_FILE and AIPROXY_TTS_LIVE_CHANNEL_ID for paid live TTS checks",

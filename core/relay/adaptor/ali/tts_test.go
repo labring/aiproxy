@@ -670,7 +670,8 @@ func TestTTSSSEResponseAndTaskFailed(t *testing.T) {
 				require.NoError(t, err)
 				assert.Contains(t, string(errJSON), "Request voice is invalid!")
 				assert.Contains(t, string(errJSON), "InvalidParameter")
-			})
+			},
+		)
 	}
 }
 
