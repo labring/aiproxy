@@ -1146,7 +1146,7 @@ func TestConvertResponsesStreamIncompleteStopReason(t *testing.T) {
 			require.NotEmpty(t, chunks)
 			last := chunks[len(chunks)-1]
 			require.Len(t, last.Choices, 1)
-			assert.Equal(t, tt.chatFinish, string(last.Choices[0].FinishReason))
+			assert.Equal(t, tt.chatFinish, last.Choices[0].FinishReason)
 			assert.Equal(t, 1, strings.Count(w.Body.String(), "data: [DONE]"))
 
 			if tt.usage == "null" {
