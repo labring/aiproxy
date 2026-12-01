@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -841,6 +842,69 @@ func TestConvertVideosRequestMapsOpenAISize(t *testing.T) {
 
 	got := readJSONBody(t, result.Body)
 	assertMapValue(t, got, "image_size", "720x1280")
+}
+
+func TestConvertVideosRequestMapsDuration(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		seconds   string
+		want      int
+		multipart bool
+	}{
+		{name: "JSON string", seconds: `"8"`, want: 8},
+		{name: "JSON number", seconds: "8", want: 8},
+		{name: "JSON omitted"},
+		{name: "multipart", seconds: "8", want: 8, multipart: true},
+		{name: "multipart omitted", multipart: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req *http.Request
+
+			if tc.multipart {
+				var body bytes.Buffer
+
+				form := multipart.NewWriter(&body)
+				if err := form.WriteField("prompt", "A calm ocean"); err != nil {
+					t.Fatal(err)
+				}
+
+				if tc.seconds != "" {
+					if err := form.WriteField("seconds", tc.seconds); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				if err := form.Close(); err != nil {
+					t.Fatal(err)
+				}
+
+				req = httptest.NewRequest(http.MethodPost, "/v1/videos", &body)
+				req.Header.Set("Content-Type", form.FormDataContentType())
+			} else {
+				body := `{"prompt":"A calm ocean"}`
+				if tc.seconds != "" {
+					body = `{"prompt":"A calm ocean","seconds":` + tc.seconds + `}`
+				}
+
+				req = newJSONRequest(t, "/v1/videos", body)
+			}
+
+			m := meta.NewMeta(nil, mode.Videos, "alias-video", coremodel.ModelConfig{})
+			m.ActualModel = "MiniMaxAI/MiniMax-H3"
+
+			result, err := (&Adaptor{}).ConvertRequest(m, nil, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got := readJSONBody(t, result.Body)
+			if tc.want != 0 {
+				assertMapNumber(t, got, "duration", tc.want)
+			} else if _, exists := got["duration"]; exists {
+				t.Fatalf("duration should be omitted, got %v", got["duration"])
+			}
+		})
+	}
 }
 
 func TestConvertVideoStatusRequestUsesJobID(t *testing.T) {

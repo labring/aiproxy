@@ -33,6 +33,7 @@ const (
 )
 
 type videoSubmitRequest struct {
+	Duration       int    `json:"duration,omitempty"`
 	Model          string `json:"model,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
 	ImageSize      string `json:"image_size,omitempty"`
@@ -42,6 +43,7 @@ type videoSubmitRequest struct {
 }
 
 type openAIVideoRequest struct {
+	Seconds        flexibleInt    `json:"seconds,omitempty"`
 	Prompt         string         `json:"prompt,omitempty"`
 	Model          string         `json:"model,omitempty"`
 	Width          flexibleInt    `json:"width,omitempty"`
@@ -283,6 +285,7 @@ func jsonVideoGenerationJobSubmitRequest(raw openAIVideoRequest) videoSubmitRequ
 func jsonVideosSubmitRequest(raw openAIVideoRequest) videoSubmitRequest {
 	request := jsonVideoCommonSubmitRequest(raw)
 	request.ImageSize = normalizeSiliconFlowSize(raw.Size)
+	request.Duration = max(0, raw.Seconds.Value)
 
 	return request
 }
@@ -318,7 +321,16 @@ func multipartVideoGenerationJobSubmitRequest(
 }
 
 func multipartVideosSubmitRequest(meta *meta.Meta, req *http.Request) (videoSubmitRequest, error) {
-	return multipartVideoCommonSubmitRequest(meta, req)
+	request, err := multipartVideoCommonSubmitRequest(meta, req)
+	if err != nil {
+		return videoSubmitRequest{}, err
+	}
+
+	if seconds, err := strconv.Atoi(strings.TrimSpace(req.PostFormValue("seconds"))); err == nil {
+		request.Duration = max(0, seconds)
+	}
+
+	return request, nil
 }
 
 func multipartVideoCommonSubmitRequest(
