@@ -462,12 +462,8 @@ func ImageHandler(
 
 	imageResponse, usage := geminiImageResponseToOpenAI(meta, &geminiResponse)
 	if len(imageResponse.Data) == 0 {
-		message := geminiImageEmptyResponseMessage(&geminiResponse)
-
-		return adaptor.DoResponseResult{Usage: usage}, relaymodel.WrapperOpenAIErrorWithMessage(
-			message,
-			"empty_image",
-			http.StatusInternalServerError,
+		return adaptor.DoResponseResult{Usage: usage}, geminiImageEmptyResponseError(
+			geminiResponse.Candidates,
 		)
 	}
 
@@ -487,16 +483,11 @@ func ImageHandler(
 	return adaptor.DoResponseResult{Usage: usage}, nil
 }
 
-func geminiImageEmptyResponseMessage(response *relaymodel.GeminiChatResponse) string {
-	const baseMessage = "gemini image response image is empty"
+func geminiImageEmptyResponseError(candidates []*relaymodel.GeminiChatCandidate) adaptor.Error {
+	message := "gemini image response image is empty"
+	details := make([]string, 0, len(candidates))
 
-	if response == nil {
-		return baseMessage
-	}
-
-	details := make([]string, 0, len(response.Candidates))
-
-	for _, candidate := range response.Candidates {
+	for _, candidate := range candidates {
 		if candidate == nil {
 			continue
 		}
@@ -512,11 +503,15 @@ func geminiImageEmptyResponseMessage(response *relaymodel.GeminiChatResponse) st
 		}
 	}
 
-	if len(details) == 0 {
-		return baseMessage
+	if len(details) > 0 {
+		message += ": " + strings.Join(details, "; ")
 	}
 
-	return baseMessage + ": " + strings.Join(details, "; ")
+	return relaymodel.WrapperOpenAIErrorWithMessage(
+		message,
+		"empty_image",
+		http.StatusInternalServerError,
+	)
 }
 
 func geminiImageResponseToOpenAI(
@@ -593,7 +588,10 @@ func imageStreamHandler(
 	usage := model.Usage{}
 	imageIndex := 0
 
-	var completedB64JSON string
+	var (
+		completedB64JSON        string
+		emptyResponseCandidates []*relaymodel.GeminiChatCandidate
+	)
 
 	for scanner.Scan() {
 		data := scanner.Bytes()
@@ -621,6 +619,10 @@ func imageStreamHandler(
 		}
 
 		for _, candidate := range geminiResponse.Candidates {
+			if candidate == nil {
+				continue
+			}
+
 			for _, part := range candidate.Content.Parts {
 				if part.InlineData == nil ||
 					!strings.HasPrefix(part.InlineData.MimeType, "image/") {
@@ -641,13 +643,23 @@ func imageStreamHandler(
 				}
 			}
 		}
+
+		if imageIndex == 0 {
+			emptyResponseCandidates = append(emptyResponseCandidates, geminiResponse.Candidates...)
+		}
 	}
 
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading gemini image stream: " + err.Error())
 	}
 
-	if usage.OutputTokens == 0 && imageIndex > 0 {
+	if imageIndex == 0 {
+		return adaptor.DoResponseResult{Usage: usage}, geminiImageEmptyResponseError(
+			emptyResponseCandidates,
+		)
+	}
+
+	if usage.OutputTokens == 0 {
 		usage = geminiImageCountUsage(meta, int64(imageIndex))
 	}
 
