@@ -878,7 +878,12 @@ func TestConvertVideosRequestMapsDuration(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				req = httptest.NewRequest(http.MethodPost, "/v1/videos", &body)
+				req = httptest.NewRequestWithContext(
+					context.Background(),
+					http.MethodPost,
+					"/v1/videos",
+					&body,
+				)
 				req.Header.Set("Content-Type", form.FormDataContentType())
 			} else {
 				body := `{"prompt":"A calm ocean"}`
