@@ -799,3 +799,45 @@ func TestImageStreamHandlerConvertsGeminiStreamToOpenAIImageEvents(t *testing.T)
 	assert.Contains(t, body, `"b64_json":"cGFydGlhbA=="`)
 	assert.NotContains(t, body, `[DONE]`)
 }
+
+func TestImageStreamHandlerEmptyImageErrorIncludesGeminiText(t *testing.T) {
+	t.Parallel()
+
+	meta := meta.NewMeta(
+		&model.Channel{Type: model.ChannelTypeGoogleGemini},
+		mode.ImagesGenerations,
+		"gemini-3.1-flash-image-preview",
+		model.ModelConfig{Type: mode.GeminiImage},
+	)
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"text/event-stream"}},
+		Body: io.NopCloser(bytes.NewBufferString(
+			`data: {"candidates":[{"content":{"parts":[{"text":"I need a more specific image prompt."}]}}]}` + "\n\n" +
+				`data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":8,"totalTokenCount":12}}` + "\n\n",
+		)),
+	}
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/images/generations",
+		nil,
+	)
+
+	result, err := gemini.ImageHandler(meta, c, resp)
+	assert.Equal(t, int64(12), int64(result.Usage.TotalTokens))
+	assert.Empty(t, recorder.Body.String())
+
+	if assert.NotNil(t, err) {
+		assert.Equal(t, http.StatusInternalServerError, err.StatusCode())
+		body, marshalErr := err.MarshalJSON()
+		assert.NoError(t, marshalErr)
+		assert.Contains(t, string(body), `"code":"empty_image"`)
+		assert.Contains(t, string(body), "I need a more specific image prompt.")
+		assert.Contains(t, string(body), "finish_reason=STOP")
+	}
+}
