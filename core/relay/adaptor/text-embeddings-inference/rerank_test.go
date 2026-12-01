@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/bytedance/sonic"
+	"github.com/gin-gonic/gin"
+	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	textembeddingsinference "github.com/labring/aiproxy/core/relay/adaptor/text-embeddings-inference"
 	"github.com/labring/aiproxy/core/relay/meta"
+	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -145,4 +150,69 @@ func TestConvertRerankRequestInvalidJSON(t *testing.T) {
 	// Assert error for invalid JSON
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to parse request body")
+}
+
+func TestRerankHandlerTopN(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		topN string
+		want int
+	}{
+		{name: "top one", topN: `,"top_n":1`, want: 1},
+		{name: "omitted", want: 2},
+		{name: "above result count", topN: `,"top_n":3`, want: 2},
+		{name: "zero", topN: `,"top_n":0`, want: 2},
+		{name: "negative", topN: `,"top_n":-1`, want: 2},
+		{name: "null", topN: `,"top_n":null`, want: 2},
+		{name: "string", topN: `,"top_n":"1"`, want: 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/rerank",
+				strings.NewReader(
+					`{"model":"tei","query":"query","documents":["first","second"],"return_documents":true`+
+						tt.topN+`}`,
+				),
+			)
+			c.Request.Header.Set("Content-Type", "application/json")
+
+			requestMeta := &meta.Meta{ActualModel: "tei", RequestID: "rerank-test"}
+			requestMeta.RequestUsage.InputTokens = 7
+			_, err := textembeddingsinference.ConvertRerankRequest(requestMeta, c.Request)
+			require.NoError(t, err)
+
+			result, relayErr := textembeddingsinference.RerankHandler(
+				requestMeta,
+				c,
+				&http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(strings.NewReader(
+						`[{"index":1,"score":0.9,"text":"second"},{"index":0,"score":0.2,"text":"first"}]`,
+					)),
+				},
+			)
+			require.Nil(t, relayErr)
+			require.Equal(t, http.StatusOK, recorder.Code)
+
+			var response relaymodel.RerankResponse
+			require.NoError(t, sonic.Unmarshal(recorder.Body.Bytes(), &response))
+			require.Len(t, response.Results, tt.want)
+			assert.Equal(t, &relaymodel.RerankResult{
+				Index:          1,
+				RelevanceScore: 0.9,
+				Document:       &relaymodel.Document{Text: "second"},
+			}, response.Results[0])
+			assert.Equal(t, requestMeta.RequestID, response.ID)
+			assert.Equal(t, &relaymodel.RerankMetaTokens{InputTokens: 7}, response.Meta.Tokens)
+			assert.Equal(t, model.Usage{InputTokens: 7, TotalTokens: 7}, result.Usage)
+		})
+	}
 }
