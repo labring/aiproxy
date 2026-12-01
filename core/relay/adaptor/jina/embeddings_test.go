@@ -165,7 +165,12 @@ func TestConvertEmbeddingsRequestEncodingFormat(t *testing.T) {
 
 			embeddingType, present := got["embedding_type"]
 			if embeddingType != tt.embeddingType || present != (tt.embeddingType != nil) {
-				t.Fatalf("expected embedding_type %v, got %v (present: %t)", tt.embeddingType, embeddingType, present)
+				t.Fatalf(
+					"expected embedding_type %v, got %v (present: %t)",
+					tt.embeddingType,
+					embeddingType,
+					present,
+				)
 			}
 		})
 	}
