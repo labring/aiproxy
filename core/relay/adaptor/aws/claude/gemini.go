@@ -126,6 +126,7 @@ func GeminiStreamHandler(
 
 	usage := model.Usage{}
 	upstreamID := ""
+	writed := false
 
 	streamState := anthropic.NewGeminiStreamState()
 
@@ -150,6 +151,7 @@ func GeminiStreamHandler(
 			)
 			if geminiResp != nil {
 				_ = render.GeminiObjectData(c, geminiResp)
+				writed = true
 
 				// Update usage metadata
 				if geminiResp.UsageMetadata != nil {
@@ -167,6 +169,15 @@ func GeminiStreamHandler(
 		default:
 			log.Errorf("union is nil or unknown type: %v", v)
 			continue
+		}
+	}
+
+	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk.
+	if streamErr := stream.Err(); streamErr != nil {
+		if writed {
+			log.Errorf("response error: %+v", streamErr)
+		} else {
+			return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
 		}
 	}
 

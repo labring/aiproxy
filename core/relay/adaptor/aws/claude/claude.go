@@ -150,6 +150,15 @@ func StreamHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 		}
 	}
 
+	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk.
+	if streamErr := stream.Err(); streamErr != nil {
+		if writed {
+			log.Errorf("response error: %+v", streamErr)
+		} else {
+			return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
+		}
+	}
+
 	if usage == nil {
 		complateTokens := openai.CountTokenText(
 			responseText.String(),

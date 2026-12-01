@@ -2,6 +2,7 @@
 package aws
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -169,6 +170,18 @@ func OpenaiStreamHandler(
 		}
 	}
 
+	// Bedrock reports a mid-stream failure as an exception on stream.Err()
+	// and closes Events(), not as a chunk. Before any output, return it so
+	// the relay can retry; after output, log it and close the stream as the
+	// other handlers do.
+	if streamErr := stream.Err(); streamErr != nil {
+		if writed {
+			log.Errorf("response error: %+v", streamErr)
+		} else {
+			return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
+		}
+	}
+
 	if usage == nil {
 		usage = &relaymodel.ChatUsage{
 			PromptTokens:     int64(meta.RequestUsage.InputTokens),
@@ -196,4 +209,32 @@ func OpenaiStreamHandler(
 		Usage:      usage.ToModelUsage(),
 		UpstreamID: upstreamID,
 	}, nil
+}
+
+func bedrockStreamError(meta *meta.Meta, err error) adaptor.Error {
+	// Status codes are the HTTPError traits on the InvokeModelWithResponseStream
+	// exception members. Anything else is still an upstream failure.
+	status := http.StatusBadGateway
+
+	switch {
+	case errors.As(err, new(*types.ModelStreamErrorException)):
+		status = http.StatusFailedDependency
+	case errors.As(err, new(*types.ThrottlingException)):
+		status = http.StatusTooManyRequests
+	case errors.As(err, new(*types.ServiceUnavailableException)):
+		status = http.StatusServiceUnavailable
+	case errors.As(err, new(*types.InternalServerException)):
+		status = http.StatusInternalServerError
+	case errors.As(err, new(*types.ModelTimeoutException)):
+		status = http.StatusRequestTimeout
+	case errors.As(err, new(*types.ValidationException)):
+		status = http.StatusBadRequest
+	}
+
+	return relaymodel.WrapperError(
+		meta.Mode,
+		status,
+		err,
+		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+	)
 }
