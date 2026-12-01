@@ -190,7 +190,7 @@ func TestClaudeStreamHandler(t *testing.T) {
 
 			var events []relaymodel.ClaudeStreamResponse
 
-			for _, line := range strings.Split(w.Body.String(), "\n") {
+			for line := range strings.SplitSeq(w.Body.String(), "\n") {
 				data, ok := strings.CutPrefix(line, "data: ")
 				if !ok {
 					continue
