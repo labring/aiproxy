@@ -131,6 +131,51 @@ func TestConvertEmbeddingsRequestPatchesStringInput(t *testing.T) {
 	})
 }
 
+func TestConvertEmbeddingsRequestEncodingFormat(t *testing.T) {
+	tests := []struct {
+		name          string
+		fields        string
+		embeddingType any
+	}{
+		{name: "base64", fields: `,"encoding_format":"base64"`, embeddingType: "base64"},
+		{name: "float", fields: `,"encoding_format":"float"`},
+		{name: "default"},
+		{
+			name:          "native override",
+			fields:        `,"encoding_format":"base64","embedding_type":"float"`,
+			embeddingType: "float",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(`{"model":"jina-embeddings-v4","input":"hello"` + tt.fields + `}`)
+			req := newEmbeddingsRequest(t, body)
+			m := meta.NewMeta(nil, mode.Embeddings, "jina-embeddings-v4", coremodel.ModelConfig{})
+
+			result, err := jina.ConvertEmbeddingsRequest(m, req)
+			if err != nil {
+				t.Fatalf("ConvertEmbeddingsRequest returned error: %v", err)
+			}
+
+			got := readConvertResultBody(t, result.Body)
+			if _, ok := got["encoding_format"]; ok {
+				t.Fatal("expected encoding_format to be removed")
+			}
+
+			embeddingType, present := got["embedding_type"]
+			if embeddingType != tt.embeddingType || present != (tt.embeddingType != nil) {
+				t.Fatalf(
+					"expected embedding_type %v, got %v (present: %t)",
+					tt.embeddingType,
+					embeddingType,
+					present,
+				)
+			}
+		})
+	}
+}
+
 func newEmbeddingsRequest(t *testing.T, body []byte) *http.Request {
 	t.Helper()
 

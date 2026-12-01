@@ -15,6 +15,13 @@ func ConvertEmbeddingsRequest(
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
 	return openai.ConvertEmbeddingsRequest(meta, req, true, func(node *ast.Node) error {
+		encodingFormat, _ := node.Get("encoding_format").StrictString()
+		if encodingFormat == "base64" && !node.Get("embedding_type").Exists() {
+			if _, err := node.Set("embedding_type", ast.NewString("base64")); err != nil {
+				return err
+			}
+		}
+
 		if _, err := node.Unset("encoding_format"); err != nil {
 			return err
 		}
