@@ -844,20 +844,34 @@ func TestConvertVideosRequestMapsOpenAISize(t *testing.T) {
 	assertMapValue(t, got, "image_size", "720x1280")
 }
 
-func TestConvertVideosRequestMapsDuration(t *testing.T) {
+func TestConvertVideoRequestMapsDuration(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		seconds   string
 		want      int
 		multipart bool
+		jobs      bool
 	}{
 		{name: "JSON string", seconds: `"8"`, want: 8},
 		{name: "JSON number", seconds: "8", want: 8},
 		{name: "JSON omitted"},
+		{name: "JSON invalid", seconds: `"soon"`},
+		{name: "JSON negative", seconds: "-5"},
 		{name: "multipart", seconds: "8", want: 8, multipart: true},
 		{name: "multipart omitted", multipart: true},
+		{name: "multipart invalid", seconds: "soon", multipart: true},
+		{name: "job JSON string", seconds: `"8"`, want: 8, jobs: true},
+		{name: "job JSON number", seconds: "8", want: 8, jobs: true},
+		{name: "job JSON omitted", jobs: true},
+		{name: "job multipart", seconds: "8", want: 8, multipart: true, jobs: true},
+		{name: "job multipart omitted", multipart: true, jobs: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			field, videoMode, path := "seconds", mode.Videos, "/v1/videos"
+			if tc.jobs {
+				field, videoMode, path = "n_seconds", mode.VideoGenerationsJobs, "/v1/video/generations/jobs"
+			}
+
 			var req *http.Request
 
 			if tc.multipart {
@@ -869,7 +883,7 @@ func TestConvertVideosRequestMapsDuration(t *testing.T) {
 				}
 
 				if tc.seconds != "" {
-					if err := form.WriteField("seconds", tc.seconds); err != nil {
+					if err := form.WriteField(field, tc.seconds); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -881,20 +895,20 @@ func TestConvertVideosRequestMapsDuration(t *testing.T) {
 				req = httptest.NewRequestWithContext(
 					context.Background(),
 					http.MethodPost,
-					"/v1/videos",
+					path,
 					&body,
 				)
 				req.Header.Set("Content-Type", form.FormDataContentType())
 			} else {
 				body := `{"prompt":"A calm ocean"}`
 				if tc.seconds != "" {
-					body = `{"prompt":"A calm ocean","seconds":` + tc.seconds + `}`
+					body = `{"prompt":"A calm ocean","` + field + `":` + tc.seconds + `}`
 				}
 
-				req = newJSONRequest(t, "/v1/videos", body)
+				req = newJSONRequest(t, path, body)
 			}
 
-			m := meta.NewMeta(nil, mode.Videos, "alias-video", coremodel.ModelConfig{})
+			m := meta.NewMeta(nil, videoMode, "alias-video", coremodel.ModelConfig{})
 			m.ActualModel = "MiniMaxAI/MiniMax-H3"
 
 			result, err := (&Adaptor{}).ConvertRequest(m, nil, req)
@@ -1057,7 +1071,7 @@ func TestVideoStatusHandlerRestoresRequestMetadataFromStore(t *testing.T) {
 				TokenID:   7,
 				ChannelID: 9,
 				Model:     "Wan-AI/Wan2.2-T2V-A14B",
-				Metadata:  `{"prompt":"A calm ocean","image_size":"1280x720"}`,
+				Metadata:  `{"prompt":"A calm ocean","image_size":"1280x720","duration":8}`,
 			},
 		},
 	}
@@ -1083,7 +1097,9 @@ func TestVideoStatusHandlerRestoresRequestMetadataFromStore(t *testing.T) {
 	if job.Prompt != "A calm ocean" || job.Width != 1280 || job.Height != 720 ||
 		len(job.Generations) != 1 ||
 		job.Generations[0].Width != 1280 ||
-		job.Generations[0].Height != 720 {
+		job.Generations[0].Height != 720 ||
+		job.NSeconds != 8 ||
+		job.Generations[0].NSeconds != 8 {
 		t.Fatalf("expected stored request metadata to be restored, got %#v", job)
 	}
 }
@@ -1236,6 +1252,7 @@ func TestVideosGetHandlerMapsStatusResponse(t *testing.T) {
 	m.Set(metaVideoRequest, videoSubmitRequest{
 		Prompt:    "A calm ocean",
 		ImageSize: "1280x720",
+		Duration:  8,
 	})
 
 	store := &siliconflowTestStore{}
@@ -1269,7 +1286,8 @@ func TestVideosGetHandlerMapsStatusResponse(t *testing.T) {
 	if video.ID != "request-123" ||
 		video.Object != relaymodel.VideoObject ||
 		video.Status != relaymodel.VideoStatusCompleted ||
-		video.Progress != 100 {
+		video.Progress != 100 ||
+		video.Seconds != 8 {
 		t.Fatalf("unexpected video: %#v", video)
 	}
 }

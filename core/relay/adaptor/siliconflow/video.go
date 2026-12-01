@@ -44,6 +44,7 @@ type videoSubmitRequest struct {
 
 type openAIVideoRequest struct {
 	Seconds        flexibleInt    `json:"seconds,omitempty"`
+	NSeconds       flexibleInt    `json:"n_seconds,omitempty"`
 	Prompt         string         `json:"prompt,omitempty"`
 	Model          string         `json:"model,omitempty"`
 	Width          flexibleInt    `json:"width,omitempty"`
@@ -143,6 +144,7 @@ type videoStatusVideo struct {
 type videoStoreMetadata struct {
 	Prompt    string `json:"prompt,omitempty"`
 	ImageSize string `json:"image_size,omitempty"`
+	Duration  int    `json:"duration,omitempty"`
 }
 
 func ConvertVideoGenerationJobRequest(
@@ -278,6 +280,7 @@ func ConvertVideosStatusRequest(meta *meta.Meta, _ *http.Request) (adaptor.Conve
 func jsonVideoGenerationJobSubmitRequest(raw openAIVideoRequest) videoSubmitRequest {
 	request := jsonVideoCommonSubmitRequest(raw)
 	request.ImageSize = videoGenerationJobImageSize(raw)
+	request.Duration = max(0, raw.NSeconds.Value)
 
 	return request
 }
@@ -309,6 +312,7 @@ func multipartVideoGenerationJobSubmitRequest(
 	}
 
 	request.ImageSize = ""
+	request.Duration = formVideoSeconds(req, "n_seconds")
 
 	width := req.PostFormValue("width")
 
@@ -326,11 +330,20 @@ func multipartVideosSubmitRequest(meta *meta.Meta, req *http.Request) (videoSubm
 		return videoSubmitRequest{}, err
 	}
 
-	if seconds, err := strconv.Atoi(strings.TrimSpace(req.PostFormValue("seconds"))); err == nil {
-		request.Duration = max(0, seconds)
-	}
+	request.Duration = formVideoSeconds(req, "seconds")
 
 	return request, nil
+}
+
+// formVideoSeconds returns the duration of a form field in seconds, or 0 when
+// it is omitted or invalid so the provider default applies.
+func formVideoSeconds(req *http.Request, field string) int {
+	seconds, err := strconv.Atoi(strings.TrimSpace(req.PostFormValue(field)))
+	if err != nil {
+		return 0
+	}
+
+	return max(0, seconds)
 }
 
 func multipartVideoCommonSubmitRequest(
@@ -805,6 +818,7 @@ func buildVideo(
 		Status:    status,
 		Model:     meta.OriginModel,
 		Prompt:    request.Prompt,
+		Seconds:   request.Duration,
 		Size:      request.ImageSize,
 	}
 
@@ -866,6 +880,7 @@ func buildVideoJob(
 		Prompt:      request.Prompt,
 		Model:       meta.OriginModel,
 		NVariants:   1,
+		NSeconds:    request.Duration,
 	}
 
 	if request.ImageSize != "" {
@@ -902,6 +917,7 @@ func buildVideoJob(
 			Width:     job.Width,
 			Height:    job.Height,
 			Prompt:    job.Prompt,
+			NSeconds:  job.NSeconds,
 		})
 
 		break
@@ -969,6 +985,7 @@ func videoStoreMetadataString(meta *meta.Meta) string {
 		if request, ok := value.(videoSubmitRequest); ok {
 			metadata.Prompt = request.Prompt
 			metadata.ImageSize = request.ImageSize
+			metadata.Duration = request.Duration
 		}
 	}
 
@@ -1008,7 +1025,11 @@ func applyStoredVideoRequestMetadata(meta *meta.Meta, store adaptor.Store, store
 		request.ImageSize = metadata.ImageSize
 	}
 
-	if request.Prompt != "" || request.ImageSize != "" {
+	if request.Duration == 0 {
+		request.Duration = metadata.Duration
+	}
+
+	if request.Prompt != "" || request.ImageSize != "" || request.Duration != 0 {
 		meta.Set(metaVideoRequest, request)
 	}
 }
