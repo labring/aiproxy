@@ -416,11 +416,7 @@ func (s *chatCompletionStreamState) handleResponseCompleted(
 		s.serviceTier = event.Response.ServiceTier
 	}
 
-	var chatUsage *relaymodel.ChatUsage
-	if event.Response.Usage != nil {
-		usage := event.Response.Usage.ToChatUsage()
-		chatUsage = &usage
-	}
+	chatUsage := responseStreamUsage(event.Response.Usage).ToChatUsage()
 
 	finishReason := responseToChatFinishReason(event.Response)
 	if finishReason == relaymodel.FinishReasonStop && s.hasToolCall {
@@ -438,7 +434,7 @@ func (s *chatCompletionStreamState) handleResponseCompleted(
 				FinishReason: finishReason,
 			},
 		},
-		Usage:       chatUsage,
+		Usage:       &chatUsage,
 		Moderation:  event.Response.Moderation,
 		ServiceTier: s.serviceTier,
 		Obfuscation: event.Obfuscation,
@@ -1642,12 +1638,20 @@ func ConvertResponsesToChatCompletionResponse(
 
 type responsesStreamErrorState struct {
 	usage          model.Usage
+	outputText     strings.Builder
+	meta           *meta.Meta
 	responseID     string
 	lastResponse   *relaymodel.Response
 	pendingFailure *relaymodel.ResponseStreamEvent
 }
 
+func newResponsesStreamErrorState(mt *meta.Meta) responsesStreamErrorState {
+	return responsesStreamErrorState{meta: mt}
+}
+
 func (s *responsesStreamErrorState) update(event *relaymodel.ResponseStreamEvent) {
+	s.trackOutput(event)
+
 	if event.Response == nil {
 		return
 	}
@@ -1656,8 +1660,59 @@ func (s *responsesStreamErrorState) update(event *relaymodel.ResponseStreamEvent
 		s.responseID = event.Response.ID
 	}
 
+	if event.Response.Usage == nil && responseStreamEventEndsResponse(event.Type) {
+		// The upstream reports no usage for a finished response: estimate it
+		// from the request and the output, so the stream still ends with usage
+		// and the request is billed.
+		event.Response.Usage = s.estimatedUsage()
+	}
+
 	s.lastResponse = event.Response
 	s.usage = event.Response.ToModelUsage()
+}
+
+// trackOutput collects the text generated so far, which is all that is known
+// about the output size when the upstream reports no usage.
+func (s *responsesStreamErrorState) trackOutput(event *relaymodel.ResponseStreamEvent) {
+	switch event.Type {
+	case relaymodel.EventOutputTextDelta,
+		relaymodel.EventRefusalDelta,
+		relaymodel.EventFunctionCallArgumentsDelta,
+		relaymodel.EventReasoningSummaryTextDelta:
+		s.outputText.WriteString(event.Delta)
+	}
+}
+
+func (s *responsesStreamErrorState) estimatedUsage() *relaymodel.ResponseUsage {
+	usage := ResponseText2Usage(
+		s.outputText.String(),
+		s.meta.ActualModel,
+		int64(s.meta.RequestUsage.InputTokens),
+	).ToResponseUsage()
+
+	return &usage
+}
+
+func responseStreamEventEndsResponse(eventType string) bool {
+	switch eventType {
+	case relaymodel.EventResponseCompleted,
+		relaymodel.EventResponseIncomplete,
+		relaymodel.EventResponseDone:
+		return true
+	default:
+		return false
+	}
+}
+
+// responseStreamUsage returns the usage of a finished response. It is never
+// nil: the formats converted to all report usage on the event that ends the
+// stream, and an empty one is sent when the upstream reported none.
+func responseStreamUsage(usage *relaymodel.ResponseUsage) *relaymodel.ResponseUsage {
+	if usage == nil {
+		return &relaymodel.ResponseUsage{}
+	}
+
+	return usage
 }
 
 func (s *responsesStreamErrorState) result() adaptor.DoResponseResult {
@@ -1744,7 +1799,7 @@ func ConvertResponsesToChatCompletionStreamResponse(
 		wroteStream         bool
 	)
 
-	errorState := responsesStreamErrorState{}
+	errorState := newResponsesStreamErrorState(meta)
 
 	state := &chatCompletionStreamState{
 		meta:                       meta,
@@ -1797,18 +1852,8 @@ func ConvertResponsesToChatCompletionStreamResponse(
 			continue
 		}
 
-		if event.Response != nil {
-			if responseID == "" {
-				responseID = event.Response.ID
-			}
-
-			lastResponse = event.Response
-			usage = event.Response.ToModelUsage()
-		}
-
-		errorState.usage = usage
-		errorState.responseID = responseID
-		errorState.lastResponse = lastResponse
+		errorState.update(&event)
+		usage, responseID, lastResponse = errorState.usage, errorState.responseID, errorState.lastResponse
 
 		if err := errorState.errorBeforeEvent(&event); err != nil {
 			return errorState.result(), err

@@ -1152,10 +1152,9 @@ func ConvertResponsesToGeminiStreamResponse(
 	scanner, cleanup := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 	defer cleanup()
 
-	var (
-		errorState  responsesStreamErrorState
-		wroteStream bool
-	)
+	errorState := newResponsesStreamErrorState(meta)
+
+	var wroteStream bool
 
 	state := &geminiStreamState{
 		meta: meta,
@@ -1362,10 +1361,8 @@ func (s *geminiStreamState) handleResponseCompleted(event *relaymodel.ResponseSt
 		},
 	}
 
-	if event.Response.Usage != nil {
-		geminiUsage := event.Response.Usage.ToGeminiUsage()
-		geminiResp.UsageMetadata = &geminiUsage
-	}
+	geminiUsage := responseStreamUsage(event.Response.Usage).ToGeminiUsage()
+	geminiResp.UsageMetadata = &geminiUsage
 
 	_ = render.GeminiObjectData(s.c, geminiResp)
 
