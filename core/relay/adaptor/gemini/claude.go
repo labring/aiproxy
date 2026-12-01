@@ -174,12 +174,25 @@ func ClaudeStreamHandler(
 		hasToolUse          bool
 		currentContentIndex = -1
 		currentContentType  = ""
+		thinkingSignature   string
 		sentMessageStart    = false
 		toolCallsBuffer     = make(map[int]*relaymodel.ClaudeContent)
 	)
 
 	// Helper function to close current content block
 	closeCurrentBlock := func() {
+		if thinkingSignature != "" {
+			_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
+				Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
+				Index: currentContentIndex,
+				Delta: &relaymodel.ClaudeDelta{
+					Type:      "signature_delta",
+					Signature: thinkingSignature,
+				},
+			})
+			thinkingSignature = ""
+		}
+
 		if currentContentIndex >= 0 {
 			_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
 				Type:  relaymodel.ClaudeStreamTypeContentBlockStop,
@@ -276,17 +289,10 @@ func ClaudeStreamHandler(
 								Thinking: "",
 							},
 						})
+					}
 
-						if part.ThoughtSignature != "" {
-							_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
-								Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
-								Index: currentContentIndex,
-								ContentBlock: &relaymodel.ClaudeContent{
-									Type:      "signature_delta",
-									Signature: part.ThoughtSignature,
-								},
-							})
-						}
+					if part.ThoughtSignature != "" {
+						thinkingSignature = part.ThoughtSignature
 					}
 
 					_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
