@@ -7,10 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/labring/aiproxy/core/model"
+	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
@@ -1046,14 +1049,27 @@ func claudeMessageDelta(t *testing.T, body string) relaymodel.ClaudeStreamRespon
 	return relaymodel.ClaudeStreamResponse{}
 }
 
-func TestConvertResponsesToClaudeStreamResponseIncompleteStopReason(t *testing.T) {
+func TestConvertResponsesStreamIncompleteStopReason(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	for _, tt := range []struct{ reason, want string }{
-		{"max_output_tokens", "max_tokens"},
-		{"content_filter", "refusal"},
+	const (
+		requestInputTokens = 7
+		upstreamUsage      = `{"input_tokens":1,"output_tokens":2,"total_tokens":3}`
+	)
+
+	// "Once upon" is the only output of the stream below
+	outputTokens := openai.CountTokenText("Once upon", "gpt-5")
+	require.Positive(t, outputTokens)
+
+	for _, tt := range []struct {
+		name, reason, usage, claudeStop, geminiFinish, chatFinish string
+	}{
+		{"max_tokens_with_usage", "max_output_tokens", upstreamUsage, "max_tokens", "MAX_TOKENS", "length"},
+		{"max_tokens_without_usage", "max_output_tokens", "null", "max_tokens", "MAX_TOKENS", "length"},
+		{"content_filter_with_usage", "content_filter", upstreamUsage, "refusal", "SAFETY", "content_filter"},
+		{"content_filter_without_usage", "content_filter", "null", "refusal", "SAFETY", "content_filter"},
 	} {
-		t.Run(tt.reason, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			stream := strings.Join([]string{
 				`data: {"type":"response.created","response":{"id":"resp_4","object":"response","status":"in_progress","model":"gpt-5","output":[]}}`,
 				"",
@@ -1063,33 +1079,82 @@ func TestConvertResponsesToClaudeStreamResponseIncompleteStopReason(t *testing.T
 				"",
 				`data: {"type":"response.output_item.done","output_index":0,"item":{"id":"msg_1","type":"message","status":"incomplete"}}`,
 				"",
-				`data: {"type":"response.incomplete","response":{"id":"resp_4","object":"response","status":"incomplete","incomplete_details":{"reason":"` + tt.reason + `"},"model":"gpt-5","output":[],"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}`,
+				`data: {"type":"response.incomplete","response":{"id":"resp_4","object":"response","status":"incomplete","incomplete_details":{"reason":"` + tt.reason + `"},"model":"gpt-5","output":[],"usage":` + tt.usage + `}}`,
 				"",
 			}, "\n")
 
-			httpResp := &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(stream)),
-				Header:     make(http.Header),
+			// The usage every format ends with and the request is billed for is
+			// the upstream one, or an estimate when the upstream reported none.
+			var wantInput, wantOutput int64 = 1, 2
+			if tt.usage == "null" {
+				wantInput, wantOutput = requestInputTokens, outputTokens
 			}
 
-			w := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(w)
-			c.Request = httptest.NewRequestWithContext(
-				t.Context(),
-				http.MethodPost,
-				"/v1/messages",
-				nil,
+			run := func(
+				path string,
+				convert func(*meta.Meta, *gin.Context, *http.Response) (adaptor.DoResponseResult, adaptor.Error),
+			) *httptest.ResponseRecorder {
+				t.Helper()
+
+				m := &meta.Meta{ActualModel: "gpt-5"}
+				m.RequestUsage.InputTokens = model.ZeroNullInt64(requestInputTokens)
+				w := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(w)
+				c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
+
+				result, err := convert(m, c, &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(stream)),
+					Header:     make(http.Header),
+				})
+				require.Nil(t, err)
+				assert.EqualValues(t, wantInput, result.Usage.InputTokens)
+				assert.EqualValues(t, wantOutput, result.Usage.OutputTokens)
+
+				return w
+			}
+
+			w := run("/v1/messages", openai.ConvertResponsesToClaudeStreamResponse)
+			assert.Contains(t, w.Body.String(), `"type":"message_stop"`)
+
+			delta := claudeMessageDelta(t, w.Body.String())
+			require.Equal(t, tt.claudeStop, *delta.Delta.StopReason)
+			// Claude clients read the usage of message_delta without a nil check
+			assert.EqualValues(t, wantInput, *delta.Usage.InputTokens)
+			assert.EqualValues(t, wantOutput, *delta.Usage.OutputTokens)
+
+			w = run(
+				"/v1beta/models/gemini-pro:streamGenerateContent",
+				openai.ConvertResponsesToGeminiStreamResponse,
+			)
+			geminiBody := w.Body.String()
+			assert.Contains(t, geminiBody, `"finishReason":"`+tt.geminiFinish+`"`)
+			assert.Contains(t, geminiBody, `"promptTokenCount":`+strconv.FormatInt(wantInput, 10))
+			assert.Contains(
+				t, geminiBody, `"candidatesTokenCount":`+strconv.FormatInt(wantOutput, 10),
 			)
 
-			_, err := openai.ConvertResponsesToClaudeStreamResponse(
-				&meta.Meta{ActualModel: "gpt-5"},
-				c,
-				httpResp,
-			)
-			require.Nil(t, err)
-			assert.Contains(t, w.Body.String(), `"stop_reason":"`+tt.want+`"`)
-			assert.Contains(t, w.Body.String(), `"type":"message_stop"`)
+			w = run("/v1/chat/completions", openai.ConvertResponsesToChatCompletionStreamResponse)
+			chunks := collectChatCompletionStreamChunks(t, w.Body.String())
+			require.NotEmpty(t, chunks)
+			last := chunks[len(chunks)-1]
+			require.Len(t, last.Choices, 1)
+			assert.Equal(t, tt.chatFinish, last.Choices[0].FinishReason)
+			require.NotNil(t, last.Usage)
+			assert.EqualValues(t, wantInput, last.Usage.PromptTokens)
+			assert.EqualValues(t, wantOutput, last.Usage.CompletionTokens)
+			assert.Equal(t, 1, strings.Count(w.Body.String(), "data: [DONE]"))
+
+			// The Responses format is forwarded as is, so only billing is estimated.
+			w = run("/v1/responses", func(
+				m *meta.Meta,
+				c *gin.Context,
+				resp *http.Response,
+			) (adaptor.DoResponseResult, adaptor.Error) {
+				return openai.ResponseStreamHandler(m, nil, c, resp)
+			})
+			assert.Contains(t, w.Body.String(), `"type":"response.incomplete"`)
+			assert.Contains(t, w.Body.String(), `"usage":`+tt.usage)
 		})
 	}
 }

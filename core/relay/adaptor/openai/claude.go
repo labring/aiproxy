@@ -1065,8 +1065,9 @@ func ConvertResponsesToClaudeStreamResponse(
 	scanner, cleanup := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 	defer cleanup()
 
+	errorState := newResponsesStreamErrorState(meta)
+
 	var (
-		errorState     responsesStreamErrorState
 		pendingCreated *relaymodel.ResponseStreamEvent
 		wroteStream    bool
 	)
@@ -1375,7 +1376,7 @@ func (s *claudeStreamState) handleOutputItemDone(event *relaymodel.ResponseStrea
 
 // handleResponseCompleted handles response.completed/incomplete/done event for Claude
 func (s *claudeStreamState) handleResponseCompleted(event *relaymodel.ResponseStreamEvent) {
-	if event.Response == nil || event.Response.Usage == nil {
+	if event.Response == nil {
 		return
 	}
 
@@ -1384,14 +1385,17 @@ func (s *claudeStreamState) handleResponseCompleted(event *relaymodel.ResponseSt
 		event.Response,
 		s.sawToolUse || responsesOutputHasFunctionCall(event.Response.Output),
 	)
-	claudeUsage := event.Response.Usage.ToClaudeUsage()
-	_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{
+
+	messageDelta := relaymodel.ClaudeStreamResponse{
 		Type: relaymodel.ClaudeStreamTypeMessageDelta,
 		Delta: &relaymodel.ClaudeDelta{
 			StopReason: &stopReason,
 		},
-		Usage: claudeUsage.ToStreamUsage(),
-	})
+		// Claude clients read the usage of message_delta without checking for it
+		Usage: responseStreamUsage(event.Response.Usage).ToClaudeUsage().ToStreamUsage(),
+	}
+
+	_ = render.ClaudeObjectData(s.c, messageDelta)
 
 	// Send message_stop
 	_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{

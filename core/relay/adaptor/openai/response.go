@@ -379,8 +379,9 @@ func responseStreamHandler(
 
 	events := scanResponseStreamEvents(resp.Body, done, meta.OriginModel, meta.ActualModel)
 
+	errorState := newResponsesStreamErrorState(meta)
+
 	var (
-		errorState    responsesStreamErrorState
 		pendingEvents [][]byte
 		wroteStream   bool
 		bufferTimer   *time.Timer
