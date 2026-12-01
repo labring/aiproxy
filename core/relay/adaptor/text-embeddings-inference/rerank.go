@@ -170,7 +170,8 @@ func RerankHandler(
 	if body, ok := common.GetCachedRequestBody(c.Request); ok {
 		topNNode, err := common.GetJSONNodeNoCopy(body, "top_n")
 		if err == nil {
-			if topN, err := topNNode.StrictInt64(); err == nil && topN > 0 && topN < int64(len(respSlice)) {
+			if topN, err := topNNode.StrictInt64(); err == nil && topN > 0 &&
+				topN < int64(len(respSlice)) {
 				respSlice = respSlice[:topN]
 			}
 		}

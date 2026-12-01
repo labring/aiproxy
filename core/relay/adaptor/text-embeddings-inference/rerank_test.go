@@ -187,12 +187,16 @@ func TestRerankHandlerTopN(t *testing.T) {
 			_, err := textembeddingsinference.ConvertRerankRequest(requestMeta, c.Request)
 			require.NoError(t, err)
 
-			result, relayErr := textembeddingsinference.RerankHandler(requestMeta, c, &http.Response{
-				StatusCode: http.StatusOK,
-				Body: io.NopCloser(strings.NewReader(
-					`[{"index":1,"score":0.9,"text":"second"},{"index":0,"score":0.2,"text":"first"}]`,
-				)),
-			})
+			result, relayErr := textembeddingsinference.RerankHandler(
+				requestMeta,
+				c,
+				&http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(strings.NewReader(
+						`[{"index":1,"score":0.9,"text":"second"},{"index":0,"score":0.2,"text":"first"}]`,
+					)),
+				},
+			)
 			require.Nil(t, relayErr)
 			require.Equal(t, http.StatusOK, recorder.Code)
 
