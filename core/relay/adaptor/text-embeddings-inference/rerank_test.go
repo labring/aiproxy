@@ -165,6 +165,8 @@ func TestRerankHandlerTopN(t *testing.T) {
 		{name: "above result count", topN: `,"top_n":3`, want: 2},
 		{name: "zero", topN: `,"top_n":0`, want: 2},
 		{name: "negative", topN: `,"top_n":-1`, want: 2},
+		{name: "null", topN: `,"top_n":null`, want: 2},
+		{name: "string", topN: `,"top_n":"1"`, want: 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
