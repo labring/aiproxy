@@ -2,12 +2,13 @@ package ali
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bytedance/sonic"
 	"github.com/bytedance/sonic/ast"
@@ -22,13 +23,22 @@ import (
 	"github.com/labring/aiproxy/core/relay/render"
 )
 
+const (
+	ttsDefaultFormat      = "wav"
+	ttsMaxContinueRunes   = 2000
+	ttsMetaKeyDuplex      = "tts_duplex"
+	ttsMetaKeyTaskID      = "tts_task_id"
+	ttsMetaKeyInput       = "tts_input"
+	ttsMetaKeyAudioFormat = "audio_format"
+)
+
 type TTSMessage struct {
 	Header  TTSHeader  `json:"header"`
 	Payload TTSPayload `json:"payload"`
 }
 
 type TTSHeader struct {
-	Attributes   map[string]any `json:"attributes"`
+	Attributes   map[string]any `json:"attributes,omitempty"`
 	Action       string         `json:"action,omitempty"`
 	TaskID       string         `json:"task_id"`
 	Streaming    string         `json:"streaming,omitempty"`
@@ -38,29 +48,31 @@ type TTSHeader struct {
 }
 
 type TTSPayload struct {
-	Model      string        `json:"model,omitempty"`
-	TaskGroup  string        `json:"task_group,omitempty"`
-	Task       string        `json:"task,omitempty"`
-	Function   string        `json:"function,omitempty"`
-	Input      TTSInput      `json:"input,omitempty"`
-	Output     TTSOutput     `json:"output,omitempty"`
-	Parameters TTSParameters `json:"parameters,omitempty"`
-	Usage      TTSUsage      `json:"usage,omitempty"`
+	Model      string         `json:"model,omitempty"`
+	TaskGroup  string         `json:"task_group,omitempty"`
+	Task       string         `json:"task,omitempty"`
+	Function   string         `json:"function,omitempty"`
+	Input      *TTSInput      `json:"input,omitempty"`
+	Output     *TTSOutput     `json:"output,omitempty"`
+	Parameters *TTSParameters `json:"parameters,omitempty"`
+	Usage      *TTSUsage      `json:"usage,omitempty"`
 }
 
 type TTSInput struct {
-	Text string `json:"text"`
+	Text string `json:"text,omitempty"`
 }
 
 type TTSParameters struct {
 	TextType                string  `json:"text_type"`
+	Voice                   string  `json:"voice,omitempty"`
 	Format                  string  `json:"format"`
 	SampleRate              int     `json:"sample_rate,omitempty"`
 	Volume                  int     `json:"volume"`
 	Rate                    float64 `json:"rate"`
 	Pitch                   float64 `json:"pitch"`
-	WordTimestampEnabled    bool    `json:"word_timestamp_enabled"`
-	PhonemeTimestampEnabled bool    `json:"phoneme_timestamp_enabled"`
+	Instruction             string  `json:"instruction,omitempty"`
+	WordTimestampEnabled    bool    `json:"word_timestamp_enabled,omitempty"`
+	PhonemeTimestampEnabled bool    `json:"phoneme_timestamp_enabled,omitempty"`
 }
 
 type TTSOutput struct {
@@ -88,13 +100,77 @@ type TTSPhoneme struct {
 }
 
 type TTSUsage struct {
-	Characters int64 `json:"characters"`
+	Characters   int64 `json:"characters,omitempty"`
+	InputTokens  int64 `json:"input_tokens,omitempty"`
+	OutputTokens int64 `json:"output_tokens,omitempty"`
+	TotalTokens  int64 `json:"total_tokens,omitempty"`
 }
 
-var ttsSupportedFormat = map[string]struct{}{
-	"pcm": {},
-	"wav": {},
-	"mp3": {},
+var (
+	ttsSambertFormats = map[string]struct{}{
+		"pcm": {},
+		"wav": {},
+		"mp3": {},
+	}
+	ttsDuplexFormats = map[string]struct{}{
+		"pcm":  {},
+		"wav":  {},
+		"mp3":  {},
+		"opus": {},
+	}
+)
+
+func isSambertTTSModel(modelName string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(modelName)), "sambert-")
+}
+
+func resolveTTSFormat(responseFormat string, sambert bool) string {
+	format := strings.ToLower(strings.TrimSpace(responseFormat))
+	if sambert {
+		if _, ok := ttsSambertFormats[format]; ok {
+			return format
+		}
+
+		return ttsDefaultFormat
+	}
+
+	if _, ok := ttsDuplexFormats[format]; ok {
+		return format
+	}
+
+	return ttsDefaultFormat
+}
+
+func resolveDuplexTTSVoice(requestVoice string, meta *meta.Meta) string {
+	if voice := strings.TrimSpace(requestVoice); voice != "" {
+		return voice
+	}
+
+	if meta == nil {
+		return ""
+	}
+
+	if voices, ok := meta.ModelConfig.SupportVoices(); ok {
+		for _, voice := range voices {
+			if trimmed := strings.TrimSpace(voice); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+
+	return ""
+}
+
+func clampTTSRate(speed float64) float64 {
+	if speed < 0.5 {
+		return 0.5
+	}
+
+	if speed > 2 {
+		return 2
+	}
+
+	return speed
 }
 
 func ConvertTTSRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, error) {
@@ -109,63 +185,39 @@ func ConvertTTSRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResul
 	}
 
 	var sampleRate int
-
 	if sampleRateNode := node.Get("sample_rate"); sampleRateNode.Exists() {
 		sampleRate, _ = intFromTTSNode(sampleRateNode)
 	}
 
-	request.Model = meta.ActualModel
+	sambert := isSambertTTSModel(meta.ActualModel)
+	format := resolveTTSFormat(request.ResponseFormat, sambert)
+	taskID := uuid.NewString()
 
-	meta.Set("stream_format", request.StreamFormat)
-
-	if strings.HasPrefix(request.Model, "sambert-v") {
-		voice := request.Voice
-		if voice == "" {
-			voice = "zhinan"
-		}
-
-		request.Model = fmt.Sprintf(
-			"sambert-%s-v%s",
-			voice,
-			strings.TrimPrefix(request.Model, "sambert-v"),
+	instruction := ""
+	if !sambert {
+		instruction = firstNonEmpty(
+			stringFromTTSNode(node.Get("instruction")),
+			stringFromTTSNode(node.Get("instructions")),
 		)
 	}
 
-	ttsRequest := TTSMessage{
-		Header: TTSHeader{
-			Action:    "run-task",
-			Streaming: "out",
-			TaskID:    uuid.NewString(),
-		},
-		Payload: TTSPayload{
-			Model:     request.Model,
-			Task:      "tts",
-			TaskGroup: "audio",
-			Function:  "SpeechSynthesizer",
-			Input: TTSInput{
-				Text: request.Input,
-			},
-			Parameters: TTSParameters{
-				TextType:                "PlainText",
-				Format:                  "wav",
-				Volume:                  50,
-				SampleRate:              sampleRate,
-				Rate:                    request.Speed,
-				Pitch:                   1.0,
-				WordTimestampEnabled:    true,
-				PhonemeTimestampEnabled: true,
-			},
-		},
-	}
+	ttsRequest := buildTTSRunTaskMessage(
+		meta,
+		request,
+		taskID,
+		format,
+		sampleRate,
+		instruction,
+		sambert,
+	)
 
-	if _, ok := ttsSupportedFormat[request.ResponseFormat]; ok {
-		ttsRequest.Payload.Parameters.Format = request.ResponseFormat
-	}
+	meta.Set("stream_format", request.StreamFormat)
+	meta.Set(ttsMetaKeyAudioFormat, format)
+	meta.Set(ttsMetaKeyDuplex, !sambert)
 
-	if ttsRequest.Payload.Parameters.Rate < 0.5 {
-		ttsRequest.Payload.Parameters.Rate = 0.5
-	} else if ttsRequest.Payload.Parameters.Rate > 2 {
-		ttsRequest.Payload.Parameters.Rate = 2
+	if !sambert {
+		meta.Set(ttsMetaKeyTaskID, taskID)
+		meta.Set(ttsMetaKeyInput, request.Input)
 	}
 
 	data, err := sonic.Marshal(ttsRequest)
@@ -173,12 +225,89 @@ func ConvertTTSRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResul
 		return adaptor.ConvertResult{}, err
 	}
 
+	header := make(http.Header)
+	header.Set("X-DashScope-DataInspection", "enable")
+
 	return adaptor.ConvertResult{
-		Header: http.Header{
-			"X-DashScope-DataInspection": {"enable"},
-		},
-		Body: bytes.NewReader(data),
+		Header: header,
+		Body:   bytes.NewReader(data),
 	}, nil
+}
+
+func buildTTSRunTaskMessage(
+	meta *meta.Meta,
+	request relaymodel.TextToSpeechRequest,
+	taskID, format string,
+	sampleRate int,
+	instruction string,
+	sambert bool,
+) TTSMessage {
+	modelName := meta.ActualModel
+	params := &TTSParameters{
+		TextType:   "PlainText",
+		Format:     format,
+		SampleRate: sampleRate,
+		Volume:     50,
+		Rate:       clampTTSRate(request.Speed),
+		Pitch:      1.0,
+	}
+
+	if sambert {
+		if strings.HasPrefix(modelName, "sambert-v") {
+			voice := strings.TrimSpace(request.Voice)
+			if voice == "" {
+				voice = "zhinan"
+			}
+
+			modelName = fmt.Sprintf(
+				"sambert-%s-v%s",
+				voice,
+				strings.TrimPrefix(modelName, "sambert-v"),
+			)
+		}
+
+		params.WordTimestampEnabled = true
+		params.PhonemeTimestampEnabled = true
+
+		return TTSMessage{
+			Header: TTSHeader{
+				Action:    "run-task",
+				Streaming: "out",
+				TaskID:    taskID,
+			},
+			Payload: TTSPayload{
+				Model:      modelName,
+				Task:       "tts",
+				TaskGroup:  "audio",
+				Function:   "SpeechSynthesizer",
+				Input:      &TTSInput{Text: request.Input},
+				Parameters: params,
+			},
+		}
+	}
+
+	// Non-Sambert DashScope SpeechSynthesizer models (e.g. cosyvoice-*,
+	// qwen-audio-3.1-tts-*) require duplex streaming: run-task carries voice
+	// and an empty input object {}, while text is sent in continue-task frames
+	// after task-started and closed with finish-task.
+	params.Voice = resolveDuplexTTSVoice(request.Voice, meta)
+	params.Instruction = instruction
+
+	return TTSMessage{
+		Header: TTSHeader{
+			Action:    "run-task",
+			Streaming: "duplex",
+			TaskID:    taskID,
+		},
+		Payload: TTSPayload{
+			Model:      modelName,
+			Task:       "tts",
+			TaskGroup:  "audio",
+			Function:   "SpeechSynthesizer",
+			Input:      &TTSInput{},
+			Parameters: params,
+		},
+	}
 }
 
 func intFromTTSNode(node *ast.Node) (int, bool) {
@@ -208,32 +337,80 @@ func intFromTTSNode(node *ast.Node) (int, bool) {
 	return int(value), true
 }
 
+func stringFromTTSNode(node *ast.Node) string {
+	if node == nil || !node.Exists() || node.TypeSafe() != ast.V_STRING {
+		return ""
+	}
+
+	value, err := node.String()
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(value)
+}
+
 func TTSDoRequest(meta *meta.Meta, req *http.Request) (*http.Response, error) {
-	wsURL := req.URL
-	wsURL.Scheme = "wss"
+	return doDashScopeWSRequest(meta, req)
+}
 
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL.String(), req.Header)
-	if err != nil {
-		return nil, err
+type ttsUsageTracker struct {
+	characters   int64
+	inputTokens  int64
+	outputTokens int64
+	totalTokens  int64
+}
+
+// observe retains cumulative maximums across DashScope events so repeated
+// result-generated / sentence-end payloads are never double-counted.
+func (u *ttsUsageTracker) observe(usage *TTSUsage) {
+	if usage == nil {
+		return
 	}
 
-	meta.Set("ws_conn", conn)
-
-	writer, err := conn.NextWriter(websocket.TextMessage)
-	if err != nil {
-		return nil, err
-	}
-	defer writer.Close()
-
-	_, err = io.Copy(writer, req.Body)
-	if err != nil {
-		return nil, err
+	if usage.Characters > u.characters {
+		u.characters = usage.Characters
 	}
 
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Body:       io.NopCloser(nil),
-	}, nil
+	if usage.InputTokens > u.inputTokens {
+		u.inputTokens = usage.InputTokens
+	}
+
+	if usage.OutputTokens > u.outputTokens {
+		u.outputTokens = usage.OutputTokens
+	}
+
+	if usage.TotalTokens > u.totalTokens {
+		u.totalTokens = usage.TotalTokens
+	}
+}
+
+func (u *ttsUsageTracker) toModelUsage(fallbackInput model.ZeroNullInt64) model.Usage {
+	if u.characters > 0 {
+		return model.Usage{
+			InputTokens: model.ZeroNullInt64(u.characters),
+			TotalTokens: model.ZeroNullInt64(u.characters),
+		}
+	}
+
+	if u.inputTokens > 0 || u.outputTokens > 0 || u.totalTokens > 0 {
+		total := u.totalTokens
+		if sum := u.inputTokens + u.outputTokens; sum > total {
+			total = sum
+		}
+
+		return model.Usage{
+			InputTokens:       model.ZeroNullInt64(u.inputTokens),
+			OutputTokens:      model.ZeroNullInt64(u.outputTokens),
+			AudioOutputTokens: model.ZeroNullInt64(u.outputTokens),
+			TotalTokens:       model.ZeroNullInt64(total),
+		}
+	}
+
+	return model.Usage{
+		InputTokens: fallbackInput,
+		TotalTokens: fallbackInput,
+	}
 }
 
 func TTSDoResponse(
@@ -241,84 +418,275 @@ func TTSDoResponse(
 	c *gin.Context,
 	_ *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
-	log := common.GetLogger(c)
-
 	conn, ok := meta.MustGet("ws_conn").(*websocket.Conn)
 	if !ok {
 		panic(fmt.Sprintf("ws conn type error: %T, %v", conn, conn))
 	}
+
+	var writerDone chan struct{}
+	defer func() {
+		if writerDone != nil {
+			<-writerDone
+		}
+	}()
 	defer conn.Close()
 
-	sseFormat := meta.GetString("stream_format") == "sse"
+	stop := context.AfterFunc(c.Request.Context(), func() { _ = conn.Close() })
+	defer stop()
 
-	usage := model.Usage{}
+	state := &ttsResponseState{
+		meta:        meta,
+		c:           c,
+		conn:        conn,
+		sseFormat:   meta.GetString("stream_format") == "sse",
+		audioFormat: meta.GetString(ttsMetaKeyAudioFormat),
+		duplex:      meta.GetBool(ttsMetaKeyDuplex),
+		taskID:      meta.GetString(ttsMetaKeyTaskID),
+		inputText:   meta.GetString(ttsMetaKeyInput),
+	}
 
 	for {
 		messageType, data, err := conn.ReadMessage()
 		if err != nil {
-			return adaptor.DoResponseResult{Usage: usage}, relaymodel.WrapperOpenAIErrorWithMessage(
-				"ali_wss_read_msg_failed",
-				nil,
-				http.StatusInternalServerError,
-			)
-		}
-
-		var msg TTSMessage
-		switch messageType {
-		case websocket.TextMessage:
-			err = sonic.Unmarshal(data, &msg)
-			if err != nil {
-				responseErr := relaymodel.WrapperOpenAIErrorWithMessage(
+			return adaptor.DoResponseResult{
+					Usage: state.usage.toModelUsage(0),
+				}, relaymodel.WrapperOpenAIErrorWithMessage(
 					"ali_wss_read_msg_failed",
 					nil,
 					http.StatusInternalServerError,
 				)
+		}
 
-				return adaptor.DoResponseResult{
-					Usage: usage,
-				}, responseErr
-			}
-
-			switch msg.Header.Event {
-			case "task-started":
-				continue
-			case "result-generated":
-				continue
-			case "task-finished":
-				usage.InputTokens = model.ZeroNullInt64(msg.Payload.Usage.Characters)
-				usage.TotalTokens = model.ZeroNullInt64(msg.Payload.Usage.Characters)
-				return adaptor.DoResponseResult{Usage: usage}, nil
-			case "task-failed":
-				if sseFormat {
-					render.OpenaiAudioDone(c, relaymodel.TextToSpeechUsage{
-						InputTokens:  int64(usage.InputTokens),
-						OutputTokens: int64(usage.OutputTokens),
-						TotalTokens:  int64(usage.TotalTokens),
-					})
-
-					return adaptor.DoResponseResult{Usage: usage}, nil
-				}
-
-				responseErr := relaymodel.WrapperOpenAIErrorWithMessage(
-					msg.Header.ErrorMessage,
-					msg.Header.ErrorCode,
-					http.StatusInternalServerError,
-				)
-
-				return adaptor.DoResponseResult{
-					Usage: usage,
-				}, responseErr
+		switch messageType {
+		case websocket.TextMessage:
+			done, result, respErr := state.handleTextMessage(data, &writerDone)
+			if done {
+				return result, respErr
 			}
 		case websocket.BinaryMessage:
-			if sseFormat {
-				render.OpenaiAudioData(c, base64.StdEncoding.EncodeToString(data))
-				continue
-			}
-
-			_, writeErr := c.Writer.Write(data)
-			if writeErr != nil {
-				log.Error("write tts response chunk failed: " + writeErr.Error())
-			}
+			state.writeAudioChunk(data)
 		}
 	}
+}
+
+type ttsResponseState struct {
+	meta               *meta.Meta
+	c                  *gin.Context
+	conn               *websocket.Conn
+	sseFormat          bool
+	audioFormat        string
+	duplex             bool
+	taskID             string
+	inputText          string
+	started            bool
+	wroteAudio         bool
+	contentTypeWritten bool
+	usage              ttsUsageTracker
+}
+
+func (s *ttsResponseState) handleTextMessage(
+	data []byte,
+	writerDone *chan struct{},
+) (bool, adaptor.DoResponseResult, adaptor.Error) {
+	var msg TTSMessage
+	if err := sonic.Unmarshal(data, &msg); err != nil {
+		return true, adaptor.DoResponseResult{
+				Usage: s.usage.toModelUsage(0),
+			}, relaymodel.WrapperOpenAIErrorWithMessage(
+				"ali_wss_read_msg_failed",
+				nil,
+				http.StatusInternalServerError,
+			)
+	}
+
+	s.usage.observe(msg.Payload.Usage)
+
+	switch msg.Header.Event {
+	case "task-started":
+		if s.duplex && !s.started {
+			s.started = true
+			doneCh := make(chan struct{})
+			*writerDone = doneCh
+
+			// Write continue-task + finish-task concurrently while reading
+			// binary audio so upstream buffers cannot stall on long text.
+			go func() {
+				defer close(doneCh)
+
+				if err := sendTTSText(s.conn, s.taskID, s.inputText); err != nil {
+					_ = s.conn.Close()
+				}
+			}()
+		}
+
+		return false, adaptor.DoResponseResult{}, nil
+	case "result-generated":
+		return false, adaptor.DoResponseResult{}, nil
+	case "task-finished":
+		finalUsage := s.usage.toModelUsage(s.meta.RequestUsage.InputTokens)
+		if s.sseFormat {
+			render.OpenaiAudioDone(s.c, toTTSUsage(finalUsage))
+		}
+
+		return true, adaptor.DoResponseResult{Usage: finalUsage}, nil
+	case "task-failed":
+		partialUsage := s.usage.toModelUsage(0)
+		if s.sseFormat && s.wroteAudio {
+			render.OpenaiAudioDone(s.c, toTTSUsage(partialUsage))
+			return true, adaptor.DoResponseResult{Usage: partialUsage}, nil
+		}
+
+		errMsg := firstNonEmpty(
+			msg.Header.ErrorMessage,
+			msg.Header.ErrorCode,
+			"ali tts task failed",
+		)
+		errCode := firstNonEmpty(msg.Header.ErrorCode, "ali_tts_task_failed")
+
+		return true, adaptor.DoResponseResult{
+				Usage: partialUsage,
+			}, relaymodel.WrapperOpenAIErrorWithMessage(
+				errMsg,
+				errCode,
+				ttsTaskFailedStatusCode(msg.Header.ErrorCode),
+			)
+	default:
+		return false, adaptor.DoResponseResult{}, nil
+	}
+}
+
+func (s *ttsResponseState) writeAudioChunk(data []byte) {
+	if len(data) == 0 {
+		return
+	}
+
+	s.wroteAudio = true
+
+	if s.sseFormat {
+		render.OpenaiAudioData(s.c, base64.StdEncoding.EncodeToString(data))
+		return
+	}
+
+	if !s.contentTypeWritten {
+		if contentType := ttsContentType(s.audioFormat); contentType != "" {
+			s.c.Writer.Header().Set("Content-Type", contentType)
+		}
+
+		s.contentTypeWritten = true
+	}
+
+	_, writeErr := s.c.Writer.Write(data)
+	if writeErr != nil {
+		common.GetLogger(s.c).Error("write tts response chunk failed: " + writeErr.Error())
+		return
+	}
+
+	s.c.Writer.Flush()
+}
+
+func toTTSUsage(usage model.Usage) relaymodel.TextToSpeechUsage {
+	return relaymodel.TextToSpeechUsage{
+		InputTokens:  int64(usage.InputTokens),
+		OutputTokens: int64(usage.OutputTokens),
+		TotalTokens:  int64(usage.TotalTokens),
+	}
+}
+
+func ttsContentType(audioFormat string) string {
+	switch audioFormat {
+	case "mp3":
+		return "audio/mpeg"
+	case "wav":
+		return "audio/wav"
+	case "opus":
+		return "audio/opus"
+	case "pcm":
+		return "audio/pcm"
+	default:
+		return ""
+	}
+}
+
+func ttsTaskFailedStatusCode(errorCode string) int {
+	switch {
+	case errorCode == "InvalidParameter" || strings.HasPrefix(errorCode, "InvalidParameter."):
+		return http.StatusBadRequest
+	case errorCode == "Throttling" || strings.HasPrefix(errorCode, "Throttling."):
+		return http.StatusTooManyRequests
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+// sendTTSText has exclusive ownership of WebSocket writes after run-task.
+// Closing the connection on reader exit unblocks any pending write.
+func sendTTSText(conn *websocket.Conn, taskID, text string) error {
+	for _, chunk := range splitTTSTextChunks(text, ttsMaxContinueRunes) {
+		payload, err := sonic.Marshal(TTSMessage{
+			Header: TTSHeader{
+				Action:    "continue-task",
+				TaskID:    taskID,
+				Streaming: "duplex",
+			},
+			Payload: TTSPayload{
+				Input: &TTSInput{
+					Text: chunk,
+				},
+			},
+		})
+		if err != nil {
+			return err
+		}
+
+		if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+			return err
+		}
+	}
+
+	finishPayload, err := sonic.Marshal(TTSMessage{
+		Header: TTSHeader{
+			Action:    "finish-task",
+			TaskID:    taskID,
+			Streaming: "duplex",
+		},
+		Payload: TTSPayload{
+			Input: &TTSInput{},
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	return conn.WriteMessage(websocket.TextMessage, finishPayload)
+}
+
+func splitTTSTextChunks(text string, maxRunes int) []string {
+	if text == "" {
+		return nil
+	}
+
+	runeCount := utf8.RuneCountInString(text)
+	if maxRunes <= 0 || runeCount <= maxRunes {
+		return []string{text}
+	}
+
+	chunks := make([]string, 0, (runeCount+maxRunes-1)/maxRunes)
+	start := 0
+	count := 0
+
+	for i := range text {
+		if count == maxRunes {
+			chunks = append(chunks, text[start:i])
+			start = i
+			count = 0
+		}
+
+		count++
+	}
+
+	if start < len(text) {
+		chunks = append(chunks, text[start:])
+	}
+
+	return chunks
 }

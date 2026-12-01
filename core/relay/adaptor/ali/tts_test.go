@@ -1,16 +1,26 @@
 package ali_test
 
 import (
+	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor/ali"
+	"github.com/labring/aiproxy/core/relay/controller"
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/labring/aiproxy/core/relay/mode"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestConvertTTSRequestRate(t *testing.T) {
@@ -44,18 +54,720 @@ func TestConvertTTSRequestRate(t *testing.T) {
 			m := meta.NewMeta(nil, mode.AudioSpeech, modelName, model.ModelConfig{})
 
 			result, err := ali.ConvertTTSRequest(m, req)
-			if err != nil {
-				t.Fatalf("convert speech request: %v", err)
-			}
+			require.NoError(t, err)
+
+			rawBody, err := io.ReadAll(result.Body)
+			require.NoError(t, err)
 
 			var message ali.TTSMessage
-			if err := json.NewDecoder(result.Body).Decode(&message); err != nil {
-				t.Fatalf("decode speech request: %v", err)
-			}
+			require.NoError(t, json.Unmarshal(rawBody, &message))
+			require.NotNil(t, message.Payload.Parameters)
 
-			if rate := message.Payload.Parameters.Rate; rate != tt.wantRate {
-				t.Errorf("rate = %v, want %v", rate, tt.wantRate)
-			}
+			assert.Equal(t, tt.wantRate, message.Payload.Parameters.Rate)
+			assert.Equal(t, "longxiaochun", message.Payload.Parameters.Voice)
+			assert.Equal(t, "duplex", message.Header.Streaming)
+			assert.Contains(t, string(rawBody), `"input":{}`)
+		})
+	}
+}
+
+func TestConvertTTSRequestProtocols(t *testing.T) {
+	t.Parallel()
+
+	t.Run("qwen-audio-3.1-tts-plus duplex with voice and instructions", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			strings.NewReader(
+				`{"model":"qwen-audio-3.1-tts-plus","input":"你好世界","voice":"longanlingxin_v3.1","response_format":"mp3","sample_rate":24000,"instructions":"温柔轻快"}`,
+			),
+		)
+		req.Header.Set("Content-Type", "application/json")
+
+		m := meta.NewMeta(nil, mode.AudioSpeech, "qwen-audio-3.1-tts-plus", model.ModelConfig{})
+		result, err := ali.ConvertTTSRequest(m, req)
+		require.NoError(t, err)
+
+		rawBody, err := io.ReadAll(result.Body)
+		require.NoError(t, err)
+
+		var msg ali.TTSMessage
+		require.NoError(t, json.Unmarshal(rawBody, &msg))
+		require.NotNil(t, msg.Payload.Parameters)
+		require.NotNil(t, msg.Payload.Input)
+
+		assert.Equal(t, "run-task", msg.Header.Action)
+		assert.Equal(t, "duplex", msg.Header.Streaming)
+		assert.NotEmpty(t, msg.Header.TaskID)
+		assert.Equal(t, "qwen-audio-3.1-tts-plus", msg.Payload.Model)
+		assert.Equal(t, "longanlingxin_v3.1", msg.Payload.Parameters.Voice)
+		assert.Equal(t, "mp3", msg.Payload.Parameters.Format)
+		assert.Equal(t, 24000, msg.Payload.Parameters.SampleRate)
+		assert.Equal(t, "温柔轻快", msg.Payload.Parameters.Instruction)
+		assert.False(t, msg.Payload.Parameters.WordTimestampEnabled)
+		assert.False(t, msg.Payload.Parameters.PhonemeTimestampEnabled)
+		assert.Empty(t, msg.Payload.Input.Text)
+		assert.Contains(t, string(rawBody), `"input":{}`)
+		assert.NotContains(t, string(rawBody), `"word_timestamp_enabled"`)
+		assert.NotContains(t, string(rawBody), `"phoneme_timestamp_enabled"`)
+	})
+
+	t.Run("duplex opus format and fallback voice from model config", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			strings.NewReader(
+				`{"model":"cosyvoice-v2","input":"hi","response_format":"opus","instruction":"平静"}`,
+			),
+		)
+		req.Header.Set("Content-Type", "application/json")
+
+		cfg := model.ModelConfig{
+			Config: model.NewModelConfig(
+				model.WithModelConfigSupportVoices([]string{"longxiaochun_v2"}),
+			),
+		}
+		m := meta.NewMeta(nil, mode.AudioSpeech, "cosyvoice-v2", cfg)
+		result, err := ali.ConvertTTSRequest(m, req)
+		require.NoError(t, err)
+
+		var msg ali.TTSMessage
+		require.NoError(t, json.NewDecoder(result.Body).Decode(&msg))
+		require.NotNil(t, msg.Payload.Parameters)
+		assert.Equal(t, "longxiaochun_v2", msg.Payload.Parameters.Voice)
+		assert.Equal(t, "opus", msg.Payload.Parameters.Format)
+		assert.Equal(t, "平静", msg.Payload.Parameters.Instruction)
+	})
+
+	t.Run("sambert-v1 legacy out streaming rewrites model name", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			strings.NewReader(
+				`{"model":"sambert-v1","input":"你好","voice":"zhiqi","response_format":"mp3"}`,
+			),
+		)
+		req.Header.Set("Content-Type", "application/json")
+
+		m := meta.NewMeta(nil, mode.AudioSpeech, "sambert-v1", model.ModelConfig{})
+		result, err := ali.ConvertTTSRequest(m, req)
+		require.NoError(t, err)
+
+		var msg ali.TTSMessage
+		require.NoError(t, json.NewDecoder(result.Body).Decode(&msg))
+		require.NotNil(t, msg.Payload.Parameters)
+		require.NotNil(t, msg.Payload.Input)
+
+		assert.Equal(t, "out", msg.Header.Streaming)
+		assert.Equal(t, "sambert-zhiqi-v1", msg.Payload.Model)
+		assert.Equal(t, "你好", msg.Payload.Input.Text)
+		assert.Empty(t, msg.Payload.Parameters.Voice)
+		assert.Equal(t, "mp3", msg.Payload.Parameters.Format)
+		assert.True(t, msg.Payload.Parameters.WordTimestampEnabled)
+		assert.True(t, msg.Payload.Parameters.PhonemeTimestampEnabled)
+	})
+
+	t.Run("sambert-v1 defaults voice to zhinan and rejects opus format", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			strings.NewReader(`{"model":"sambert-v1","input":"你好","response_format":"opus"}`),
+		)
+		req.Header.Set("Content-Type", "application/json")
+
+		m := meta.NewMeta(nil, mode.AudioSpeech, "sambert-v1", model.ModelConfig{})
+		result, err := ali.ConvertTTSRequest(m, req)
+		require.NoError(t, err)
+
+		var msg ali.TTSMessage
+		require.NoError(t, json.NewDecoder(result.Body).Decode(&msg))
+		require.NotNil(t, msg.Payload.Parameters)
+		assert.Equal(t, "sambert-zhinan-v1", msg.Payload.Model)
+		assert.Equal(t, "wav", msg.Payload.Parameters.Format)
+	})
+
+	t.Run("explicit sambert voice model preserves name", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			strings.NewReader(`{"model":"sambert-zhiqi-v1","input":"你好"}`),
+		)
+		req.Header.Set("Content-Type", "application/json")
+
+		m := meta.NewMeta(nil, mode.AudioSpeech, "sambert-zhiqi-v1", model.ModelConfig{})
+		result, err := ali.ConvertTTSRequest(m, req)
+		require.NoError(t, err)
+
+		var msg ali.TTSMessage
+		require.NoError(t, json.NewDecoder(result.Body).Decode(&msg))
+		assert.Equal(t, "out", msg.Header.Streaming)
+		assert.Equal(t, "sambert-zhiqi-v1", msg.Payload.Model)
+	})
+}
+
+func TestTTSRelayDuplexAndSambertEndToEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run(
+		"qwen-audio-3.1-tts-plus duplex flow and cumulative character usage",
+		func(t *testing.T) {
+			t.Parallel()
+
+			longText := strings.Repeat("你好世界！", 500) // 2500 runes -> 2 continue-task frames
+			wantAudio := []byte("ID3-chunk-1-audio-chunk-2")
+
+			upstream := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					assert.Equal(t, "/api-ws/v1/inference", r.URL.Path)
+					assert.Equal(t, "Bearer channel-key", r.Header.Get("Authorization"))
+					assert.Equal(t, "enable", r.Header.Get("X-Dashscope-Datainspection"))
+
+					conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+					require.NoError(t, err)
+
+					defer conn.Close()
+
+					_, rawRun, err := conn.ReadMessage()
+					require.NoError(t, err)
+					assert.Contains(t, string(rawRun), `"input":{}`)
+
+					var runMsg ali.TTSMessage
+					require.NoError(t, json.Unmarshal(rawRun, &runMsg))
+					require.NotNil(t, runMsg.Payload.Parameters)
+					assert.Equal(t, "run-task", runMsg.Header.Action)
+					assert.Equal(t, "duplex", runMsg.Header.Streaming)
+					assert.Equal(t, "qwen-audio-3.1-tts-plus", runMsg.Payload.Model)
+					assert.Equal(t, "longanlingxin_v3.1", runMsg.Payload.Parameters.Voice)
+					assert.Equal(t, "mp3", runMsg.Payload.Parameters.Format)
+
+					taskID := runMsg.Header.TaskID
+					require.NotEmpty(t, taskID)
+
+					require.NoError(t, conn.WriteJSON(ali.TTSMessage{
+						Header: ali.TTSHeader{Event: "task-started", TaskID: taskID},
+					}))
+
+					var (
+						gotText        strings.Builder
+						continueFrames int
+					)
+
+					for {
+						_, rawFrame, err := conn.ReadMessage()
+						require.NoError(t, err)
+
+						var frame ali.TTSMessage
+						require.NoError(t, json.Unmarshal(rawFrame, &frame))
+						assert.Equal(t, taskID, frame.Header.TaskID)
+						assert.Equal(t, "duplex", frame.Header.Streaming)
+						assert.Nil(t, frame.Payload.Parameters)
+
+						if frame.Header.Action == "continue-task" {
+							require.NotNil(t, frame.Payload.Input)
+							gotText.WriteString(frame.Payload.Input.Text)
+
+							continueFrames++
+
+							continue
+						}
+
+						assert.Equal(t, "finish-task", frame.Header.Action)
+						assert.Contains(t, string(rawFrame), `"input":{}`)
+
+						break
+					}
+
+					assert.Equal(t, 2, continueFrames)
+					assert.Equal(t, longText, gotText.String())
+
+					require.NoError(
+						t,
+						conn.WriteMessage(websocket.BinaryMessage, []byte("ID3-chunk-1-")),
+					)
+					require.NoError(
+						t,
+						conn.WriteMessage(
+							websocket.TextMessage,
+							[]byte(
+								`{"header":{"event":"result-generated"},"payload":{"usage":{"characters":1000}}}`,
+							),
+						),
+					)
+					require.NoError(
+						t,
+						conn.WriteMessage(websocket.BinaryMessage, []byte("audio-chunk-2")),
+					)
+					require.NoError(
+						t,
+						conn.WriteMessage(
+							websocket.TextMessage,
+							[]byte(
+								`{"header":{"event":"result-generated"},"payload":{"usage":{"characters":5000}}}`,
+							),
+						),
+					)
+					require.NoError(
+						t,
+						conn.WriteMessage(
+							websocket.TextMessage,
+							[]byte(
+								`{"header":{"event":"task-finished"},"payload":{"output":{},"usage":null}}`,
+							),
+						),
+					)
+
+					// Keep reading until the client closes to avoid close-handshake races.
+					for {
+						if _, _, err := conn.ReadMessage(); err != nil {
+							return
+						}
+					}
+				}),
+			)
+			defer upstream.Close()
+
+			reqPayload, err := json.Marshal(map[string]any{
+				"model":           "qwen-audio-3.1-tts-plus",
+				"voice":           "longanlingxin_v3.1",
+				"input":           longText,
+				"response_format": "mp3",
+			})
+			require.NoError(t, err)
+
+			mt := meta.NewMeta(
+				&model.Channel{BaseURL: upstream.URL, Key: "channel-key"},
+				mode.AudioSpeech,
+				"qwen-audio-3.1-tts-plus",
+				model.ModelConfig{},
+			)
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/audio/speech",
+				bytes.NewReader(reqPayload),
+			)
+			c.Request.Header.Set("Content-Type", "application/json")
+
+			result, _, relayErr := controller.DoHelper(&ali.Adaptor{}, c, mt, nil)
+			require.Nil(t, relayErr)
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, "audio/mpeg", recorder.Header().Get("Content-Type"))
+			assert.Equal(t, wantAudio, recorder.Body.Bytes())
+			assert.EqualValues(t, 5000, result.Usage.InputTokens)
+			assert.EqualValues(t, 5000, result.Usage.TotalTokens)
+		},
+	)
+
+	t.Run(
+		"token billed duplex model populates input and audio output tokens",
+		func(t *testing.T) {
+			t.Parallel()
+
+			upstream := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+					require.NoError(t, err)
+
+					defer conn.Close()
+
+					var runMsg ali.TTSMessage
+					require.NoError(t, conn.ReadJSON(&runMsg))
+					require.NoError(t, conn.WriteJSON(ali.TTSMessage{
+						Header: ali.TTSHeader{Event: "task-started", TaskID: runMsg.Header.TaskID},
+					}))
+
+					for {
+						var frame ali.TTSMessage
+						require.NoError(t, conn.ReadJSON(&frame))
+
+						if frame.Header.Action == "finish-task" {
+							break
+						}
+					}
+
+					require.NoError(
+						t,
+						conn.WriteMessage(websocket.BinaryMessage, []byte("opus-data")),
+					)
+					require.NoError(
+						t,
+						conn.WriteMessage(
+							websocket.TextMessage,
+							[]byte(
+								`{"header":{"event":"task-finished"},"payload":{"usage":{"input_tokens":18,"output_tokens":420,"total_tokens":438}}}`,
+							),
+						),
+					)
+
+					for {
+						if _, _, err := conn.ReadMessage(); err != nil {
+							return
+						}
+					}
+				}),
+			)
+			defer upstream.Close()
+
+			mt := meta.NewMeta(
+				&model.Channel{BaseURL: upstream.URL, Key: "channel-key"},
+				mode.AudioSpeech,
+				"qwen-audio-3.1-tts-flash",
+				model.ModelConfig{},
+			)
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/audio/speech",
+				strings.NewReader(
+					`{"model":"qwen-audio-3.1-tts-flash","voice":"longanhuan_v3.1","input":"hello","response_format":"opus"}`,
+				),
+			)
+			c.Request.Header.Set("Content-Type", "application/json")
+
+			result, _, relayErr := controller.DoHelper(&ali.Adaptor{}, c, mt, nil)
+			require.Nil(t, relayErr)
+			assert.Equal(t, "audio/opus", recorder.Header().Get("Content-Type"))
+			assert.Equal(t, []byte("opus-data"), recorder.Body.Bytes())
+			assert.EqualValues(t, 18, result.Usage.InputTokens)
+			assert.EqualValues(t, 420, result.Usage.OutputTokens)
+			assert.EqualValues(t, 420, result.Usage.AudioOutputTokens)
+			assert.EqualValues(t, 438, result.Usage.TotalTokens)
+		},
+	)
+
+	t.Run("sambert-v1 single-turn streaming out preserves compatibility", func(t *testing.T) {
+		t.Parallel()
+
+		upstream := httptest.NewServer(
+			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+				require.NoError(t, err)
+
+				defer conn.Close()
+
+				var runMsg ali.TTSMessage
+				require.NoError(t, conn.ReadJSON(&runMsg))
+				assert.Equal(t, "out", runMsg.Header.Streaming)
+				assert.Equal(t, "sambert-zhinan-v1", runMsg.Payload.Model)
+				require.NotNil(t, runMsg.Payload.Input)
+				assert.Equal(t, "你好", runMsg.Payload.Input.Text)
+
+				require.NoError(t, conn.WriteJSON(ali.TTSMessage{
+					Header: ali.TTSHeader{Event: "task-started", TaskID: runMsg.Header.TaskID},
+				}))
+				require.NoError(t, conn.WriteMessage(websocket.BinaryMessage, []byte("wav-bytes")))
+				require.NoError(
+					t,
+					conn.WriteMessage(
+						websocket.TextMessage,
+						[]byte(
+							`{"header":{"event":"task-finished"},"payload":{"usage":{"characters":2}}}`,
+						),
+					),
+				)
+
+				// Ensure no unexpected continue-task / finish-task arrives before close.
+				_, unexpected, err := conn.ReadMessage()
+				assert.Error(
+					t,
+					err,
+					"unexpected client message in sambert mode: %s",
+					string(unexpected),
+				)
+			}),
+		)
+		defer upstream.Close()
+
+		mt := meta.NewMeta(
+			&model.Channel{BaseURL: upstream.URL, Key: "channel-key"},
+			mode.AudioSpeech,
+			"sambert-v1",
+			model.ModelConfig{},
+		)
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			strings.NewReader(`{"model":"sambert-v1","input":"你好","voice":"zhinan"}`),
+		)
+		c.Request.Header.Set("Content-Type", "application/json")
+
+		result, _, relayErr := controller.DoHelper(&ali.Adaptor{}, c, mt, nil)
+		require.Nil(t, relayErr)
+		assert.Equal(t, "audio/wav", recorder.Header().Get("Content-Type"))
+		assert.Equal(t, []byte("wav-bytes"), recorder.Body.Bytes())
+		assert.EqualValues(t, 2, result.Usage.InputTokens)
+		assert.EqualValues(t, 2, result.Usage.TotalTokens)
+	})
+}
+
+func TestTTSSSEResponseAndTaskFailed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sse emits audio delta and speech.audio.done on task-finished", func(t *testing.T) {
+		t.Parallel()
+
+		upstream := httptest.NewServer(
+			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+				require.NoError(t, err)
+
+				defer conn.Close()
+
+				var runMsg ali.TTSMessage
+				require.NoError(t, conn.ReadJSON(&runMsg))
+				require.NoError(t, conn.WriteJSON(ali.TTSMessage{
+					Header: ali.TTSHeader{Event: "task-started", TaskID: runMsg.Header.TaskID},
+				}))
+
+				for {
+					var frame ali.TTSMessage
+					require.NoError(t, conn.ReadJSON(&frame))
+
+					if frame.Header.Action == "finish-task" {
+						break
+					}
+				}
+
+				require.NoError(
+					t,
+					conn.WriteMessage(websocket.BinaryMessage, []byte("hello-audio")),
+				)
+				require.NoError(
+					t,
+					conn.WriteMessage(
+						websocket.TextMessage,
+						[]byte(
+							`{"header":{"event":"task-finished"},"payload":{"usage":{"characters":12}}}`,
+						),
+					),
+				)
+
+				for {
+					if _, _, err := conn.ReadMessage(); err != nil {
+						return
+					}
+				}
+			}),
+		)
+		defer upstream.Close()
+
+		mt := meta.NewMeta(
+			&model.Channel{BaseURL: upstream.URL, Key: "channel-key"},
+			mode.AudioSpeech,
+			"qwen-audio-3.1-tts-plus",
+			model.ModelConfig{},
+		)
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			strings.NewReader(
+				`{"model":"qwen-audio-3.1-tts-plus","voice":"longanlingxin_v3.1","input":"hello","stream_format":"sse"}`,
+			),
+		)
+		c.Request.Header.Set("Content-Type", "application/json")
+
+		result, _, relayErr := controller.DoHelper(&ali.Adaptor{}, c, mt, nil)
+		require.Nil(t, relayErr)
+		assert.EqualValues(t, 12, result.Usage.InputTokens)
+
+		body := recorder.Body.String()
+		assert.Contains(t, body, `"type":"speech.audio.delta"`)
+		assert.Contains(t, body, base64.StdEncoding.EncodeToString([]byte("hello-audio")))
+		assert.Contains(t, body, `"type":"speech.audio.done"`)
+		assert.Contains(t, body, `"total_tokens":12`)
+	})
+
+	for _, streamFormat := range []string{"", "sse"} {
+		t.Run(
+			"task-failed invalid voice returns 400 stream_format="+streamFormat,
+			func(t *testing.T) {
+				t.Parallel()
+
+				upstream := httptest.NewServer(
+					http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+						require.NoError(t, err)
+
+						defer conn.Close()
+
+						var runMsg ali.TTSMessage
+						require.NoError(t, conn.ReadJSON(&runMsg))
+						require.NoError(
+							t,
+							conn.WriteMessage(
+								websocket.TextMessage,
+								[]byte(
+									`{"header":{"event":"task-failed","error_code":"InvalidParameter","error_message":"Request voice is invalid!"}}`,
+								),
+							),
+						)
+
+						for {
+							if _, _, err := conn.ReadMessage(); err != nil {
+								return
+							}
+						}
+					}),
+				)
+				defer upstream.Close()
+
+				payload, err := json.Marshal(map[string]any{
+					"model":           "qwen-audio-3.1-tts-plus",
+					"voice":           "bad_voice",
+					"input":           "hello",
+					"response_format": "mp3",
+					"stream_format":   streamFormat,
+				})
+				require.NoError(t, err)
+
+				mt := meta.NewMeta(
+					&model.Channel{BaseURL: upstream.URL, Key: "channel-key"},
+					mode.AudioSpeech,
+					"qwen-audio-3.1-tts-plus",
+					model.ModelConfig{},
+				)
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequestWithContext(
+					t.Context(),
+					http.MethodPost,
+					"/v1/audio/speech",
+					bytes.NewReader(payload),
+				)
+				c.Request.Header.Set("Content-Type", "application/json")
+
+				_, _, relayErr := controller.DoHelper(&ali.Adaptor{}, c, mt, nil)
+				require.NotNil(t, relayErr)
+				assert.Equal(t, http.StatusBadRequest, relayErr.StatusCode())
+				assert.Empty(t, recorder.Header().Get("Content-Type"))
+
+				errJSON, err := relayErr.MarshalJSON()
+				require.NoError(t, err)
+				assert.Contains(t, string(errJSON), "Request voice is invalid!")
+				assert.Contains(t, string(errJSON), "InvalidParameter")
+			})
+	}
+}
+
+func TestTTSWebSocketCancellationAndHandshakeErrors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("client cancellation closes websocket promptly", func(t *testing.T) {
+		t.Parallel()
+
+		upstream := httptest.NewServer(
+			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+
+				for {
+					if _, _, err := conn.ReadMessage(); err != nil {
+						return
+					}
+				}
+			}),
+		)
+		defer upstream.Close()
+
+		mt := meta.NewMeta(
+			&model.Channel{BaseURL: upstream.URL, Key: "channel-key"},
+			mode.AudioSpeech,
+			"qwen-audio-3.1-tts-plus",
+			model.ModelConfig{},
+		)
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+
+		req := httptest.NewRequestWithContext(
+			ctx,
+			http.MethodPost,
+			"/v1/audio/speech",
+			strings.NewReader(
+				`{"model":"qwen-audio-3.1-tts-plus","voice":"longanlingxin_v3.1","input":"hello"}`,
+			),
+		)
+		req.Header.Set("Content-Type", "application/json")
+		c.Request = req
+
+		start := time.Now()
+		_, _, relayErr := controller.DoHelper(&ali.Adaptor{}, c, mt, nil)
+		require.NotNil(t, relayErr)
+		assert.Less(t, time.Since(start), 2*time.Second)
+	})
+
+	for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests} {
+		t.Run("handshake "+http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+
+			upstream := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(status)
+					_, _ = io.WriteString(
+						w,
+						`{"code":"UpstreamError","message":"tts upgrade rejected"}`,
+					)
+				}),
+			)
+			defer upstream.Close()
+
+			mt := meta.NewMeta(
+				&model.Channel{BaseURL: upstream.URL, Key: "channel-key"},
+				mode.AudioSpeech,
+				"qwen-audio-3.1-tts-plus",
+				model.ModelConfig{},
+			)
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/audio/speech",
+				strings.NewReader(
+					`{"model":"qwen-audio-3.1-tts-plus","voice":"longanlingxin_v3.1","input":"hello"}`,
+				),
+			)
+			c.Request.Header.Set("Content-Type", "application/json")
+
+			_, _, relayErr := controller.DoHelper(&ali.Adaptor{}, c, mt, nil)
+			require.NotNil(t, relayErr)
+			assert.Equal(t, status, relayErr.StatusCode())
+
+			errJSON, err := relayErr.MarshalJSON()
+			require.NoError(t, err)
+			assert.Contains(t, string(errJSON), "UpstreamError")
+			assert.Contains(t, string(errJSON), "tts upgrade rejected")
 		})
 	}
 }
