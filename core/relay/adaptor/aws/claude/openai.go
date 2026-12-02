@@ -2,6 +2,7 @@
 package aws
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -98,6 +99,7 @@ func OpenaiStreamHandler(
 	var (
 		usage      *relaymodel.ChatUsage
 		writed     bool
+		failed     bool
 		upstreamID string
 	)
 
@@ -169,6 +171,20 @@ func OpenaiStreamHandler(
 		}
 	}
 
+	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk.
+	// Before any output it is returned so the relay can retry.
+	if streamErr := stream.Err(); streamErr != nil {
+		if !writed {
+			return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
+		}
+
+		// the upstream failed mid-stream: pass the error on
+		// instead of ending the stream as a success
+		log.Errorf("response error: %+v", streamErr)
+		_ = render.OpenaiObjectData(c, bedrockStreamError(meta, streamErr))
+		failed = true
+	}
+
 	if usage == nil {
 		usage = &relaymodel.ChatUsage{
 			PromptTokens:     int64(meta.RequestUsage.InputTokens),
@@ -180,20 +196,53 @@ func OpenaiStreamHandler(
 				meta.OriginModel,
 			),
 		}
-		_ = render.OpenaiObjectData(c, &relaymodel.ChatCompletionsStreamResponse{
-			ID:      openai.ChatCompletionID(),
-			Model:   meta.OriginModel,
-			Object:  relaymodel.ChatCompletionChunkObject,
-			Created: time.Now().Unix(),
-			Choices: []*relaymodel.ChatCompletionsStreamResponseChoice{},
-			Usage:   usage,
-		})
+
+		if !failed {
+			_ = render.OpenaiObjectData(c, &relaymodel.ChatCompletionsStreamResponse{
+				ID:      openai.ChatCompletionID(),
+				Model:   meta.OriginModel,
+				Object:  relaymodel.ChatCompletionChunkObject,
+				Created: time.Now().Unix(),
+				Choices: []*relaymodel.ChatCompletionsStreamResponseChoice{},
+				Usage:   usage,
+			})
+		}
 	}
 
-	render.OpenaiDone(c)
+	if !failed {
+		render.OpenaiDone(c)
+	}
 
 	return adaptor.DoResponseResult{
 		Usage:      usage.ToModelUsage(),
 		UpstreamID: upstreamID,
 	}, nil
+}
+
+func bedrockStreamError(meta *meta.Meta, err error) adaptor.Error {
+	// Status codes are the HTTPError traits on the InvokeModelWithResponseStream
+	// exception members. Anything else is still an upstream failure.
+	status := http.StatusBadGateway
+
+	switch {
+	case errors.As(err, new(*types.ModelStreamErrorException)):
+		status = http.StatusFailedDependency
+	case errors.As(err, new(*types.ThrottlingException)):
+		status = http.StatusTooManyRequests
+	case errors.As(err, new(*types.ServiceUnavailableException)):
+		status = http.StatusServiceUnavailable
+	case errors.As(err, new(*types.InternalServerException)):
+		status = http.StatusInternalServerError
+	case errors.As(err, new(*types.ModelTimeoutException)):
+		status = http.StatusRequestTimeout
+	case errors.As(err, new(*types.ValidationException)):
+		status = http.StatusBadRequest
+	}
+
+	return relaymodel.WrapperError(
+		meta.Mode,
+		status,
+		err,
+		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+	)
 }
