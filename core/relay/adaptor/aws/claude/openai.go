@@ -99,6 +99,7 @@ func OpenaiStreamHandler(
 	var (
 		usage      *relaymodel.ChatUsage
 		writed     bool
+		failed     bool
 		upstreamID string
 	)
 
@@ -170,16 +171,18 @@ func OpenaiStreamHandler(
 		}
 	}
 
-	// Bedrock reports a mid-stream failure as an exception on stream.Err()
-	// and closes Events(), not as a chunk. Before any output, return it so
-	// the relay can retry; after output, log it and close the stream as the
-	// other handlers do.
+	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk.
+	// Before any output it is returned so the relay can retry.
 	if streamErr := stream.Err(); streamErr != nil {
-		if writed {
-			log.Errorf("response error: %+v", streamErr)
-		} else {
+		if !writed {
 			return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
 		}
+
+		// the upstream failed mid-stream: pass the error on
+		// instead of ending the stream as a success
+		log.Errorf("response error: %+v", streamErr)
+		_ = render.OpenaiObjectData(c, bedrockStreamError(meta, streamErr))
+		failed = true
 	}
 
 	if usage == nil {
@@ -193,17 +196,22 @@ func OpenaiStreamHandler(
 				meta.OriginModel,
 			),
 		}
-		_ = render.OpenaiObjectData(c, &relaymodel.ChatCompletionsStreamResponse{
-			ID:      openai.ChatCompletionID(),
-			Model:   meta.OriginModel,
-			Object:  relaymodel.ChatCompletionChunkObject,
-			Created: time.Now().Unix(),
-			Choices: []*relaymodel.ChatCompletionsStreamResponseChoice{},
-			Usage:   usage,
-		})
+
+		if !failed {
+			_ = render.OpenaiObjectData(c, &relaymodel.ChatCompletionsStreamResponse{
+				ID:      openai.ChatCompletionID(),
+				Model:   meta.OriginModel,
+				Object:  relaymodel.ChatCompletionChunkObject,
+				Created: time.Now().Unix(),
+				Choices: []*relaymodel.ChatCompletionsStreamResponseChoice{},
+				Usage:   usage,
+			})
+		}
 	}
 
-	render.OpenaiDone(c)
+	if !failed {
+		render.OpenaiDone(c)
+	}
 
 	return adaptor.DoResponseResult{
 		Usage:      usage.ToModelUsage(),

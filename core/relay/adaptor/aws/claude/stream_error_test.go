@@ -1,6 +1,7 @@
 package aws_test
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -38,7 +39,7 @@ func attachStream(
 	stream *bedrockruntime.InvokeModelWithResponseStreamEventStream,
 ) {
 	field := reflect.ValueOf(output).Elem().FieldByName("eventStream")
-	target := reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())) //nolint:gosec // G103: test-only SDK field
+	target := reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr()))
 	target.Elem().Set(reflect.ValueOf(stream))
 }
 
@@ -64,87 +65,146 @@ func claudeStream(
 	return output
 }
 
-func runOpenaiStreamResult(
+type streamHandler func(*meta.Meta, *gin.Context) (adaptor.DoResponseResult, adaptor.Error)
+
+var streamHandlers = []struct {
+	name    string
+	handler streamHandler
+	mode    mode.Mode
+	path    string
+}{
+	{
+		name:    "openai",
+		handler: awsa.OpenaiStreamHandler,
+		mode:    mode.ChatCompletions,
+		path:    "/v1/chat/completions",
+	},
+	{name: "claude", handler: awsa.StreamHandler, mode: mode.Anthropic, path: "/v1/messages"},
+	{
+		name:    "gemini",
+		handler: awsa.GeminiStreamHandler,
+		mode:    mode.Gemini,
+		path:    "/v1beta/models/claude:streamGenerateContent",
+	},
+}
+
+const textDeltaChunk = `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hel"}}`
+
+func runStreamResult(
 	t *testing.T,
+	handler streamHandler,
+	requestMode mode.Mode,
+	path string,
 	streamErr error,
 	payloads ...string,
-) (string, error) {
+) (string, adaptor.DoResponseResult, adaptor.Error) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
-	ctx.Request = httptest.NewRequestWithContext(
-		t.Context(),
-		http.MethodPost,
-		"/v1/chat/completions",
-		nil,
-	)
+	ctx.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
 
-	m := meta.NewMeta(nil, mode.ChatCompletions, "claude", coremodel.ModelConfig{})
+	m := meta.NewMeta(nil, requestMode, "claude", coremodel.ModelConfig{})
 	m.Set(awsa.ResponseOutput, claudeStream(streamErr, payloads...))
 
-	_, err := awsa.OpenaiStreamHandler(m, ctx)
+	result, err := handler(m, ctx)
 
-	return recorder.Body.String(), err
+	return recorder.Body.String(), result, err
 }
 
-func TestOpenaiStreamHandler_StreamErrAfterOutput(t *testing.T) {
+func TestStreamHandlers_StreamErrBeforeOutput(t *testing.T) {
+	msg := "throttled"
+
+	for _, h := range streamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			output, result, err := runStreamResult(
+				t, h.handler, h.mode, h.path, &types.ThrottlingException{Message: &msg},
+			)
+
+			require.Error(t, err)
+			assert.Equal(t, http.StatusTooManyRequests, err.StatusCode())
+			assert.Contains(t, err.Error(), "throttled")
+			assert.Empty(t, output)
+			assert.Zero(t, result.Usage.TotalTokens)
+		})
+	}
+}
+
+func TestStreamHandlers_StreamErrAfterOutput(t *testing.T) {
 	msg := "Overloaded"
-	output, err := runOpenaiStreamResult(
-		t,
-		&types.ModelStreamErrorException{Message: &msg},
-		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hel"}}`,
-	)
 
+	for _, h := range streamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			output, _, err := runStreamResult(
+				t, h.handler, h.mode, h.path, &types.ModelStreamErrorException{Message: &msg},
+				textDeltaChunk,
+			)
+
+			require.Nil(t, err)
+			assert.Contains(t, output, "Hel")
+			assert.Contains(t, output, "Overloaded")
+			assert.Contains(t, output, `"error"`)
+			assert.NotContains(t, output, "[DONE]")
+			assert.NotContains(t, output, "message_stop")
+		})
+	}
+}
+
+func TestStreamHandlers_StreamErrAfterOutputUsesTheClientFormat(t *testing.T) {
+	msg := "throttled"
+
+	openaiOutput, _, err := runStreamResult(
+		t, awsa.OpenaiStreamHandler, mode.ChatCompletions, "/v1/chat/completions",
+		&types.ThrottlingException{Message: &msg}, textDeltaChunk,
+	)
 	require.Nil(t, err)
-	assert.Contains(t, output, `"content":"Hel"`)
-	assert.NotContains(t, output, `"error"`)
-	assert.Contains(t, output, "[DONE]")
-}
+	assert.Contains(t, openaiOutput, `data: {"error":{`)
+	assert.NotContains(t, openaiOutput, `"usage"`)
 
-func TestOpenaiStreamHandler_StreamErrBeforeOutput(t *testing.T) {
-	msg := "throttled"
-	output, err := runOpenaiStreamResult(
+	claudeOutput, _, err := runStreamResult(
+		t, awsa.StreamHandler, mode.Anthropic, "/v1/messages",
+		&types.ThrottlingException{Message: &msg}, textDeltaChunk,
+	)
+	require.Nil(t, err)
+	assert.Contains(t, claudeOutput, "event: error\ndata: {\"type\":\"error\",\"error\":{")
+	assert.Contains(t, claudeOutput, `"upstream_error"`)
+
+	geminiOutput, _, err := runStreamResult(
+		t, awsa.GeminiStreamHandler, mode.Gemini, "/v1beta/models/claude:streamGenerateContent",
+		&types.ThrottlingException{Message: &msg}, textDeltaChunk,
+	)
+	require.Nil(t, err)
+	assert.Contains(
 		t,
-		&types.ThrottlingException{Message: &msg},
+		geminiOutput,
+		`data: {"error":{"message":"ThrottlingException: throttled","status":"upstream_error","code":429}}`,
 	)
-
-	require.NotNil(t, err)
-
-	var adaptorErr adaptor.Error
-
-	require.ErrorAs(t, err, &adaptorErr)
-	assert.Equal(t, http.StatusTooManyRequests, adaptorErr.StatusCode())
-	assert.Contains(t, err.Error(), "throttled")
-	assert.NotContains(t, output, "[DONE]")
-	assert.Empty(t, output)
 }
 
-func TestClaudeStreamHandler_StreamErrBeforeOutputUsesAnthropicError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+func TestOpenaiStreamHandler_StreamErrStatus(t *testing.T) {
+	msg := "failed"
 
-	recorder := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(recorder)
-	ctx.Request = httptest.NewRequestWithContext(
-		t.Context(),
-		http.MethodPost,
-		"/v1/messages",
-		nil,
-	)
+	for _, tt := range []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{name: "model stream", err: &types.ModelStreamErrorException{Message: &msg}, status: http.StatusFailedDependency},
+		{name: "throttling", err: &types.ThrottlingException{Message: &msg}, status: http.StatusTooManyRequests},
+		{name: "unavailable", err: &types.ServiceUnavailableException{Message: &msg}, status: http.StatusServiceUnavailable},
+		{name: "internal", err: &types.InternalServerException{Message: &msg}, status: http.StatusInternalServerError},
+		{name: "timeout", err: &types.ModelTimeoutException{Message: &msg}, status: http.StatusRequestTimeout},
+		{name: "validation", err: &types.ValidationException{Message: &msg}, status: http.StatusBadRequest},
+		{name: "other", err: errors.New("connection reset"), status: http.StatusBadGateway},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := runStreamResult(
+				t, awsa.OpenaiStreamHandler, mode.ChatCompletions, "/v1/chat/completions", tt.err,
+			)
 
-	msg := "throttled"
-	m := meta.NewMeta(nil, mode.Anthropic, "claude", coremodel.ModelConfig{})
-	m.Set(awsa.ResponseOutput, claudeStream(&types.ThrottlingException{Message: &msg}))
-
-	_, err := awsa.StreamHandler(m, ctx)
-
-	require.NotNil(t, err)
-	assert.Equal(t, http.StatusTooManyRequests, err.StatusCode())
-
-	body, mErr := err.MarshalJSON()
-	require.NoError(t, mErr)
-	assert.Contains(t, string(body), `"type":"error"`)
-	assert.Contains(t, string(body), "throttled")
-	assert.Empty(t, recorder.Body.String())
+			require.Error(t, err)
+			assert.Equal(t, tt.status, err.StatusCode())
+		})
+	}
 }

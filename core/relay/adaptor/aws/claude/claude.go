@@ -151,12 +151,15 @@ func StreamHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 	}
 
 	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk.
+	// Before any output it is returned so the relay can retry; after output the
+	// client is told with an error event, which ends an Anthropic stream.
 	if streamErr := stream.Err(); streamErr != nil {
-		if writed {
-			log.Errorf("response error: %+v", streamErr)
-		} else {
+		if !writed {
 			return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
 		}
+
+		log.Errorf("response error: %+v", streamErr)
+		_ = render.ClaudeEventObjectData(c, "error", bedrockStreamError(meta, streamErr))
 	}
 
 	if usage == nil {
