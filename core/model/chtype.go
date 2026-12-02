@@ -61,6 +61,7 @@ const (
 	ChannelTypeTokenDance              ChannelType = 59
 	ChannelTypeVoyage                  ChannelType = 60
 	ChannelTypeTypeSafeAI              ChannelType = 61
+	ChannelTypeAssetFeed               ChannelType = 62
 )
 
 var channelTypeNames = map[ChannelType]string{
@@ -113,4 +114,5 @@ var channelTypeNames = map[ChannelType]string{
 	ChannelTypeTokenDance:              "TokenDance",
 	ChannelTypeVoyage:                  "voyage",
 	ChannelTypeTypeSafeAI:              "typesafeai",
+	ChannelTypeAssetFeed:               "assetfeed",
 }
