@@ -120,6 +120,8 @@ type GeminiChatResponse struct {
 	PromptFeedback *GeminiChatPromptFeedback `json:"promptFeedback,omitempty"`
 	UsageMetadata  *GeminiUsageMetadata      `json:"usageMetadata,omitempty"`
 	ModelVersion   string                    `json:"modelVersion,omitempty"`
+	// Error is set when the upstream fails mid-stream and sends an error chunk.
+	Error *GeminiError `json:"error,omitempty"`
 }
 
 // IsPromptBlocked reports whether the prompt was rejected before any candidate was generated.

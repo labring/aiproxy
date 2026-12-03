@@ -1700,6 +1700,8 @@ func StreamHandler(
 	webSearchGemini3 := isGemini3Meta(meta)
 	toolCallIndexes := make(map[int]int)
 
+	var writed, failed bool
+
 	for scanner.Scan() {
 		data := scanner.Bytes()
 		if !render.IsValidSSEData(data) {
@@ -1717,6 +1719,22 @@ func StreamHandler(
 		if err != nil {
 			log.Error("error unmarshalling stream response: " + err.Error())
 			continue
+		}
+
+		if geminiResponse.Error != nil {
+			streamErr := streamError(meta, geminiResponse.Error)
+			// before any output, return the error so the relay can retry
+			if !writed {
+				return adaptor.DoResponseResult{}, streamErr
+			}
+
+			// the upstream failed mid-stream: pass the error on
+			// instead of ending the stream as a success
+			log.Errorf("response error: %+v", streamErr)
+			_ = render.OpenaiObjectData(c, streamErr)
+			failed = true
+
+			break
 		}
 
 		response := streamResponseChat2OpenAI(meta, &geminiResponse)
@@ -1746,13 +1764,16 @@ func StreamHandler(
 		)
 
 		_ = render.OpenaiObjectData(c, response)
+		writed = true
 	}
 
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
 	}
 
-	render.OpenaiDone(c)
+	if !failed {
+		render.OpenaiDone(c)
+	}
 
 	usage.WebSearchCount = model.ZeroNullInt64(
 		geminiWebSearchCount(webSearchQueries, webSearchGrounded, webSearchGemini3),
