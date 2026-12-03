@@ -121,11 +121,7 @@ func ConvertTTSRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResul
 
 	doubaoRequest.Audio.VoiceType = request.Voice
 
-	if request.ResponseFormat == "" {
-		request.ResponseFormat = "pcm"
-	}
-
-	doubaoRequest.Audio.Encoding = request.ResponseFormat
+	doubaoRequest.Audio.Encoding = resolveTTSEncoding(request.ResponseFormat)
 
 	if volumeRatio, ok := floatFromTTSNode(node.Get("volume_ratio")); ok {
 		doubaoRequest.Audio.VolumeRatio = volumeRatio
@@ -155,6 +151,26 @@ func ConvertTTSRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResul
 	return adaptor.ConvertResult{
 		Body: bytes.NewReader(clientRequest),
 	}, nil
+}
+
+const ttsDefaultEncoding = "pcm"
+
+// Doubao TTS only accepts these encodings; OpenAI's "opus" maps to "ogg_opus".
+var ttsEncodings = map[string]string{
+	"pcm":      "pcm",
+	"wav":      "wav",
+	"mp3":      "mp3",
+	"ogg_opus": "ogg_opus",
+	"opus":     "ogg_opus",
+}
+
+func resolveTTSEncoding(responseFormat string) string {
+	format := strings.ToLower(strings.TrimSpace(responseFormat))
+	if encoding, ok := ttsEncodings[format]; ok {
+		return encoding
+	}
+
+	return ttsDefaultEncoding
 }
 
 func floatFromTTSNode(node *ast.Node) (float64, bool) {
