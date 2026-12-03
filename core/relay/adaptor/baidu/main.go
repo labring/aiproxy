@@ -88,15 +88,19 @@ func ConvertRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, 
 
 	messages := make([]relaymodel.Message, 0, len(request.Messages))
 	for _, message := range request.Messages {
-		if message.Role == relaymodel.RoleSystem || message.Role == relaymodel.RoleDeveloper {
-			systemParts = append(systemParts, message.StringContent())
+		if message.Role != relaymodel.RoleSystem && message.Role != relaymodel.RoleDeveloper {
+			messages = append(messages, message)
 			continue
 		}
 
-		messages = append(messages, message)
+		// empty instructions must not add blank lines to the persona
+		if content := message.StringContent(); content != "" {
+			systemParts = append(systemParts, content)
+		}
 	}
 
-	if len(systemParts) > 0 {
+	// keep the request untouched when there is nothing to extract
+	if len(messages) != len(request.Messages) {
 		baiduRequest.System = strings.Join(systemParts, "\n")
 		baiduRequest.Messages = messages
 	}
