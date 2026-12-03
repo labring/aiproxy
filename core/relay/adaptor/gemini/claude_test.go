@@ -329,6 +329,7 @@ func TestConvertClaudeRequest_TemperatureAndTopPAreForwarded(t *testing.T) {
 		Model:       "gemini-1.5-pro",
 		Temperature: &temperature,
 		TopP:        &topP,
+		TopK:        40,
 		Messages: []relaymodel.ClaudeAnyContentMessage{
 			{
 				Role:    relaymodel.RoleUser,
@@ -358,6 +359,7 @@ func TestConvertClaudeRequest_TemperatureAndTopPAreForwarded(t *testing.T) {
 	require.NotNil(t, geminiReq.GenerationConfig.TopP)
 	require.InDelta(t, 0.3, *geminiReq.GenerationConfig.Temperature, 1e-9)
 	require.InDelta(t, 0.8, *geminiReq.GenerationConfig.TopP, 1e-9)
+	require.InDelta(t, 40, geminiReq.GenerationConfig.TopK, 1e-9)
 }
 
 func TestClaudeHandlerUsageFromGeminiMetadata(t *testing.T) {

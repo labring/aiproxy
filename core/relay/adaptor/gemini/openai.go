@@ -339,6 +339,10 @@ func buildGenerationConfig(
 		if textRequest.TopP != nil {
 			config.TopP = textRequest.TopP
 		}
+
+		if textRequest.TopK > 0 {
+			config.TopK = float64(textRequest.TopK)
+		}
 	}
 
 	if config.Seed == nil {

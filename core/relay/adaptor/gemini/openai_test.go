@@ -1805,6 +1805,7 @@ func TestConvertRequest_TemperatureAndTopPByModel(t *testing.T) {
 				Messages:    []relaymodel.Message{{Role: "user", Content: "hi"}},
 				Temperature: &temperature,
 				TopP:        &topP,
+				TopK:        40,
 			})
 			req, _ := http.NewRequestWithContext(
 				t.Context(),
@@ -1826,6 +1827,7 @@ func TestConvertRequest_TemperatureAndTopPByModel(t *testing.T) {
 			if !tc.forwarded {
 				assert.Nil(t, geminiReq.GenerationConfig.Temperature)
 				assert.Nil(t, geminiReq.GenerationConfig.TopP)
+				assert.Zero(t, geminiReq.GenerationConfig.TopK)
 
 				return
 			}
@@ -1834,6 +1836,7 @@ func TestConvertRequest_TemperatureAndTopPByModel(t *testing.T) {
 			require.NotNil(t, geminiReq.GenerationConfig.TopP)
 			assert.InDelta(t, 0.3, *geminiReq.GenerationConfig.Temperature, 1e-9)
 			assert.InDelta(t, 0.8, *geminiReq.GenerationConfig.TopP, 1e-9)
+			assert.InDelta(t, 40, geminiReq.GenerationConfig.TopK, 1e-9)
 		})
 	}
 }
