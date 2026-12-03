@@ -68,6 +68,20 @@ type RequestConfig struct {
 // reserved data: 0x00 (1 byte)
 var defaultHeader = []byte{0x11, 0x10, 0x11, 0x00}
 
+// ttsDefaultEncoding is used when the requested response_format is missing
+// or has no Doubao counterpart.
+const ttsDefaultEncoding = "pcm"
+
+// ttsEncodings maps an OpenAI response_format to the encodings Doubao accepts;
+// OpenAI's "opus" is Doubao's "ogg_opus".
+var ttsEncodings = map[string]string{
+	"pcm":      "pcm",
+	"wav":      "wav",
+	"mp3":      "mp3",
+	"ogg_opus": "ogg_opus",
+	"opus":     "ogg_opus",
+}
+
 //nolint:gosec
 func ConvertTTSRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, error) {
 	request, err := utils.UnmarshalTTSRequest(req)
@@ -122,6 +136,9 @@ func ConvertTTSRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResul
 	doubaoRequest.Audio.VoiceType = request.Voice
 
 	doubaoRequest.Audio.Encoding = resolveTTSEncoding(request.ResponseFormat)
+	// the response declares this encoding, since the requested format may have
+	// been replaced by one that Doubao supports
+	meta.Set("audio_encoding", doubaoRequest.Audio.Encoding)
 
 	if volumeRatio, ok := floatFromTTSNode(node.Get("volume_ratio")); ok {
 		doubaoRequest.Audio.VolumeRatio = volumeRatio
@@ -153,17 +170,6 @@ func ConvertTTSRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResul
 	}, nil
 }
 
-const ttsDefaultEncoding = "pcm"
-
-// Doubao TTS only accepts these encodings; OpenAI's "opus" maps to "ogg_opus".
-var ttsEncodings = map[string]string{
-	"pcm":      "pcm",
-	"wav":      "wav",
-	"mp3":      "mp3",
-	"ogg_opus": "ogg_opus",
-	"opus":     "ogg_opus",
-}
-
 func resolveTTSEncoding(responseFormat string) string {
 	format := strings.ToLower(strings.TrimSpace(responseFormat))
 	if encoding, ok := ttsEncodings[format]; ok {
@@ -171,6 +177,21 @@ func resolveTTSEncoding(responseFormat string) string {
 	}
 
 	return ttsDefaultEncoding
+}
+
+func ttsContentType(encoding string) string {
+	switch encoding {
+	case "mp3":
+		return "audio/mpeg"
+	case "wav":
+		return "audio/wav"
+	case "ogg_opus":
+		return "audio/opus"
+	case "pcm":
+		return "audio/pcm"
+	default:
+		return ""
+	}
 }
 
 func floatFromTTSNode(node *ast.Node) (float64, bool) {
@@ -242,6 +263,12 @@ func TTSDoResponse(
 	defer conn.Close()
 
 	sseFormat := meta.GetString("stream_format") == "sse"
+
+	if !sseFormat {
+		if contentType := ttsContentType(meta.GetString("audio_encoding")); contentType != "" {
+			c.Writer.Header().Set("Content-Type", contentType)
+		}
+	}
 
 	usage := model.Usage{
 		InputTokens: meta.RequestUsage.InputTokens,

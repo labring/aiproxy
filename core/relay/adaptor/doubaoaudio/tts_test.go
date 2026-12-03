@@ -1,3 +1,4 @@
+//nolint:testpackage
 package doubaoaudio
 
 import (
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/labring/aiproxy/core/relay/mode"
@@ -27,6 +30,7 @@ func TestConvertTTSRequestEncoding(t *testing.T) {
 		{name: "wav", formatJSON: `,"response_format":"wav"`, wantEncoding: "wav"},
 		{name: "pcm", formatJSON: `,"response_format":"pcm"`, wantEncoding: "pcm"},
 		{name: "uppercase", formatJSON: `,"response_format":"MP3"`, wantEncoding: "mp3"},
+		{name: "padded", formatJSON: `,"response_format":" Opus "`, wantEncoding: "ogg_opus"},
 		{name: "opus", formatJSON: `,"response_format":"opus"`, wantEncoding: "ogg_opus"},
 		{name: "ogg_opus", formatJSON: `,"response_format":"ogg_opus"`, wantEncoding: "ogg_opus"},
 		{name: "aac unsupported", formatJSON: `,"response_format":"aac"`, wantEncoding: "pcm"},
@@ -65,6 +69,86 @@ func TestConvertTTSRequestEncoding(t *testing.T) {
 			var got DoubaoTTSRequest
 			require.NoError(t, json.Unmarshal(payload, &got))
 			require.Equal(t, tt.wantEncoding, got.Audio.Encoding)
+			require.Equal(t, tt.wantEncoding, m.GetString("audio_encoding"))
 		})
 	}
+}
+
+func TestTTSDoResponseDeclaresEncoding(t *testing.T) {
+	for _, tt := range []struct {
+		encoding    string
+		contentType string
+	}{
+		{encoding: "pcm", contentType: "audio/pcm"},
+		{encoding: "mp3", contentType: "audio/mpeg"},
+		{encoding: "wav", contentType: "audio/wav"},
+		{encoding: "ogg_opus", contentType: "audio/opus"},
+	} {
+		t.Run(tt.encoding, func(t *testing.T) {
+			conn := newTTSConn(t)
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/audio/speech",
+				nil,
+			)
+
+			m := meta.NewMeta(
+				&model.Channel{Key: "app|token"},
+				mode.AudioSpeech,
+				"doubao-tts",
+				model.ModelConfig{},
+			)
+			m.Set("ws_conn", conn)
+			m.Set("audio_encoding", tt.encoding)
+
+			_, err := TTSDoResponse(m, c, nil)
+			require.NoError(t, err)
+			require.Equal(t, tt.contentType, recorder.Header().Get("Content-Type"))
+			require.Equal(t, ttsTestAudio, recorder.Body.String())
+		})
+	}
+}
+
+const ttsTestAudio = "audio"
+
+// newTTSConn serves one last audio frame of the binary protocol.
+func newTTSConn(t *testing.T) *websocket.Conn {
+	t.Helper()
+
+	// audio-only server response (0xb) with a sequence number (flags 0x1);
+	// a negative sequence marks the last frame
+	message := append(
+		[]byte{
+			0x11, 0xb1, 0x11, 0x00,
+			0xff, 0xff, 0xff, 0xff,
+			0x00, 0x00, 0x00, byte(len(ttsTestAudio)),
+		},
+		ttsTestAudio...,
+	)
+
+	upgrader := websocket.Upgrader{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		_ = conn.WriteMessage(websocket.BinaryMessage, message)
+	}))
+	t.Cleanup(server.Close)
+
+	conn, resp, err := websocket.DefaultDialer.DialContext(
+		t.Context(),
+		"ws"+strings.TrimPrefix(server.URL, "http"),
+		nil,
+	)
+	require.NoError(t, err)
+	resp.Body.Close()
+
+	return conn
 }
