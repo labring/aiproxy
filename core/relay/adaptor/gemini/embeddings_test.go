@@ -79,3 +79,24 @@ func TestConvertEmbeddingRequestForwardsDimensions(t *testing.T) {
 		assert.Equal(t, 768, r.OutputDimensionality)
 	}
 }
+
+// A request without dimensions must not send the field, so that the model
+// default applies.
+func TestConvertEmbeddingRequestOmitsDimensionsWhenAbsent(t *testing.T) {
+	req := httptest.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		"/v1/embeddings",
+		strings.NewReader(`{"model":"gemini-embedding-001","input":"a"}`),
+	)
+
+	result, err := gemini.ConvertEmbeddingRequest(
+		&meta.Meta{ActualModel: "gemini-embedding-001"},
+		req,
+	)
+	require.NoError(t, err)
+
+	body, err := io.ReadAll(result.Body)
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), "outputDimensionality")
+}
