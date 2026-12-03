@@ -19,8 +19,16 @@ const geminiStreamErrorChunk = `data: {"error":{"code":503,"message":"The model 
 
 `
 
+const geminiStreamTextChunk = `data: {"candidates":[{"content":{"parts":[{"text":"Hello"}]}}]}
+
+`
+
+type geminiStreamHandler func(*meta.Meta, *gin.Context, *http.Response) (adaptor.DoResponseResult, adaptor.Error)
+
 func runGeminiStream(
 	t *testing.T,
+	handler geminiStreamHandler,
+	requestMode mode.Mode,
 	stream string,
 ) (*httptest.ResponseRecorder, error) {
 	t.Helper()
@@ -34,42 +42,117 @@ func runGeminiStream(
 		nil,
 	)
 
-	_, err := gemini.StreamHandler(
-		&meta.Meta{Mode: mode.ChatCompletions, OriginModel: "gemini-2.5-pro"},
+	_, err := handler(
+		&meta.Meta{Mode: requestMode, OriginModel: "gemini-2.5-pro"},
 		c,
 		&http.Response{
 			StatusCode: http.StatusOK,
 			Body:       io.NopCloser(strings.NewReader(stream)),
 		},
 	)
-	if err != nil {
-		return recorder, err
+
+	return recorder, err
+}
+
+var geminiStreamHandlers = []struct {
+	name    string
+	handler geminiStreamHandler
+	mode    mode.Mode
+}{
+	{name: "openai", handler: gemini.StreamHandler, mode: mode.ChatCompletions},
+	{name: "claude", handler: gemini.ClaudeStreamHandler, mode: mode.Anthropic},
+}
+
+func TestStreamHandlersReturnStreamErrorBeforeOutput(t *testing.T) {
+	for _, h := range geminiStreamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			recorder, err := runGeminiStream(t, h.handler, h.mode, geminiStreamErrorChunk)
+
+			var apiErr adaptor.Error
+
+			require.ErrorAs(t, err, &apiErr)
+			require.Equal(t, http.StatusServiceUnavailable, apiErr.StatusCode())
+			require.Contains(t, err.Error(), "The model is overloaded")
+			require.Empty(t, recorder.Body.String())
+		})
 	}
-
-	return recorder, nil
 }
 
-func TestStreamHandlerForwardsMidStreamError(t *testing.T) {
-	stream := `data: {"candidates":[{"content":{"parts":[{"text":"Hello"}]}}]}
+func TestStreamHandlersForwardStreamErrorAfterOutput(t *testing.T) {
+	for _, h := range geminiStreamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			recorder, err := runGeminiStream(
+				t, h.handler, h.mode, geminiStreamTextChunk+geminiStreamErrorChunk,
+			)
 
-` + geminiStreamErrorChunk
+			require.NoError(t, err)
 
-	recorder, err := runGeminiStream(t, stream)
+			body := recorder.Body.String()
+			require.Contains(t, body, "Hello")
+			require.Contains(t, body, "The model is overloaded")
+			require.Contains(t, body, `"upstream_error"`)
+			require.NotContains(t, body, "[DONE]")
+			require.NotContains(t, body, "message_stop")
+		})
+	}
+}
+
+func TestStreamHandlersForwardStreamErrorInTheClientFormat(t *testing.T) {
+	recorder, err := runGeminiStream(
+		t, gemini.StreamHandler, mode.ChatCompletions, geminiStreamTextChunk+geminiStreamErrorChunk,
+	)
 	require.NoError(t, err)
+	require.Contains(
+		t,
+		recorder.Body.String(),
+		`data: {"error":{"code":"UNAVAILABLE","message":"The model is overloaded. Please try again later.","type":"upstream_error"}`,
+	)
 
-	body := recorder.Body.String()
-	require.Contains(t, body, "Hello")
-	require.Contains(t, body, "The model is overloaded")
-	require.NotContains(t, body, "[DONE]")
+	recorder, err = runGeminiStream(
+		t, gemini.ClaudeStreamHandler, mode.Anthropic, geminiStreamTextChunk+geminiStreamErrorChunk,
+	)
+	require.NoError(t, err)
+	require.Contains(
+		t,
+		recorder.Body.String(),
+		"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"upstream_error\",\"message\":\"The model is overloaded. Please try again later.\"}}",
+	)
 }
 
-func TestStreamHandlerReturnsErrorBeforeOutput(t *testing.T) {
-	recorder, err := runGeminiStream(t, geminiStreamErrorChunk)
-	require.Error(t, err)
+func TestStreamHandlerStreamErrorStatus(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		chunk  string
+		status int
+	}{
+		{
+			name:   "http status",
+			chunk:  `data: {"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED"}}`,
+			status: http.StatusTooManyRequests,
+		},
+		{
+			name:   "missing code",
+			chunk:  `data: {"error":{"message":"boom","status":"INTERNAL"}}`,
+			status: http.StatusBadGateway,
+		},
+		{
+			name:   "non http code",
+			chunk:  `data: {"error":{"code":3,"message":"invalid","status":"INVALID_ARGUMENT"}}`,
+			status: http.StatusBadGateway,
+		},
+		{
+			name:   "empty message",
+			chunk:  `data: {"error":{"code":503,"status":"UNAVAILABLE"}}`,
+			status: http.StatusServiceUnavailable,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := runGeminiStream(t, gemini.StreamHandler, mode.ChatCompletions, tt.chunk)
 
-	var apiErr adaptor.Error
-	require.ErrorAs(t, err, &apiErr)
-	require.Equal(t, http.StatusServiceUnavailable, apiErr.StatusCode())
-	require.Contains(t, err.Error(), "The model is overloaded")
-	require.Empty(t, recorder.Body.String())
+			var apiErr adaptor.Error
+
+			require.ErrorAs(t, err, &apiErr)
+			require.Equal(t, tt.status, apiErr.StatusCode())
+		})
+	}
 }
