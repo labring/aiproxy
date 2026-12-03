@@ -1970,6 +1970,7 @@ definitions:
     - 59
     - 60
     - 61
+    - 62
     type: integer
     x-enum-varnames:
     - ChannelTypeOpenAI
@@ -2021,6 +2022,7 @@ definitions:
     - ChannelTypeTokenDance
     - ChannelTypeVoyage
     - ChannelTypeTypeSafeAI
+    - ChannelTypeAssetFeed
   model.ChartData:
     properties:
       audio_input_amount:
@@ -11430,6 +11432,7 @@ paths:
         - 59
         - 60
         - 61
+        - 62
         in: path
         name: type
         required: true
