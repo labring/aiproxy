@@ -37,5 +37,6 @@ type RerankResponse struct {
 }
 
 type SlimRerankResponse struct {
-	Meta RerankMeta `json:"meta"`
+	Meta  RerankMeta `json:"meta"`
+	Usage *ChatUsage `json:"usage,omitempty"`
 }

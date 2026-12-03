@@ -185,6 +185,21 @@ func RerankHandler(
 	}
 
 	if rerankResponse.Meta.Tokens == nil {
+		// Some OpenAI-compatible rerank APIs (e.g. Zhipu, Baidu v2) report
+		// usage in an OpenAI-style "usage" object instead of "meta.tokens".
+		if usage := rerankResponse.Usage; usage != nil &&
+			(usage.PromptTokens > 0 || usage.TotalTokens > 0) {
+			inputTokens := usage.PromptTokens
+			if inputTokens <= 0 {
+				inputTokens = usage.TotalTokens
+			}
+
+			return adaptor.DoResponseResult{Usage: model.Usage{
+				InputTokens: model.ZeroNullInt64(inputTokens),
+				TotalTokens: model.ZeroNullInt64(max(usage.TotalTokens, inputTokens)),
+			}}, nil
+		}
+
 		return adaptor.DoResponseResult{Usage: model.Usage{
 			InputTokens: meta.RequestUsage.InputTokens,
 			TotalTokens: meta.RequestUsage.InputTokens,
