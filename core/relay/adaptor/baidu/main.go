@@ -82,16 +82,23 @@ func ConvertRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, 
 		baiduRequest.PenaltyScore = &mappedScore
 	}
 
-	for i, message := range request.Messages {
-		if message.Role == "system" {
-			baiduRequest.System = message.StringContent()
+	// Wenxin takes a single system string, so merge every system/developer
+	// message into it and keep the rest of the conversation in order.
+	var systemParts []string
 
-			baiduRequest.Messages = make([]relaymodel.Message, 0, len(request.Messages)-1)
-			baiduRequest.Messages = append(baiduRequest.Messages, request.Messages[:i]...)
-			baiduRequest.Messages = append(baiduRequest.Messages, request.Messages[i+1:]...)
-
-			break
+	messages := make([]relaymodel.Message, 0, len(request.Messages))
+	for _, message := range request.Messages {
+		if message.Role == relaymodel.RoleSystem || message.Role == relaymodel.RoleDeveloper {
+			systemParts = append(systemParts, message.StringContent())
+			continue
 		}
+
+		messages = append(messages, message)
+	}
+
+	if len(systemParts) > 0 {
+		baiduRequest.System = strings.Join(systemParts, "\n")
+		baiduRequest.Messages = messages
 	}
 
 	data, err := sonic.Marshal(baiduRequest)
