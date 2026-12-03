@@ -18,7 +18,10 @@ func TestSupportMode(t *testing.T) {
 		require.True(t, a.SupportMode(meta.NewMeta(nil, m, "m", model.ModelConfig{})))
 	}
 
-	require.False(t, a.SupportMode(meta.NewMeta(nil, mode.ChatCompletions, "m", model.ModelConfig{})))
+	require.False(
+		t,
+		a.SupportMode(meta.NewMeta(nil, mode.ChatCompletions, "m", model.ModelConfig{})),
+	)
 }
 
 func TestDefaultBaseURL(t *testing.T) {
