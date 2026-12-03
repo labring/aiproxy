@@ -133,6 +133,29 @@ func TestConvertRequestKeepsEarlierUserTurnsInHistory(t *testing.T) {
 	}
 }
 
+func TestConvertRequestMapsDeveloperMessageToSystem(t *testing.T) {
+	t.Parallel()
+
+	req := &relaymodel.GeneralOpenAIRequest{
+		Model: "command-r",
+		Messages: []relaymodel.Message{
+			{Role: relaymodel.RoleDeveloper, Content: "answer in Spanish"},
+			{Role: "user", Content: "question"},
+		},
+	}
+
+	got := ConvertRequest(req)
+
+	want := []ChatMessage{{Role: "SYSTEM", Message: "answer in Spanish"}}
+	if len(got.ChatHistory) != len(want) {
+		t.Fatalf("ChatHistory = %+v, want %+v", got.ChatHistory, want)
+	}
+
+	if got.ChatHistory[0] != want[0] {
+		t.Fatalf("ChatHistory[0] = %+v, want %+v", got.ChatHistory[0], want[0])
+	}
+}
+
 func TestConvertRequestArrayContent(t *testing.T) {
 	t.Parallel()
 

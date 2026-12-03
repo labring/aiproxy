@@ -84,7 +84,7 @@ func ConvertRequest(textRequest *relaymodel.GeneralOpenAIRequest) *Request {
 			switch message.Role {
 			case "assistant":
 				role = "CHATBOT"
-			case "system":
+			case "system", relaymodel.RoleDeveloper:
 				role = "SYSTEM"
 			default:
 				role = "USER"
