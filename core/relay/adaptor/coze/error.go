@@ -37,14 +37,7 @@ func ErrorHandlerWithBody(statusCode int, respBody []byte) adaptor.Error {
 		return relaymodel.NewOpenAIError(statusCode, openAIError)
 	}
 
-	openAIError.Message = errResponse.Msg
-	openAIError.Code = errResponse.Code
-
-	if openAIError.Message == "" {
-		openAIError.Message = string(respBody)
-	}
-
-	return relaymodel.NewOpenAIError(statusCode, openAIError)
+	return newUpstreamError(statusCode, &errResponse, respBody)
 }
 
 // streamError converts an "error" event of a Coze stream. The HTTP status of
@@ -54,14 +47,18 @@ func streamError(info *ErrorInformation, data []byte) adaptor.Error {
 		info = &ErrorInformation{}
 	}
 
+	return newUpstreamError(http.StatusBadGateway, info, data)
+}
+
+func newUpstreamError(statusCode int, info *ErrorInformation, raw []byte) adaptor.Error {
 	openAIError := relaymodel.OpenAIError{
 		Type:    relaymodel.ErrorTypeUpstream,
 		Message: info.Msg,
 		Code:    info.Code,
 	}
 	if openAIError.Message == "" {
-		openAIError.Message = string(data)
+		openAIError.Message = string(raw)
 	}
 
-	return relaymodel.NewOpenAIError(http.StatusBadGateway, openAIError)
+	return relaymodel.NewOpenAIError(statusCode, openAIError)
 }
