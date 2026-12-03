@@ -46,3 +46,22 @@ func ErrorHandlerWithBody(statusCode int, respBody []byte) adaptor.Error {
 
 	return relaymodel.NewOpenAIError(statusCode, openAIError)
 }
+
+// streamError converts an "error" event of a Coze stream. The HTTP status of
+// the stream is already 200, so the failure is reported as a bad gateway.
+func streamError(info *ErrorInformation, data []byte) adaptor.Error {
+	if info == nil {
+		info = &ErrorInformation{}
+	}
+
+	openAIError := relaymodel.OpenAIError{
+		Type:    relaymodel.ErrorTypeUpstream,
+		Message: info.Msg,
+		Code:    info.Code,
+	}
+	if openAIError.Message == "" {
+		openAIError.Message = string(data)
+	}
+
+	return relaymodel.NewOpenAIError(http.StatusBadGateway, openAIError)
+}

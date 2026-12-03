@@ -96,6 +96,8 @@ func StreamHandler(
 	responseText := strings.Builder{}
 	createdTime := time.Now().Unix()
 
+	var writed, failed bool
+
 	scanner, cleanup := utils.NewScanner(resp.Body)
 	defer cleanup()
 
@@ -118,6 +120,22 @@ func StreamHandler(
 			continue
 		}
 
+		if cozeResponse.Event == "error" {
+			streamErr := streamError(cozeResponse.ErrorInformation, data)
+			// Before any output the error is returned so the relay can retry.
+			if !writed {
+				return adaptor.DoResponseResult{}, streamErr
+			}
+
+			// the upstream failed mid-stream: pass the error on
+			// instead of ending the stream as a success
+			log.Errorf("response error: %+v", streamErr)
+			_ = render.OpenaiObjectData(c, streamErr)
+			failed = true
+
+			break
+		}
+
 		response := StreamResponse2OpenAI(meta, &cozeResponse)
 		if response == nil {
 			continue
@@ -131,13 +149,16 @@ func StreamHandler(
 		response.Created = createdTime
 
 		_ = render.OpenaiObjectData(c, response)
+		writed = true
 	}
 
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
 	}
 
-	render.OpenaiDone(c)
+	if !failed {
+		render.OpenaiDone(c)
+	}
 
 	return adaptor.DoResponseResult{Usage: openai.ResponseText2Usage(
 		responseText.String(),
