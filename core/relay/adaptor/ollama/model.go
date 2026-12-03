@@ -62,9 +62,10 @@ type ChatResponse struct {
 }
 
 type EmbeddingRequest struct {
-	Options *Options `json:"options,omitempty"`
-	Model   string   `json:"model"`
-	Input   []string `json:"input"`
+	Options    *Options `json:"options,omitempty"`
+	Model      string   `json:"model"`
+	Input      []string `json:"input"`
+	Dimensions int      `json:"dimensions,omitempty"`
 }
 
 type EmbeddingResponse struct {

@@ -398,3 +398,58 @@ func TestConvertRequest_TopKOmittedWhenAbsent(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertEmbeddingRequest_ForwardsDimensions(t *testing.T) {
+	m := meta.NewMeta(
+		&model.Channel{Type: model.ChannelTypeOllama},
+		0,
+		"llama2",
+		model.ModelConfig{},
+	)
+
+	body := `{"model":"llama2","input":"hi","dimensions":256}`
+	req, _ := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"http://localhost:11434/api/embed",
+		strings.NewReader(body),
+	)
+
+	result, err := ollama.ConvertEmbeddingRequest(m, req)
+	assert.NoError(t, err)
+
+	bodyBytes, _ := io.ReadAll(result.Body)
+
+	var got map[string]any
+	assert.NoError(t, json.Unmarshal(bodyBytes, &got))
+	assert.EqualValues(t, 256, got["dimensions"])
+}
+
+// A request without dimensions must not send the field, so that the model
+// default applies instead of a zero value.
+func TestConvertEmbeddingRequest_DimensionsOmittedWhenAbsent(t *testing.T) {
+	m := meta.NewMeta(
+		&model.Channel{Type: model.ChannelTypeOllama},
+		0,
+		"llama2",
+		model.ModelConfig{},
+	)
+
+	req, _ := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"http://localhost:11434/api/embed",
+		strings.NewReader(`{"model":"llama2","input":"hi"}`),
+	)
+
+	result, err := ollama.ConvertEmbeddingRequest(m, req)
+	assert.NoError(t, err)
+
+	bodyBytes, _ := io.ReadAll(result.Body)
+
+	var got map[string]any
+	assert.NoError(t, json.Unmarshal(bodyBytes, &got))
+
+	_, sent := got["dimensions"]
+	assert.False(t, sent, "dimensions must stay absent, got %v", got)
+}

@@ -75,6 +75,7 @@ type GeneralOpenAIRequest struct {
 	MaxCompletionTokens  int                 `json:"max_completion_tokens,omitempty"`
 	TopK                 int                 `json:"top_k,omitempty"`
 	NumCtx               int                 `json:"num_ctx,omitempty"`
+	Dimensions           int                 `json:"dimensions,omitempty"`
 	Stream               bool                `json:"stream,omitempty"`
 	ParallelToolCalls    *bool               `json:"parallel_tool_calls,omitempty"`
 	ReasoningEffort      *string             `json:"reasoning_effort,omitempty"`

@@ -30,7 +30,8 @@ func ConvertEmbeddingRequest(
 
 	for i, input := range inputs {
 		requests[i] = EmbeddingRequest{
-			Model: model,
+			Model:                model,
+			OutputDimensionality: request.Dimensions,
 			Content: relaymodel.GeminiChatContent{
 				Parts: []*relaymodel.GeminiPart{
 					{

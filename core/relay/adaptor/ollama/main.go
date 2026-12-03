@@ -348,8 +348,9 @@ func ConvertEmbeddingRequest(
 	request.Model = meta.ActualModel
 
 	data, err := sonic.Marshal(&EmbeddingRequest{
-		Model: request.Model,
-		Input: request.ParseInput(),
+		Model:      request.Model,
+		Input:      request.ParseInput(),
+		Dimensions: request.Dimensions,
 		Options: &Options{
 			Seed:             int(request.Seed),
 			Temperature:      request.Temperature,
