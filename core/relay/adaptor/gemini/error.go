@@ -90,3 +90,25 @@ func parseGeminiError(statusCode int, respBody []byte) relaymodel.GeminiError {
 
 	return errResponse.Error
 }
+
+// streamError converts an error chunk sent by Gemini inside a stream.
+func streamError(meta *meta.Meta, geminiError *relaymodel.GeminiError) adaptor.Error {
+	status := geminiError.Code
+	if status < http.StatusBadRequest || status > 599 {
+		status = http.StatusBadGateway
+	}
+
+	message := geminiError.Message
+	if message == "" {
+		message = geminiError.Status
+	}
+
+	opts := []relaymodel.WrapperErrorOptionFunc{
+		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+	}
+	if geminiError.Status != "" {
+		opts = append(opts, relaymodel.WithCode(geminiError.Status))
+	}
+
+	return relaymodel.WrapperErrorWithMessage(meta.Mode, status, message, opts...)
+}

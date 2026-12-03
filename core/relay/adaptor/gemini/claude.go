@@ -181,6 +181,7 @@ func ClaudeStreamHandler(
 		currentContentType  = ""
 		thinkingSignature   string
 		sentMessageStart    = false
+		failed              bool
 		toolCallsBuffer     = make(map[int]*relaymodel.ClaudeContent)
 	)
 
@@ -223,6 +224,24 @@ func ClaudeStreamHandler(
 		if err != nil {
 			log.Error("error unmarshalling stream response: " + err.Error())
 			continue
+		}
+
+		if geminiResponse.Error != nil {
+			streamErr := streamError(meta, geminiResponse.Error)
+			// before any output, return the error so the relay can retry
+			if !sentMessageStart {
+				return adaptor.DoResponseResult{}, streamErr
+			}
+
+			// the upstream failed mid-stream: pass the error on
+			// instead of ending the stream as a success
+			log.Errorf("response error: %+v", streamErr)
+			closeCurrentBlock()
+
+			_ = render.ClaudeEventObjectData(c, "error", streamErr)
+			failed = true
+
+			break
 		}
 
 		// Send message_start event (only once)
@@ -377,12 +396,17 @@ func ClaudeStreamHandler(
 		log.Error("error reading stream: " + err.Error())
 	}
 
-	// Close the last open content block
-	closeCurrentBlock()
-
 	usage.WebSearchCount = model.ZeroNullInt64(
 		geminiWebSearchCount(webSearchQueries, webSearchGrounded, webSearchGemini3),
 	)
+
+	if failed {
+		// the stream already ended with an error event
+		return adaptor.DoResponseResult{Usage: usage}, nil
+	}
+
+	// Close the last open content block
+	closeCurrentBlock()
 
 	claudeUsage := relaymodel.ClaudeFromModelUsage(usage)
 
