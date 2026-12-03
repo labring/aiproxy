@@ -17,6 +17,7 @@ func TestConvertRequestSystemMessage(t *testing.T) {
 	user := relaymodel.Message{Role: "user", Content: "hello"}
 	assistant := relaymodel.Message{Role: "assistant", Content: "hi"}
 	system := relaymodel.Message{Role: "system", Content: "be helpful"}
+	developer := relaymodel.Message{Role: "developer", Content: "be brief"}
 
 	for _, tc := range []struct {
 		name     string
@@ -28,6 +29,25 @@ func TestConvertRequestSystemMessage(t *testing.T) {
 		{"middle system", []relaymodel.Message{user, system, assistant}, "be helpful", []relaymodel.Message{user, assistant}},
 		{"trailing system", []relaymodel.Message{user, system}, "be helpful", []relaymodel.Message{user}},
 		{"no system", []relaymodel.Message{user, assistant}, "", []relaymodel.Message{user, assistant}},
+		{"developer", []relaymodel.Message{developer, user}, "be brief", []relaymodel.Message{user}},
+		{
+			"all system and developer",
+			[]relaymodel.Message{system, user, developer, assistant, system, user},
+			"be helpful\nbe brief\nbe helpful",
+			[]relaymodel.Message{user, assistant, user},
+		},
+		{
+			"empty instructions",
+			[]relaymodel.Message{{Role: "system"}, user, {Role: "developer", Content: ""}, assistant},
+			"",
+			[]relaymodel.Message{user, assistant},
+		},
+		{
+			"empty instruction between",
+			[]relaymodel.Message{system, {Role: "system"}, developer, user},
+			"be helpful\nbe brief",
+			[]relaymodel.Message{user},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body, err := json.Marshal(relaymodel.GeneralOpenAIRequest{Messages: tc.messages})
