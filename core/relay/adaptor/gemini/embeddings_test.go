@@ -53,3 +53,29 @@ func TestEmbeddingHandlerKeepsBatchIndex(t *testing.T) {
 		assert.InDelta(t, 0.1*float64(i+1), item.Embedding[0], 1e-9)
 	}
 }
+
+func TestConvertEmbeddingRequestForwardsDimensions(t *testing.T) {
+	req := httptest.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		"/v1/embeddings",
+		strings.NewReader(`{"model":"gemini-embedding-001","input":["a","b"],"dimensions":768}`),
+	)
+
+	result, err := gemini.ConvertEmbeddingRequest(
+		&meta.Meta{ActualModel: "gemini-embedding-001"},
+		req,
+	)
+	require.NoError(t, err)
+
+	body, err := io.ReadAll(result.Body)
+	require.NoError(t, err)
+
+	var got gemini.BatchEmbeddingRequest
+	require.NoError(t, sonic.Unmarshal(body, &got))
+	require.Len(t, got.Requests, 2)
+
+	for _, r := range got.Requests {
+		assert.Equal(t, 768, r.OutputDimensionality)
+	}
+}
