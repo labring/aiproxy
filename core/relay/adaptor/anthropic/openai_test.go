@@ -732,6 +732,41 @@ func TestOpenAIConvertRequest_AssistantReasoningDoesNotReplaceContent(t *testing
 	require.Equal(t, "final answer", claudeReq.Messages[1].Content[0].Text)
 }
 
+func TestOpenAIConvertRequest_DeveloperMessageBecomesSystem(t *testing.T) {
+	m := meta.NewMeta(
+		&model.Channel{},
+		mode.ChatCompletions,
+		"claude-sonnet-4-20250514",
+		model.ModelConfig{},
+	)
+
+	reqBody := relaymodel.GeneralOpenAIRequest{
+		Model: "claude-sonnet-4-20250514",
+		Messages: []relaymodel.Message{
+			{Role: relaymodel.RoleDeveloper, Content: "Answer in Spanish."},
+			{Role: "user", Content: "hi"},
+		},
+	}
+
+	data, err := sonic.Marshal(reqBody)
+	require.NoError(t, err)
+
+	req, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"http://localhost/v1/chat/completions",
+		bytes.NewBuffer(data),
+	)
+	require.NoError(t, err)
+
+	claudeReq, err := anthropic.OpenAIConvertRequest(m, req)
+	require.NoError(t, err)
+	require.Len(t, claudeReq.System, 1)
+	require.Equal(t, "Answer in Spanish.", claudeReq.System[0].Text)
+	require.Len(t, claudeReq.Messages, 1)
+	require.Equal(t, relaymodel.RoleUser, claudeReq.Messages[0].Role)
+}
+
 func TestOpenAIConvertRequest_StopSequences(t *testing.T) {
 	m := meta.NewMeta(
 		&model.Channel{},

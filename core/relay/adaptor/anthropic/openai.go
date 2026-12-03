@@ -215,7 +215,7 @@ func openAIConvertRequest(
 		// on this copy: reasoning must not replace the visible message text.
 		message.ReasoningContent = ""
 
-		if message.Role == relaymodel.RoleSystem {
+		if message.Role == relaymodel.RoleSystem || message.Role == relaymodel.RoleDeveloper {
 			claudeRequest.System = append(claudeRequest.System, relaymodel.ClaudeContent{
 				Type:         relaymodel.ClaudeContentTypeText,
 				Text:         message.StringContent(),

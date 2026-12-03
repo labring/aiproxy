@@ -933,7 +933,7 @@ func buildContents(
 			appendAssistantToolCalls(&content, message.ToolCalls, toolCallMap)
 		case message.Role == "tool" && message.ToolCallID != "":
 			appendToolResponse(&content, message, toolCallMap)
-		case message.Role == relaymodel.RoleSystem:
+		case message.Role == relaymodel.RoleSystem || message.Role == relaymodel.RoleDeveloper:
 			if systemContent == nil {
 				systemContent = &relaymodel.GeminiChatContent{Role: relaymodel.RoleUser}
 			}
