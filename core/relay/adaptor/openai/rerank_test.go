@@ -151,6 +151,30 @@ func TestRerankHandlerUsesUpstreamUsageWithoutMeta(t *testing.T) {
 			wantTotal: 17,
 		},
 		{
+			name:      "total above prompt tokens",
+			body:      `{"id":"r4","results":[{"index":0,"relevance_score":0.9}],"usage":{"prompt_tokens":40,"completion_tokens":2,"total_tokens":42}}`,
+			wantInput: 40,
+			wantTotal: 42,
+		},
+		{
+			name:      "prompt tokens without total",
+			body:      `{"id":"r5","results":[{"index":0,"relevance_score":0.9}],"usage":{"prompt_tokens":9}}`,
+			wantInput: 9,
+			wantTotal: 9,
+		},
+		{
+			name:      "meta tokens win over usage",
+			body:      `{"id":"r6","results":[{"index":0,"relevance_score":0.9}],"meta":{"tokens":{"input_tokens":11,"output_tokens":0}},"usage":{"prompt_tokens":42,"total_tokens":42}}`,
+			wantInput: 11,
+			wantTotal: 11,
+		},
+		{
+			name:      "zero usage falls back to estimate",
+			body:      `{"id":"r7","results":[{"index":0,"relevance_score":0.9}],"usage":{"prompt_tokens":0,"total_tokens":0}}`,
+			wantInput: 7,
+			wantTotal: 7,
+		},
+		{
 			name:      "no usage falls back to estimate",
 			body:      `{"id":"r3","results":[{"index":0,"relevance_score":0.9}]}`,
 			wantInput: 7,

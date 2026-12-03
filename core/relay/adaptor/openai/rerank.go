@@ -196,7 +196,7 @@ func RerankHandler(
 
 			return adaptor.DoResponseResult{Usage: model.Usage{
 				InputTokens: model.ZeroNullInt64(inputTokens),
-				TotalTokens: model.ZeroNullInt64(inputTokens),
+				TotalTokens: model.ZeroNullInt64(max(usage.TotalTokens, inputTokens)),
 			}}, nil
 		}
 
