@@ -48,6 +48,11 @@ func convertClaudeRequest(
 		return adaptor.ConvertResult{}, err
 	}
 
+	// Gemini documents topK, which the OpenAI-shaped conversion leaves out.
+	if err := openai.ForwardClaudeTopK(req)(textRequest); err != nil {
+		return adaptor.ConvertResult{}, err
+	}
+
 	textRequest.Model = meta.ActualModel
 	meta.Set("stream", textRequest.Stream)
 
