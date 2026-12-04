@@ -310,6 +310,7 @@ func StreamHandler(
 			}
 
 			log.Error("response stream failed after data was sent: " + ollamaResponse.Error)
+
 			_ = render.OpenaiObjectData(c, streamErr)
 			failed = true
 

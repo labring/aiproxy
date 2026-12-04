@@ -227,6 +227,7 @@ func StreamHandler(
 			}
 
 			log.Error("response stream failed after data was sent: " + baiduResponse.ErrorMsg)
+
 			_ = render.OpenaiObjectData(c, streamErr)
 			failed = true
 

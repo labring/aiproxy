@@ -87,7 +87,8 @@ func TestStreamHandlerStopsOnMidStreamError(t *testing.T) {
 		t.Fatalf("chunks = %d, want 1", count)
 	}
 
-	if !strings.Contains(out, `data: {"error":{`) || !strings.Contains(out, `"message":"rate limit"`) {
+	if !strings.Contains(out, `data: {"error":{`) ||
+		!strings.Contains(out, `"message":"rate limit"`) {
 		t.Errorf("upstream error was not forwarded: %s", out)
 	}
 
