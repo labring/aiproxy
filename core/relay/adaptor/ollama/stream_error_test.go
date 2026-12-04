@@ -104,4 +104,7 @@ func TestStreamHandlerStopsOnMidStreamError(t *testing.T) {
 	body := recorder.Body.String()
 	assert.Equal(t, 1, strings.Count(body, `"chat.completion.chunk"`))
 	assert.NotContains(t, body, "after")
+	assert.Contains(t, body, `data: {"error":{`)
+	assert.Contains(t, body, `"message":"model runner stopped"`)
+	assert.NotContains(t, body, "[DONE]")
 }
