@@ -274,6 +274,44 @@ func TestAdaptorDoResponseChatDoesNotUseResponsesOnlyConversion(t *testing.T) {
 	}
 }
 
+func TestAdaptorDoResponseAudioSpeechUsesOpenAIUsage(t *testing.T) {
+	sfAdaptor := &Adaptor{}
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/audio/speech",
+		nil,
+	)
+
+	m := meta.NewMeta(nil, mode.AudioSpeech, "FunAudioLLM/CosyVoice2-0.5B", coremodel.ModelConfig{})
+	m.Set("stream_format", "sse")
+	m.RequestUsage = coremodel.Usage{InputTokens: 14}
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"audio/mpeg"}},
+		Body:       io.NopCloser(bytes.NewReader([]byte("mock-audio-bytes-longer-than-14"))),
+	}
+
+	result, adaptorErr := sfAdaptor.DoResponse(m, nil, ctx, resp)
+	if adaptorErr != nil {
+		t.Fatalf("DoResponse returned error: %v", adaptorErr)
+	}
+
+	if int64(result.Usage.InputTokens) != 14 ||
+		int64(result.Usage.OutputTokens) != 0 ||
+		int64(result.Usage.TotalTokens) != 14 {
+		t.Fatalf("unexpected usage: %#v", result.Usage)
+	}
+
+	wantDone := `"usage":{"input_tokens":14,"output_tokens":0,"total_tokens":14}`
+	if !bytes.Contains(recorder.Body.Bytes(), []byte(wantDone)) {
+		t.Fatalf("expected SSE body to contain %s, got %s", wantDone, recorder.Body.String())
+	}
+}
+
 func TestConvertAnthropicRequestUsesChatCompletionsShape(t *testing.T) {
 	sfAdaptor := &Adaptor{}
 	m := meta.NewMeta(nil, mode.Anthropic, "claude-alias", coremodel.ModelConfig{})
