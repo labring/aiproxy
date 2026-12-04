@@ -1346,14 +1346,17 @@ func TTSHandler(
 	}
 	if geminiResponse.UsageMetadata != nil {
 		modelUsage := geminiResponse.UsageMetadata.ToModelUsage()
-		usage.InputTokens = int64(modelUsage.InputTokens)
-		usage.OutputTokens = int64(modelUsage.AudioOutputTokens)
 
-		if usage.OutputTokens == 0 {
-			usage.OutputTokens = int64(modelUsage.OutputTokens)
+		outputTokens := int64(modelUsage.AudioOutputTokens)
+		if outputTokens == 0 {
+			outputTokens = int64(modelUsage.OutputTokens)
 		}
 
-		usage.TotalTokens = int64(modelUsage.TotalTokens)
+		usage = relaymodel.TextToSpeechUsage{
+			InputTokens:  int64(modelUsage.InputTokens),
+			OutputTokens: outputTokens,
+			TotalTokens:  int64(modelUsage.TotalTokens),
+		}.Normalized()
 	}
 
 	if audioData == "" {

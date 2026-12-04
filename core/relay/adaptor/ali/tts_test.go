@@ -599,7 +599,142 @@ func TestTTSSSEResponseAndTaskFailed(t *testing.T) {
 		assert.Contains(t, body, `"type":"speech.audio.delta"`)
 		assert.Contains(t, body, base64.StdEncoding.EncodeToString([]byte("hello-audio")))
 		assert.Contains(t, body, `"type":"speech.audio.done"`)
-		assert.Contains(t, body, `"total_tokens":12`)
+		assert.Contains(t, body, `"usage":{"input_tokens":12,"output_tokens":0,"total_tokens":12}`)
+	})
+
+	t.Run("dual usage payload respects token vs character billed models", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name            string
+			modelName       string
+			modelConfig     model.ModelConfig
+			wantUsageJSON   string
+			wantInput       int64
+			wantOutput      int64
+			wantAudioOutput int64
+			wantTotal       int64
+		}{
+			{
+				name:            "qwen-audio-3.1-tts-flash emits token usage",
+				modelName:       "qwen-audio-3.1-tts-flash",
+				wantUsageJSON:   `"usage":{"input_tokens":22,"output_tokens":52,"total_tokens":74}`,
+				wantInput:       22,
+				wantOutput:      52,
+				wantAudioOutput: 52,
+				wantTotal:       74,
+			},
+			{
+				name:            "qwen-audio-3.1-tts-plus emits characters as input_tokens with zero output",
+				modelName:       "qwen-audio-3.1-tts-plus",
+				wantUsageJSON:   `"usage":{"input_tokens":42,"output_tokens":0,"total_tokens":42}`,
+				wantInput:       42,
+				wantOutput:      0,
+				wantAudioOutput: 0,
+				wantTotal:       42,
+			},
+			{
+				name:      "configured audio output price prefers token usage",
+				modelName: "qwen-audio-custom-tts",
+				modelConfig: model.ModelConfig{
+					Price: model.Price{
+						InputPrice:       1.5,
+						AudioOutputPrice: 12,
+					},
+				},
+				wantUsageJSON:   `"usage":{"input_tokens":22,"output_tokens":52,"total_tokens":74}`,
+				wantInput:       22,
+				wantOutput:      52,
+				wantAudioOutput: 52,
+				wantTotal:       74,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				upstream := httptest.NewServer(
+					http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+						require.NoError(t, err)
+
+						defer conn.Close()
+
+						var runMsg ali.TTSMessage
+						require.NoError(t, conn.ReadJSON(&runMsg))
+						require.NoError(t, conn.WriteJSON(ali.TTSMessage{
+							Header: ali.TTSHeader{
+								Event:  "task-started",
+								TaskID: runMsg.Header.TaskID,
+							},
+						}))
+
+						for {
+							var frame ali.TTSMessage
+							require.NoError(t, conn.ReadJSON(&frame))
+
+							if frame.Header.Action == "finish-task" {
+								break
+							}
+						}
+
+						require.NoError(
+							t,
+							conn.WriteMessage(websocket.BinaryMessage, []byte("audio-data")),
+						)
+						require.NoError(
+							t,
+							conn.WriteMessage(
+								websocket.TextMessage,
+								[]byte(
+									`{"header":{"event":"task-finished"},"payload":{"usage":{"characters":42,"input_tokens":22,"output_tokens":52,"total_tokens":74}}}`,
+								),
+							),
+						)
+
+						for {
+							if _, _, err := conn.ReadMessage(); err != nil {
+								return
+							}
+						}
+					}),
+				)
+				defer upstream.Close()
+
+				payload, err := json.Marshal(map[string]any{
+					"model":         tc.modelName,
+					"voice":         "longanlingxin_v3.1",
+					"input":         "hello",
+					"stream_format": "sse",
+				})
+				require.NoError(t, err)
+
+				mt := meta.NewMeta(
+					&model.Channel{BaseURL: upstream.URL, Key: "channel-key"},
+					mode.AudioSpeech,
+					tc.modelName,
+					tc.modelConfig,
+				)
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequestWithContext(
+					t.Context(),
+					http.MethodPost,
+					"/v1/audio/speech",
+					bytes.NewReader(payload),
+				)
+				c.Request.Header.Set("Content-Type", "application/json")
+
+				result, _, relayErr := controller.DoHelper(&ali.Adaptor{}, c, mt, nil)
+				require.Nil(t, relayErr)
+				assert.EqualValues(t, tc.wantInput, result.Usage.InputTokens)
+				assert.EqualValues(t, tc.wantOutput, result.Usage.OutputTokens)
+				assert.EqualValues(t, tc.wantAudioOutput, result.Usage.AudioOutputTokens)
+				assert.EqualValues(t, tc.wantTotal, result.Usage.TotalTokens)
+
+				body := recorder.Body.String()
+				assert.Contains(t, body, tc.wantUsageJSON)
+			})
+		}
 	})
 
 	for _, streamFormat := range []string{"", "sse"} {

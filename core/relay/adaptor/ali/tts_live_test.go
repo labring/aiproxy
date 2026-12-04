@@ -73,12 +73,24 @@ func TestAliTTSLive(t *testing.T) {
 	require.Equal(t, model.ChannelTypeAli, channel.Data.Type)
 
 	cases := []struct {
-		model string
-		voice string
+		model          string
+		voice          string
+		streamFormat   string
+		wantZeroOutput bool
 	}{
-		{model: "qwen-audio-3.1-tts-plus", voice: "longanlingxin_v3.1"},
-		{model: "cosyvoice-v2", voice: "longxiaochun_v2"},
-		{model: "sambert-v1", voice: "zhinan"},
+		{
+			model:        "qwen-audio-3.1-tts-flash",
+			voice:        "longanlingxin_v3.1",
+			streamFormat: "sse",
+		},
+		{
+			model:          "qwen-audio-3.1-tts-plus",
+			voice:          "longanlingxin_v3.1",
+			streamFormat:   "sse",
+			wantZeroOutput: true,
+		},
+		{model: "cosyvoice-v2", voice: "longxiaochun_v2", wantZeroOutput: true},
+		{model: "sambert-v1", voice: "zhinan", wantZeroOutput: true},
 	}
 
 	for _, tc := range cases {
@@ -99,6 +111,10 @@ func TestAliTTSLive(t *testing.T) {
 				"input":           "你好，这是一条语音合成测试。",
 				"response_format": "mp3",
 			}
+			if tc.streamFormat != "" {
+				body["stream_format"] = tc.streamFormat
+			}
+
 			rawBody, err := json.Marshal(body)
 			require.NoError(t, err)
 
@@ -117,17 +133,31 @@ func TestAliTTSLive(t *testing.T) {
 			result, _, relayErr := controller.DoHelper(&ali.Adaptor{}, c, mt, nil)
 			require.Nil(t, relayErr)
 			require.Equal(t, http.StatusOK, recorder.Code)
-			require.Equal(t, "audio/mpeg", recorder.Header().Get("Content-Type"))
 
-			audio := recorder.Body.Bytes()
-			require.Greater(t, len(audio), 256)
+			rawResp := recorder.Body.Bytes()
+			require.Greater(t, len(rawResp), 256)
 			require.Positive(t, int64(result.Usage.TotalTokens))
 
+			if tc.wantZeroOutput {
+				require.Zero(t, int64(result.Usage.OutputTokens))
+			} else {
+				require.Positive(t, int64(result.Usage.OutputTokens))
+			}
+
+			if tc.streamFormat == "sse" {
+				require.Contains(t, string(rawResp), `"type":"speech.audio.done"`)
+				require.Contains(t, string(rawResp), `"input_tokens":`)
+				require.Contains(t, string(rawResp), `"output_tokens":`)
+			} else {
+				require.Equal(t, "audio/mpeg", recorder.Header().Get("Content-Type"))
+			}
+
 			t.Logf(
-				"model=%s voice=%s bytes=%d input_tokens=%d output_tokens=%d total_tokens=%d elapsed=%s",
+				"model=%s voice=%s stream_format=%s bytes=%d input=%d output=%d total=%d elapsed=%s",
 				tc.model,
 				tc.voice,
-				len(audio),
+				tc.streamFormat,
+				len(rawResp),
 				result.Usage.InputTokens,
 				result.Usage.OutputTokens,
 				result.Usage.TotalTokens,

@@ -153,27 +153,27 @@ func ttsStreamHandler(
 		case relaymodel.TextToSpeechSSEResponseTypeDone:
 			// Final response with usage
 			if sseResponse.Usage != nil {
-				totalUsage = sseResponse.Usage
-				render.OpenaiAudioDone(c, *totalUsage)
+				normalized := sseResponse.Usage.Normalized()
+				totalUsage = &normalized
+				render.OpenaiAudioDone(c, normalized)
 			}
 		}
 	}
-
-	render.OpenaiDone(c)
 
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading TTS stream: " + err.Error())
 	}
 
-	// If no usage was provided, use the request usage
+	// If no usage was provided, fall back to input character count before [DONE].
 	if totalUsage == nil {
 		totalUsage = &relaymodel.TextToSpeechUsage{
-			InputTokens:  int64(meta.RequestUsage.InputTokens),
-			OutputTokens: 0, // TTS doesn't have output tokens in the traditional sense
-			TotalTokens:  int64(meta.RequestUsage.InputTokens),
+			InputTokens: int64(meta.RequestUsage.InputTokens),
+			TotalTokens: int64(meta.RequestUsage.InputTokens),
 		}
 		render.OpenaiAudioDone(c, *totalUsage)
 	}
+
+	render.OpenaiDone(c)
 
 	return adaptor.DoResponseResult{Usage: totalUsage.ToModelUsage()}, nil
 }

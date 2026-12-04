@@ -28,11 +28,27 @@ type TextToSpeechUsage struct {
 	TotalTokens  int64 `json:"total_tokens"`
 }
 
+// Normalized returns a copy whose total_tokens covers the input and output
+// tokens, as some upstreams report a smaller total.
+func (u TextToSpeechUsage) Normalized() TextToSpeechUsage {
+	if sum := u.InputTokens + u.OutputTokens; sum > u.TotalTokens {
+		u.TotalTokens = sum
+	}
+
+	return u
+}
+
 func (u *TextToSpeechUsage) ToModelUsage() model.Usage {
+	if u == nil {
+		return model.Usage{}
+	}
+
+	usage := u.Normalized()
+
 	return model.Usage{
-		InputTokens:       model.ZeroNullInt64(u.InputTokens),
-		OutputTokens:      model.ZeroNullInt64(u.OutputTokens),
-		AudioOutputTokens: model.ZeroNullInt64(u.OutputTokens),
-		TotalTokens:       model.ZeroNullInt64(u.TotalTokens),
+		InputTokens:       model.ZeroNullInt64(usage.InputTokens),
+		OutputTokens:      model.ZeroNullInt64(usage.OutputTokens),
+		AudioOutputTokens: model.ZeroNullInt64(usage.OutputTokens),
+		TotalTokens:       model.ZeroNullInt64(usage.TotalTokens),
 	}
 }

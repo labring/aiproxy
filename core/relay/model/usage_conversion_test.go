@@ -481,3 +481,91 @@ func TestImageUsageToModelUsage(t *testing.T) {
 		assert.Equal(t, coremodel.ZeroNullInt64(0), usage.TotalTokens)
 	})
 }
+
+func TestTextToSpeechUsage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("character usage marshals as input tokens with zero output", func(t *testing.T) {
+		t.Parallel()
+
+		usage := model.TextToSpeechUsage{
+			InputTokens: 42,
+			TotalTokens: 42,
+		}
+
+		raw, err := json.Marshal(usage)
+		assert.NoError(t, err)
+		assert.JSONEq(
+			t,
+			`{"input_tokens":42,"output_tokens":0,"total_tokens":42}`,
+			string(raw),
+		)
+
+		modelUsage := usage.ToModelUsage()
+		assert.Equal(t, coremodel.ZeroNullInt64(42), modelUsage.InputTokens)
+		assert.Equal(t, coremodel.ZeroNullInt64(0), modelUsage.OutputTokens)
+		assert.Equal(t, coremodel.ZeroNullInt64(0), modelUsage.AudioOutputTokens)
+		assert.Equal(t, coremodel.ZeroNullInt64(42), modelUsage.TotalTokens)
+	})
+
+	t.Run("token usage marshals and populates audio output tokens", func(t *testing.T) {
+		t.Parallel()
+
+		usage := model.TextToSpeechUsage{
+			InputTokens:  22,
+			OutputTokens: 52,
+			TotalTokens:  74,
+		}
+
+		raw, err := json.Marshal(usage)
+		assert.NoError(t, err)
+		assert.JSONEq(
+			t,
+			`{"input_tokens":22,"output_tokens":52,"total_tokens":74}`,
+			string(raw),
+		)
+
+		modelUsage := usage.ToModelUsage()
+		assert.Equal(t, coremodel.ZeroNullInt64(22), modelUsage.InputTokens)
+		assert.Equal(t, coremodel.ZeroNullInt64(52), modelUsage.OutputTokens)
+		assert.Equal(t, coremodel.ZeroNullInt64(52), modelUsage.AudioOutputTokens)
+		assert.Equal(t, coremodel.ZeroNullInt64(74), modelUsage.TotalTokens)
+	})
+
+	t.Run("computes missing total tokens and handles nil receiver", func(t *testing.T) {
+		t.Parallel()
+
+		var tokenUsage model.TextToSpeechUsage
+		assert.NoError(
+			t,
+			json.Unmarshal([]byte(`{"input_tokens":10,"output_tokens":20}`), &tokenUsage),
+		)
+
+		gotTokens := tokenUsage.ToModelUsage()
+		assert.Equal(t, coremodel.ZeroNullInt64(10), gotTokens.InputTokens)
+		assert.Equal(t, coremodel.ZeroNullInt64(20), gotTokens.OutputTokens)
+		assert.Equal(t, coremodel.ZeroNullInt64(20), gotTokens.AudioOutputTokens)
+		assert.Equal(t, coremodel.ZeroNullInt64(30), gotTokens.TotalTokens)
+
+		var nilUsage *model.TextToSpeechUsage
+		assert.Equal(t, coremodel.Usage{}, nilUsage.ToModelUsage())
+	})
+
+	t.Run("normalized total covers input plus output", func(t *testing.T) {
+		t.Parallel()
+
+		low := model.TextToSpeechUsage{
+			InputTokens:  22,
+			OutputTokens: 52,
+			TotalTokens:  20,
+		}.Normalized()
+		assert.Equal(t, int64(74), low.TotalTokens)
+
+		high := model.TextToSpeechUsage{
+			InputTokens:  22,
+			OutputTokens: 52,
+			TotalTokens:  100,
+		}.Normalized()
+		assert.Equal(t, int64(100), high.TotalTokens)
+	})
+}
