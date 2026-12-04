@@ -287,6 +287,7 @@ func StreamHandler(
 
 	toolCallCount := 0
 	written := false
+	failed := false
 
 	scanner, cleanup := utils.NewScanner(resp.Body)
 	defer cleanup()
@@ -303,11 +304,14 @@ func StreamHandler(
 		}
 
 		if ollamaResponse.Error != "" {
+			streamErr := responseError(ollamaResponse.Error)
 			if !written {
-				return adaptor.DoResponseResult{}, responseError(ollamaResponse.Error)
+				return adaptor.DoResponseResult{}, streamErr
 			}
 
 			log.Error("response stream failed after data was sent: " + ollamaResponse.Error)
+			_ = render.OpenaiObjectData(c, streamErr)
+			failed = true
 
 			break
 		}
@@ -327,7 +331,9 @@ func StreamHandler(
 		log.Error("error reading stream: " + err.Error())
 	}
 
-	render.OpenaiDone(c)
+	if !failed {
+		render.OpenaiDone(c)
+	}
 
 	if usage == nil {
 		return adaptor.DoResponseResult{Usage: meta.RequestUsage}, nil

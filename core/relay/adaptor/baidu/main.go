@@ -196,6 +196,7 @@ func StreamHandler(
 	var usage relaymodel.ChatUsage
 
 	written := false
+	failed := false
 
 	scanner, cleanup := utils.NewScanner(resp.Body)
 	defer cleanup()
@@ -220,11 +221,14 @@ func StreamHandler(
 		}
 
 		if baiduResponse.Error != nil && baiduResponse.ErrorCode != 0 {
+			streamErr := ErrorHandler(baiduResponse.Error)
 			if !written {
-				return adaptor.DoResponseResult{}, ErrorHandler(baiduResponse.Error)
+				return adaptor.DoResponseResult{}, streamErr
 			}
 
 			log.Error("response stream failed after data was sent: " + baiduResponse.ErrorMsg)
+			_ = render.OpenaiObjectData(c, streamErr)
+			failed = true
 
 			break
 		}
@@ -242,7 +246,9 @@ func StreamHandler(
 		log.Error("error reading stream: " + err.Error())
 	}
 
-	render.OpenaiDone(c)
+	if !failed {
+		render.OpenaiDone(c)
+	}
 
 	return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
 }
