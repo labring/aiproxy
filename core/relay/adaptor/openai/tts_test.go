@@ -171,7 +171,9 @@ func TestTTSHandlerUsageType(t *testing.T) {
 			body := recorder.Body.String()
 			audioDoneIdx := strings.Index(body, `"usage":{"type":"characters","characters":7}`)
 			streamDoneIdx := strings.Index(body, "data: [DONE]")
+
 			assert.Greater(t, audioDoneIdx, -1)
 			assert.Greater(t, streamDoneIdx, audioDoneIdx)
-		})
+		},
+	)
 }
