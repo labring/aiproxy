@@ -313,6 +313,97 @@ func TestTTSHandlerReturnsAudioOutputTokensForPricing(t *testing.T) {
 	assert.Equal(t, model.ZeroNullInt64(30), result.Usage.TotalTokens)
 }
 
+func TestTTSHandlerSSEUsageType(t *testing.T) {
+	t.Parallel()
+
+	audioData := base64.StdEncoding.EncodeToString([]byte("audio bytes"))
+
+	for _, tc := range []struct {
+		name            string
+		usageJSON       string
+		wantUsageJSON   string
+		forbidSubstring string
+		wantInput       int64
+		wantOutput      int64
+		wantTotal       int64
+	}{
+		{
+			name: "with usageMetadata emits tokens usage",
+			usageJSON: `,"usageMetadata": {
+				"promptTokenCount": 10,
+				"candidatesTokenCount": 20,
+				"totalTokenCount": 30,
+				"candidatesTokensDetails": [{"modality": "AUDIO", "tokenCount": 20}]
+			}`,
+			wantUsageJSON:   `"usage":{"type":"tokens","input_tokens":10,"output_tokens":20,"total_tokens":30}`,
+			forbidSubstring: `"characters"`,
+			wantInput:       10,
+			wantOutput:      20,
+			wantTotal:       30,
+		},
+		{
+			name:            "without usageMetadata falls back to characters usage",
+			wantUsageJSON:   `"usage":{"type":"characters","characters":10}`,
+			forbidSubstring: `"input_tokens"`,
+			wantInput:       10,
+			wantOutput:      0,
+			wantTotal:       10,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			adaptor := &gemini.Adaptor{}
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/audio/speech",
+				nil,
+			)
+
+			m := meta.NewMeta(
+				&model.Channel{Type: model.ChannelTypeGoogleGemini},
+				mode.AudioSpeech,
+				"gemini-2.5-flash-tts",
+				model.ModelConfig{},
+			)
+			m.Set("stream_format", "sse")
+			m.RequestUsage.InputTokens = 10
+
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body: io.NopCloser(bytes.NewBufferString(`{
+					"candidates": [{
+						"content": {
+							"parts": [{
+								"inlineData": {
+									"mimeType": "audio/wav",
+									"data": "` + audioData + `"
+								}
+							}]
+						},
+						"finishReason": "STOP"
+					}]` + tc.usageJSON + `
+				}`)),
+			}
+
+			result, err := adaptor.DoResponse(m, nil, ctx, resp)
+			assert.Nil(t, err)
+			assert.EqualValues(t, tc.wantInput, result.Usage.InputTokens)
+			assert.EqualValues(t, tc.wantOutput, result.Usage.OutputTokens)
+			assert.EqualValues(t, tc.wantOutput, result.Usage.AudioOutputTokens)
+			assert.EqualValues(t, tc.wantTotal, result.Usage.TotalTokens)
+
+			body := recorder.Body.String()
+			assert.Contains(t, body, tc.wantUsageJSON)
+			assert.NotContains(t, body, tc.forbidSubstring)
+		})
+	}
+}
+
 func TestConvertRequest_JsonSchema(t *testing.T) {
 	// Setup metadata
 	channel := &model.Channel{

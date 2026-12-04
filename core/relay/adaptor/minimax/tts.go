@@ -13,7 +13,6 @@ import (
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
-	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
@@ -302,15 +301,16 @@ func TTSHandler(
 		)
 	}
 
-	usageCharacters := meta.RequestUsage.InputTokens
+	usageCharacters := int64(meta.RequestUsage.InputTokens)
 	if result.ExtraInfo.UsageCharacters > 0 {
-		usageCharacters = model.ZeroNullInt64(result.ExtraInfo.UsageCharacters)
+		usageCharacters = result.ExtraInfo.UsageCharacters
 	}
 
-	usage := model.Usage{
-		InputTokens: usageCharacters,
-		TotalTokens: usageCharacters,
+	ttsUsage := relaymodel.TextToSpeechUsage{
+		Type:       relaymodel.TextToSpeechUsageTypeCharacters,
+		Characters: usageCharacters,
 	}
+	usage := ttsUsage.ToModelUsage()
 
 	audioBytes, err := hex.DecodeString(result.Data.Audio)
 	if err != nil {
@@ -319,6 +319,16 @@ func TTSHandler(
 			"TTS_ERROR",
 			http.StatusInternalServerError,
 		)
+	}
+
+	if meta.GetString("stream_format") == "sse" {
+		if len(audioBytes) > 0 {
+			render.OpenaiAudioData(c, base64.StdEncoding.EncodeToString(audioBytes))
+		}
+
+		render.OpenaiAudioDone(c, ttsUsage)
+
+		return adaptor.DoResponseResult{Usage: usage}, nil
 	}
 
 	if result.ExtraInfo.AudioFormat != "" {
@@ -364,7 +374,7 @@ func ttsStreamHandler(
 	scanner, cleanup := utils.NewScanner(resp.Body)
 	defer cleanup()
 
-	usageCharacters := meta.RequestUsage.InputTokens
+	usageCharacters := int64(meta.RequestUsage.InputTokens)
 
 	for scanner.Scan() {
 		data := scanner.Bytes()
@@ -384,7 +394,7 @@ func ttsStreamHandler(
 		}
 
 		if result.ExtraInfo.UsageCharacters > 0 {
-			usageCharacters = model.ZeroNullInt64(result.ExtraInfo.UsageCharacters)
+			usageCharacters = result.ExtraInfo.UsageCharacters
 		}
 
 		if result.Data.Audio == "" {
@@ -418,8 +428,8 @@ func ttsStreamHandler(
 	}
 
 	usage := relaymodel.TextToSpeechUsage{
-		InputTokens: int64(usageCharacters),
-		TotalTokens: int64(usageCharacters),
+		Type:       relaymodel.TextToSpeechUsageTypeCharacters,
+		Characters: usageCharacters,
 	}
 
 	if sseFormat {

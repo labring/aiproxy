@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/labring/aiproxy/core/common"
-	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
@@ -385,31 +384,69 @@ func (u *ttsUsageTracker) observe(usage *TTSUsage) {
 	}
 }
 
-func (u *ttsUsageTracker) toModelUsage(fallbackInput model.ZeroNullInt64) model.Usage {
-	if u.characters > 0 {
-		return model.Usage{
-			InputTokens: model.ZeroNullInt64(u.characters),
-			TotalTokens: model.ZeroNullInt64(u.characters),
-		}
+func isTokenBilledTTSModel(mt *meta.Meta) bool {
+	if mt == nil {
+		return false
 	}
 
-	if u.inputTokens > 0 || u.outputTokens > 0 || u.totalTokens > 0 {
+	if mt.ModelConfig.Price.OutputPrice > 0 || mt.ModelConfig.Price.AudioOutputPrice > 0 {
+		return true
+	}
+
+	modelName := strings.ToLower(strings.TrimSpace(mt.ActualModel))
+	if modelName == "" {
+		modelName = strings.ToLower(strings.TrimSpace(mt.OriginModel))
+	}
+
+	return matchesTTSModelPrefix(modelName, "qwen-audio-3.1-tts-flash") ||
+		matchesTTSModelPrefix(modelName, "qwen-audio-3.1-tts-next")
+}
+
+func matchesTTSModelPrefix(modelName, prefix string) bool {
+	return modelName == prefix || strings.HasPrefix(modelName, prefix+"-")
+}
+
+func (u *ttsUsageTracker) toTTSUsage(
+	preferTokens bool,
+	fallbackChars int64,
+) relaymodel.TextToSpeechUsage {
+	hasTokens := u.inputTokens > 0 || u.outputTokens > 0 || u.totalTokens > 0
+	if hasTokens && (preferTokens || u.characters == 0) {
 		total := u.totalTokens
 		if sum := u.inputTokens + u.outputTokens; sum > total {
 			total = sum
 		}
 
-		return model.Usage{
-			InputTokens:       model.ZeroNullInt64(u.inputTokens),
-			OutputTokens:      model.ZeroNullInt64(u.outputTokens),
-			AudioOutputTokens: model.ZeroNullInt64(u.outputTokens),
-			TotalTokens:       model.ZeroNullInt64(total),
+		return relaymodel.TextToSpeechUsage{
+			Type:         relaymodel.TextToSpeechUsageTypeTokens,
+			InputTokens:  u.inputTokens,
+			OutputTokens: u.outputTokens,
+			TotalTokens:  total,
 		}
 	}
 
-	return model.Usage{
-		InputTokens: fallbackInput,
-		TotalTokens: fallbackInput,
+	if u.characters > 0 {
+		return relaymodel.TextToSpeechUsage{
+			Type:       relaymodel.TextToSpeechUsageTypeCharacters,
+			Characters: u.characters,
+		}
+	}
+
+	if fallbackChars > 0 {
+		return relaymodel.TextToSpeechUsage{
+			Type:       relaymodel.TextToSpeechUsageTypeCharacters,
+			Characters: fallbackChars,
+		}
+	}
+
+	if preferTokens {
+		return relaymodel.TextToSpeechUsage{
+			Type: relaymodel.TextToSpeechUsageTypeTokens,
+		}
+	}
+
+	return relaymodel.TextToSpeechUsage{
+		Type: relaymodel.TextToSpeechUsageTypeCharacters,
 	}
 }
 
@@ -435,26 +472,29 @@ func TTSDoResponse(
 	defer stop()
 
 	state := &ttsResponseState{
-		meta:        meta,
-		c:           c,
-		conn:        conn,
-		sseFormat:   meta.GetString("stream_format") == "sse",
-		audioFormat: meta.GetString(ttsMetaKeyAudioFormat),
-		duplex:      meta.GetBool(ttsMetaKeyDuplex),
-		taskID:      meta.GetString(ttsMetaKeyTaskID),
-		inputText:   meta.GetString(ttsMetaKeyInput),
+		meta:         meta,
+		c:            c,
+		conn:         conn,
+		sseFormat:    meta.GetString("stream_format") == "sse",
+		preferTokens: isTokenBilledTTSModel(meta),
+		audioFormat:  meta.GetString(ttsMetaKeyAudioFormat),
+		duplex:       meta.GetBool(ttsMetaKeyDuplex),
+		taskID:       meta.GetString(ttsMetaKeyTaskID),
+		inputText:    meta.GetString(ttsMetaKeyInput),
 	}
 
 	for {
 		messageType, data, err := conn.ReadMessage()
 		if err != nil {
+			partialUsage := state.usage.toTTSUsage(state.preferTokens, 0)
+
 			return adaptor.DoResponseResult{
-				Usage: state.usage.toModelUsage(0),
-			}, relaymodel.WrapperOpenAIErrorWithMessage(
-				"ali_wss_read_msg_failed",
-				nil,
-				http.StatusInternalServerError,
-			)
+					Usage: partialUsage.ToModelUsage(),
+				}, relaymodel.WrapperOpenAIErrorWithMessage(
+					"ali_wss_read_msg_failed",
+					nil,
+					http.StatusInternalServerError,
+				)
 		}
 
 		switch messageType {
@@ -474,6 +514,7 @@ type ttsResponseState struct {
 	c                  *gin.Context
 	conn               *websocket.Conn
 	sseFormat          bool
+	preferTokens       bool
 	audioFormat        string
 	duplex             bool
 	taskID             string
@@ -490,13 +531,15 @@ func (s *ttsResponseState) handleTextMessage(
 ) (bool, adaptor.DoResponseResult, adaptor.Error) {
 	var msg TTSMessage
 	if err := sonic.Unmarshal(data, &msg); err != nil {
+		partialUsage := s.usage.toTTSUsage(s.preferTokens, 0)
+
 		return true, adaptor.DoResponseResult{
-			Usage: s.usage.toModelUsage(0),
-		}, relaymodel.WrapperOpenAIErrorWithMessage(
-			"ali_wss_read_msg_failed",
-			nil,
-			http.StatusInternalServerError,
-		)
+				Usage: partialUsage.ToModelUsage(),
+			}, relaymodel.WrapperOpenAIErrorWithMessage(
+				"ali_wss_read_msg_failed",
+				nil,
+				http.StatusInternalServerError,
+			)
 	}
 
 	s.usage.observe(msg.Payload.Usage)
@@ -523,17 +566,17 @@ func (s *ttsResponseState) handleTextMessage(
 	case "result-generated":
 		return false, adaptor.DoResponseResult{}, nil
 	case "task-finished":
-		finalUsage := s.usage.toModelUsage(s.meta.RequestUsage.InputTokens)
+		finalUsage := s.usage.toTTSUsage(s.preferTokens, int64(s.meta.RequestUsage.InputTokens))
 		if s.sseFormat {
-			render.OpenaiAudioDone(s.c, toTTSUsage(finalUsage))
+			render.OpenaiAudioDone(s.c, finalUsage)
 		}
 
-		return true, adaptor.DoResponseResult{Usage: finalUsage}, nil
+		return true, adaptor.DoResponseResult{Usage: finalUsage.ToModelUsage()}, nil
 	case "task-failed":
-		partialUsage := s.usage.toModelUsage(0)
+		partialUsage := s.usage.toTTSUsage(s.preferTokens, 0)
 		if s.sseFormat && s.wroteAudio {
-			render.OpenaiAudioDone(s.c, toTTSUsage(partialUsage))
-			return true, adaptor.DoResponseResult{Usage: partialUsage}, nil
+			render.OpenaiAudioDone(s.c, partialUsage)
+			return true, adaptor.DoResponseResult{Usage: partialUsage.ToModelUsage()}, nil
 		}
 
 		errMsg := firstNonEmpty(
@@ -544,12 +587,12 @@ func (s *ttsResponseState) handleTextMessage(
 		errCode := firstNonEmpty(msg.Header.ErrorCode, "ali_tts_task_failed")
 
 		return true, adaptor.DoResponseResult{
-			Usage: partialUsage,
-		}, relaymodel.WrapperOpenAIErrorWithMessage(
-			errMsg,
-			errCode,
-			ttsTaskFailedStatusCode(msg.Header.ErrorCode),
-		)
+				Usage: partialUsage.ToModelUsage(),
+			}, relaymodel.WrapperOpenAIErrorWithMessage(
+				errMsg,
+				errCode,
+				ttsTaskFailedStatusCode(msg.Header.ErrorCode),
+			)
 	default:
 		return false, adaptor.DoResponseResult{}, nil
 	}
@@ -582,14 +625,6 @@ func (s *ttsResponseState) writeAudioChunk(data []byte) {
 	}
 
 	s.c.Writer.Flush()
-}
-
-func toTTSUsage(usage model.Usage) relaymodel.TextToSpeechUsage {
-	return relaymodel.TextToSpeechUsage{
-		InputTokens:  int64(usage.InputTokens),
-		OutputTokens: int64(usage.OutputTokens),
-		TotalTokens:  int64(usage.TotalTokens),
-	}
 }
 
 func ttsContentType(audioFormat string) string {

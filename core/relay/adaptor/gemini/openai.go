@@ -1341,19 +1341,28 @@ func TTSHandler(
 	}
 
 	usage := relaymodel.TextToSpeechUsage{
-		InputTokens: int64(meta.RequestUsage.InputTokens),
-		TotalTokens: int64(meta.RequestUsage.InputTokens),
+		Type:       relaymodel.TextToSpeechUsageTypeCharacters,
+		Characters: int64(meta.RequestUsage.InputTokens),
 	}
 	if geminiResponse.UsageMetadata != nil {
 		modelUsage := geminiResponse.UsageMetadata.ToModelUsage()
-		usage.InputTokens = int64(modelUsage.InputTokens)
-		usage.OutputTokens = int64(modelUsage.AudioOutputTokens)
 
-		if usage.OutputTokens == 0 {
-			usage.OutputTokens = int64(modelUsage.OutputTokens)
+		outputTokens := int64(modelUsage.AudioOutputTokens)
+		if outputTokens == 0 {
+			outputTokens = int64(modelUsage.OutputTokens)
 		}
 
-		usage.TotalTokens = int64(modelUsage.TotalTokens)
+		totalTokens := int64(modelUsage.TotalTokens)
+		if sum := int64(modelUsage.InputTokens) + outputTokens; sum > totalTokens {
+			totalTokens = sum
+		}
+
+		usage = relaymodel.TextToSpeechUsage{
+			Type:         relaymodel.TextToSpeechUsageTypeTokens,
+			InputTokens:  int64(modelUsage.InputTokens),
+			OutputTokens: outputTokens,
+			TotalTokens:  totalTokens,
+		}
 	}
 
 	if audioData == "" {

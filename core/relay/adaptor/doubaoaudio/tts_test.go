@@ -113,6 +113,42 @@ func TestTTSDoResponseDeclaresEncoding(t *testing.T) {
 	}
 }
 
+func TestTTSDoResponseSSEUsageType(t *testing.T) {
+	t.Parallel()
+
+	conn := newTTSConn(t)
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/audio/speech",
+		nil,
+	)
+
+	m := meta.NewMeta(
+		&model.Channel{Key: "app|token"},
+		mode.AudioSpeech,
+		"doubao-tts",
+		model.ModelConfig{},
+	)
+	m.Set("ws_conn", conn)
+	m.Set("stream_format", "sse")
+	m.RequestUsage.InputTokens = 16
+
+	result, err := TTSDoResponse(m, c, nil)
+	require.Nil(t, err)
+	require.EqualValues(t, 16, result.Usage.InputTokens)
+	require.EqualValues(t, 0, result.Usage.OutputTokens)
+	require.EqualValues(t, 16, result.Usage.TotalTokens)
+
+	body := recorder.Body.String()
+	require.Contains(t, body, `"type":"speech.audio.delta"`)
+	require.Contains(t, body, `"usage":{"type":"characters","characters":16}`)
+	require.NotContains(t, body, `"input_tokens"`)
+}
+
 const ttsTestAudio = "audio"
 
 // newTTSConn serves one last audio frame of the binary protocol.

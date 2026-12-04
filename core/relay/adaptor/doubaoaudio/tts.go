@@ -19,7 +19,6 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/common/conv"
-	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
@@ -270,10 +269,11 @@ func TTSDoResponse(
 		}
 	}
 
-	usage := model.Usage{
-		InputTokens: meta.RequestUsage.InputTokens,
-		TotalTokens: meta.RequestUsage.InputTokens,
+	ttsUsage := relaymodel.TextToSpeechUsage{
+		Type:       relaymodel.TextToSpeechUsageTypeCharacters,
+		Characters: int64(meta.RequestUsage.InputTokens),
 	}
+	usage := ttsUsage.ToModelUsage()
 
 	for {
 		_, message, err := conn.ReadMessage()
@@ -309,11 +309,7 @@ func TTSDoResponse(
 	}
 
 	if sseFormat {
-		render.OpenaiAudioDone(c, relaymodel.TextToSpeechUsage{
-			InputTokens:  int64(usage.InputTokens),
-			OutputTokens: int64(usage.OutputTokens),
-			TotalTokens:  int64(usage.TotalTokens),
-		})
+		render.OpenaiAudioDone(c, ttsUsage)
 	}
 
 	return adaptor.DoResponseResult{Usage: usage}, nil
