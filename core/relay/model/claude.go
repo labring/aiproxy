@@ -21,6 +21,7 @@ type ClaudeOpenAIRequest struct {
 	MaxCompletionTokens int                    `json:"max_completion_tokens,omitempty"`
 	TopK                int                    `json:"top_k,omitempty"`
 	Stream              bool                   `json:"stream,omitempty"`
+	ParallelToolCalls   *bool                  `json:"parallel_tool_calls,omitempty"`
 }
 
 // OutputTokenLimit returns the requested output token cap. OpenAI-format clients
