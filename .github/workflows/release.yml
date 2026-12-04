@@ -16,8 +16,10 @@ on:
       - "**/*.md"
       - "**/*.yaml"
 
+# Push events share a group per ref, so a newer commit on the same branch or tag
+# cancels the superseded run instead of letting it push stale image tags last.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -30,6 +32,7 @@ jobs:
   release-web:
     name: Release Web
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -53,6 +56,7 @@ jobs:
   release:
     name: Release AI Proxy
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     needs: release-web
     permissions:
       contents: write
@@ -149,6 +153,8 @@ jobs:
 
   build-docker-images:
     name: Build Docker Images
+    # Slow registry layer pushes have taken successful builds to 40 minutes.
+    timeout-minutes: 90
     permissions:
       packages: write
     strategy:
@@ -225,6 +231,7 @@ jobs:
 
   release-docker-images:
     name: Push Docker Images
+    timeout-minutes: 20
     permissions:
       packages: write
     needs: build-docker-images
@@ -293,6 +300,8 @@ jobs:
           docker buildx imagetools inspect ${{ env.GHCR_REPO }}:${{ steps.meta.outputs.version }}
   release-sealos-images:
     name: Push Sealos Images
+    # Slow registry layer pushes have taken successful runs to 105 minutes.
+    timeout-minutes: 180
     permissions:
       packages: write
     needs: release-docker-images
