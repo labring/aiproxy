@@ -82,8 +82,8 @@ func TTSHandler(
 	log := common.GetLogger(c)
 
 	usage := relaymodel.TextToSpeechUsage{
-		Type:       relaymodel.TextToSpeechUsageTypeCharacters,
-		Characters: int64(meta.RequestUsage.InputTokens),
+		InputTokens: int64(meta.RequestUsage.InputTokens),
+		TotalTokens: int64(meta.RequestUsage.InputTokens),
 	}
 
 	if sseFormat {
@@ -167,8 +167,8 @@ func ttsStreamHandler(
 	// If no usage was provided, fall back to input character count before [DONE].
 	if totalUsage == nil {
 		totalUsage = &relaymodel.TextToSpeechUsage{
-			Type:       relaymodel.TextToSpeechUsageTypeCharacters,
-			Characters: int64(meta.RequestUsage.InputTokens),
+			InputTokens: int64(meta.RequestUsage.InputTokens),
+			TotalTokens: int64(meta.RequestUsage.InputTokens),
 		}
 		render.OpenaiAudioDone(c, *totalUsage)
 	}
@@ -179,37 +179,12 @@ func ttsStreamHandler(
 }
 
 func normalizeTTSUsage(usage relaymodel.TextToSpeechUsage) relaymodel.TextToSpeechUsage {
-	switch usage.Type {
-	case relaymodel.TextToSpeechUsageTypeCharacters:
-		return relaymodel.TextToSpeechUsage{
-			Type:       relaymodel.TextToSpeechUsageTypeCharacters,
-			Characters: usage.Characters,
-		}
-	case relaymodel.TextToSpeechUsageTypeTokens:
-		return normalizeTTSTokenUsage(usage)
-	default:
-		if usage.Characters > 0 &&
-			usage.InputTokens == 0 &&
-			usage.OutputTokens == 0 &&
-			usage.TotalTokens == 0 {
-			return relaymodel.TextToSpeechUsage{
-				Type:       relaymodel.TextToSpeechUsageTypeCharacters,
-				Characters: usage.Characters,
-			}
-		}
-
-		return normalizeTTSTokenUsage(usage)
-	}
-}
-
-func normalizeTTSTokenUsage(usage relaymodel.TextToSpeechUsage) relaymodel.TextToSpeechUsage {
 	total := usage.TotalTokens
 	if sum := usage.InputTokens + usage.OutputTokens; sum > total {
 		total = sum
 	}
 
 	return relaymodel.TextToSpeechUsage{
-		Type:         relaymodel.TextToSpeechUsageTypeTokens,
 		InputTokens:  usage.InputTokens,
 		OutputTokens: usage.OutputTokens,
 		TotalTokens:  total,

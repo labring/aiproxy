@@ -55,13 +55,13 @@ func TestConvertTTSRequestFractionalSpeed(t *testing.T) {
 	}
 }
 
-func TestTTSHandlerUsageType(t *testing.T) {
+func TestTTSHandlerUsage(t *testing.T) {
 	t.Parallel()
 
 	audioHex := hex.EncodeToString([]byte("minimax-audio"))
 	audioB64 := base64.StdEncoding.EncodeToString([]byte("minimax-audio"))
 
-	t.Run("stream sse emits characters usage", func(t *testing.T) {
+	t.Run("stream sse emits characters as input_tokens with zero output", func(t *testing.T) {
 		t.Parallel()
 
 		recorder := httptest.NewRecorder()
@@ -93,11 +93,10 @@ func TestTTSHandlerUsageType(t *testing.T) {
 
 		body := recorder.Body.String()
 		assert.Contains(t, body, audioB64)
-		assert.Contains(t, body, `"usage":{"type":"characters","characters":19}`)
-		assert.NotContains(t, body, `"input_tokens"`)
+		assert.Contains(t, body, `"usage":{"input_tokens":19,"output_tokens":0,"total_tokens":19}`)
 	})
 
-	t.Run("non-stream json wrapped as sse emits characters usage", func(t *testing.T) {
+	t.Run("non-stream json wrapped as sse emits characters as input_tokens", func(t *testing.T) {
 		t.Parallel()
 
 		recorder := httptest.NewRecorder()
@@ -129,7 +128,6 @@ func TestTTSHandlerUsageType(t *testing.T) {
 
 		body := recorder.Body.String()
 		assert.Contains(t, body, audioB64)
-		assert.Contains(t, body, `"usage":{"type":"characters","characters":14}`)
-		assert.NotContains(t, body, `"input_tokens"`)
+		assert.Contains(t, body, `"usage":{"input_tokens":14,"output_tokens":0,"total_tokens":14}`)
 	})
 }

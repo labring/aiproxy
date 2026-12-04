@@ -307,8 +307,8 @@ func TTSHandler(
 	}
 
 	ttsUsage := relaymodel.TextToSpeechUsage{
-		Type:       relaymodel.TextToSpeechUsageTypeCharacters,
-		Characters: usageCharacters,
+		InputTokens: usageCharacters,
+		TotalTokens: usageCharacters,
 	}
 	usage := ttsUsage.ToModelUsage()
 
@@ -428,8 +428,8 @@ func ttsStreamHandler(
 	}
 
 	usage := relaymodel.TextToSpeechUsage{
-		Type:       relaymodel.TextToSpeechUsageTypeCharacters,
-		Characters: usageCharacters,
+		InputTokens: usageCharacters,
+		TotalTokens: usageCharacters,
 	}
 
 	if sseFormat {

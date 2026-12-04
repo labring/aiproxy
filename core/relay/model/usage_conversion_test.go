@@ -485,17 +485,21 @@ func TestImageUsageToModelUsage(t *testing.T) {
 func TestTextToSpeechUsage(t *testing.T) {
 	t.Parallel()
 
-	t.Run("characters usage marshals and converts cleanly", func(t *testing.T) {
+	t.Run("character usage marshals as input tokens with zero output", func(t *testing.T) {
 		t.Parallel()
 
 		usage := model.TextToSpeechUsage{
-			Type:       model.TextToSpeechUsageTypeCharacters,
-			Characters: 42,
+			InputTokens: 42,
+			TotalTokens: 42,
 		}
 
 		raw, err := json.Marshal(usage)
 		assert.NoError(t, err)
-		assert.JSONEq(t, `{"type":"characters","characters":42}`, string(raw))
+		assert.JSONEq(
+			t,
+			`{"input_tokens":42,"output_tokens":0,"total_tokens":42}`,
+			string(raw),
+		)
 
 		modelUsage := usage.ToModelUsage()
 		assert.Equal(t, coremodel.ZeroNullInt64(42), modelUsage.InputTokens)
@@ -504,11 +508,10 @@ func TestTextToSpeechUsage(t *testing.T) {
 		assert.Equal(t, coremodel.ZeroNullInt64(42), modelUsage.TotalTokens)
 	})
 
-	t.Run("tokens usage marshals and populates audio output tokens", func(t *testing.T) {
+	t.Run("token usage marshals and populates audio output tokens", func(t *testing.T) {
 		t.Parallel()
 
 		usage := model.TextToSpeechUsage{
-			Type:         model.TextToSpeechUsageTypeTokens,
 			InputTokens:  22,
 			OutputTokens: 52,
 			TotalTokens:  74,
@@ -518,7 +521,7 @@ func TestTextToSpeechUsage(t *testing.T) {
 		assert.NoError(t, err)
 		assert.JSONEq(
 			t,
-			`{"type":"tokens","input_tokens":22,"output_tokens":52,"total_tokens":74}`,
+			`{"input_tokens":22,"output_tokens":52,"total_tokens":74}`,
 			string(raw),
 		)
 
@@ -529,7 +532,7 @@ func TestTextToSpeechUsage(t *testing.T) {
 		assert.Equal(t, coremodel.ZeroNullInt64(74), modelUsage.TotalTokens)
 	})
 
-	t.Run("legacy untyped usage handles tokens and characters fallbacks", func(t *testing.T) {
+	t.Run("computes missing total tokens and handles nil receiver", func(t *testing.T) {
 		t.Parallel()
 
 		var tokenUsage model.TextToSpeechUsage
@@ -543,14 +546,6 @@ func TestTextToSpeechUsage(t *testing.T) {
 		assert.Equal(t, coremodel.ZeroNullInt64(20), gotTokens.OutputTokens)
 		assert.Equal(t, coremodel.ZeroNullInt64(20), gotTokens.AudioOutputTokens)
 		assert.Equal(t, coremodel.ZeroNullInt64(30), gotTokens.TotalTokens)
-
-		var charUsage model.TextToSpeechUsage
-		assert.NoError(t, json.Unmarshal([]byte(`{"characters":15}`), &charUsage))
-
-		gotChars := charUsage.ToModelUsage()
-		assert.Equal(t, coremodel.ZeroNullInt64(15), gotChars.InputTokens)
-		assert.Equal(t, coremodel.ZeroNullInt64(0), gotChars.OutputTokens)
-		assert.Equal(t, coremodel.ZeroNullInt64(15), gotChars.TotalTokens)
 
 		var nilUsage *model.TextToSpeechUsage
 		assert.Equal(t, coremodel.Usage{}, nilUsage.ToModelUsage())

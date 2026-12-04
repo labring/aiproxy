@@ -599,52 +599,42 @@ func TestTTSSSEResponseAndTaskFailed(t *testing.T) {
 		assert.Contains(t, body, `"type":"speech.audio.delta"`)
 		assert.Contains(t, body, base64.StdEncoding.EncodeToString([]byte("hello-audio")))
 		assert.Contains(t, body, `"type":"speech.audio.done"`)
-		assert.Contains(t, body, `"usage":{"type":"characters","characters":12}`)
-		assert.NotContains(t, body, `"total_tokens"`)
+		assert.Contains(t, body, `"usage":{"input_tokens":12,"output_tokens":0,"total_tokens":12}`)
 	})
 
 	t.Run("dual usage payload respects token vs character billed models", func(t *testing.T) {
 		t.Parallel()
 
 		for _, tc := range []struct {
-			name             string
-			modelName        string
-			modelConfig      model.ModelConfig
-			wantUsageJSON    string
-			wantInput        int64
-			wantOutput       int64
-			wantAudioOutput  int64
-			wantTotal        int64
-			forbidSubstrings []string
+			name            string
+			modelName       string
+			modelConfig     model.ModelConfig
+			wantUsageJSON   string
+			wantInput       int64
+			wantOutput      int64
+			wantAudioOutput int64
+			wantTotal       int64
 		}{
 			{
-				name:            "qwen-audio-3.1-tts-flash emits tokens usage",
+				name:            "qwen-audio-3.1-tts-flash emits token usage",
 				modelName:       "qwen-audio-3.1-tts-flash",
-				wantUsageJSON:   `"usage":{"type":"tokens","input_tokens":22,"output_tokens":52,"total_tokens":74}`,
+				wantUsageJSON:   `"usage":{"input_tokens":22,"output_tokens":52,"total_tokens":74}`,
 				wantInput:       22,
 				wantOutput:      52,
 				wantAudioOutput: 52,
 				wantTotal:       74,
-				forbidSubstrings: []string{
-					`"characters"`,
-				},
 			},
 			{
-				name:            "qwen-audio-3.1-tts-plus emits characters usage",
+				name:            "qwen-audio-3.1-tts-plus emits characters as input_tokens with zero output",
 				modelName:       "qwen-audio-3.1-tts-plus",
-				wantUsageJSON:   `"usage":{"type":"characters","characters":42}`,
+				wantUsageJSON:   `"usage":{"input_tokens":42,"output_tokens":0,"total_tokens":42}`,
 				wantInput:       42,
 				wantOutput:      0,
 				wantAudioOutput: 0,
 				wantTotal:       42,
-				forbidSubstrings: []string{
-					`"input_tokens"`,
-					`"output_tokens"`,
-					`"total_tokens"`,
-				},
 			},
 			{
-				name:      "configured audio output price prefers tokens usage",
+				name:      "configured audio output price prefers token usage",
 				modelName: "qwen-audio-custom-tts",
 				modelConfig: model.ModelConfig{
 					Price: model.Price{
@@ -652,14 +642,11 @@ func TestTTSSSEResponseAndTaskFailed(t *testing.T) {
 						AudioOutputPrice: 12,
 					},
 				},
-				wantUsageJSON:   `"usage":{"type":"tokens","input_tokens":22,"output_tokens":52,"total_tokens":74}`,
+				wantUsageJSON:   `"usage":{"input_tokens":22,"output_tokens":52,"total_tokens":74}`,
 				wantInput:       22,
 				wantOutput:      52,
 				wantAudioOutput: 52,
 				wantTotal:       74,
-				forbidSubstrings: []string{
-					`"characters"`,
-				},
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -746,10 +733,6 @@ func TestTTSSSEResponseAndTaskFailed(t *testing.T) {
 
 				body := recorder.Body.String()
 				assert.Contains(t, body, tc.wantUsageJSON)
-
-				for _, forbidden := range tc.forbidSubstrings {
-					assert.NotContains(t, body, forbidden)
-				}
 			})
 		}
 	})

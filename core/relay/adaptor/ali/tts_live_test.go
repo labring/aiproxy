@@ -73,25 +73,24 @@ func TestAliTTSLive(t *testing.T) {
 	require.Equal(t, model.ChannelTypeAli, channel.Data.Type)
 
 	cases := []struct {
-		model         string
-		voice         string
-		streamFormat  string
-		wantUsageType string
+		model          string
+		voice          string
+		streamFormat   string
+		wantZeroOutput bool
 	}{
 		{
-			model:         "qwen-audio-3.1-tts-flash",
-			voice:         "longanlingxin_v3.1",
-			streamFormat:  "sse",
-			wantUsageType: `"type":"tokens"`,
+			model:        "qwen-audio-3.1-tts-flash",
+			voice:        "longanlingxin_v3.1",
+			streamFormat: "sse",
 		},
 		{
-			model:         "qwen-audio-3.1-tts-plus",
-			voice:         "longanlingxin_v3.1",
-			streamFormat:  "sse",
-			wantUsageType: `"type":"characters"`,
+			model:          "qwen-audio-3.1-tts-plus",
+			voice:          "longanlingxin_v3.1",
+			streamFormat:   "sse",
+			wantZeroOutput: true,
 		},
-		{model: "cosyvoice-v2", voice: "longxiaochun_v2"},
-		{model: "sambert-v1", voice: "zhinan"},
+		{model: "cosyvoice-v2", voice: "longxiaochun_v2", wantZeroOutput: true},
+		{model: "sambert-v1", voice: "zhinan", wantZeroOutput: true},
 	}
 
 	for _, tc := range cases {
@@ -139,9 +138,16 @@ func TestAliTTSLive(t *testing.T) {
 			require.Greater(t, len(rawResp), 256)
 			require.Positive(t, int64(result.Usage.TotalTokens))
 
+			if tc.wantZeroOutput {
+				require.Zero(t, int64(result.Usage.OutputTokens))
+			} else {
+				require.Positive(t, int64(result.Usage.OutputTokens))
+			}
+
 			if tc.streamFormat == "sse" {
 				require.Contains(t, string(rawResp), `"type":"speech.audio.done"`)
-				require.Contains(t, string(rawResp), tc.wantUsageType)
+				require.Contains(t, string(rawResp), `"input_tokens":`)
+				require.Contains(t, string(rawResp), `"output_tokens":`)
 			} else {
 				require.Equal(t, "audio/mpeg", recorder.Header().Get("Content-Type"))
 			}

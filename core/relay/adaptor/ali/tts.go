@@ -418,7 +418,6 @@ func (u *ttsUsageTracker) toTTSUsage(
 		}
 
 		return relaymodel.TextToSpeechUsage{
-			Type:         relaymodel.TextToSpeechUsageTypeTokens,
 			InputTokens:  u.inputTokens,
 			OutputTokens: u.outputTokens,
 			TotalTokens:  total,
@@ -427,26 +426,14 @@ func (u *ttsUsageTracker) toTTSUsage(
 
 	if u.characters > 0 {
 		return relaymodel.TextToSpeechUsage{
-			Type:       relaymodel.TextToSpeechUsageTypeCharacters,
-			Characters: u.characters,
-		}
-	}
-
-	if fallbackChars > 0 {
-		return relaymodel.TextToSpeechUsage{
-			Type:       relaymodel.TextToSpeechUsageTypeCharacters,
-			Characters: fallbackChars,
-		}
-	}
-
-	if preferTokens {
-		return relaymodel.TextToSpeechUsage{
-			Type: relaymodel.TextToSpeechUsageTypeTokens,
+			InputTokens: u.characters,
+			TotalTokens: u.characters,
 		}
 	}
 
 	return relaymodel.TextToSpeechUsage{
-		Type: relaymodel.TextToSpeechUsageTypeCharacters,
+		InputTokens: fallbackChars,
+		TotalTokens: fallbackChars,
 	}
 }
 
@@ -489,12 +476,12 @@ func TTSDoResponse(
 			partialUsage := state.usage.toTTSUsage(state.preferTokens, 0)
 
 			return adaptor.DoResponseResult{
-				Usage: partialUsage.ToModelUsage(),
-			}, relaymodel.WrapperOpenAIErrorWithMessage(
-				"ali_wss_read_msg_failed",
-				nil,
-				http.StatusInternalServerError,
-			)
+					Usage: partialUsage.ToModelUsage(),
+				}, relaymodel.WrapperOpenAIErrorWithMessage(
+					"ali_wss_read_msg_failed",
+					nil,
+					http.StatusInternalServerError,
+				)
 		}
 
 		switch messageType {
@@ -534,12 +521,12 @@ func (s *ttsResponseState) handleTextMessage(
 		partialUsage := s.usage.toTTSUsage(s.preferTokens, 0)
 
 		return true, adaptor.DoResponseResult{
-			Usage: partialUsage.ToModelUsage(),
-		}, relaymodel.WrapperOpenAIErrorWithMessage(
-			"ali_wss_read_msg_failed",
-			nil,
-			http.StatusInternalServerError,
-		)
+				Usage: partialUsage.ToModelUsage(),
+			}, relaymodel.WrapperOpenAIErrorWithMessage(
+				"ali_wss_read_msg_failed",
+				nil,
+				http.StatusInternalServerError,
+			)
 	}
 
 	s.usage.observe(msg.Payload.Usage)
@@ -587,12 +574,12 @@ func (s *ttsResponseState) handleTextMessage(
 		errCode := firstNonEmpty(msg.Header.ErrorCode, "ali_tts_task_failed")
 
 		return true, adaptor.DoResponseResult{
-			Usage: partialUsage.ToModelUsage(),
-		}, relaymodel.WrapperOpenAIErrorWithMessage(
-			errMsg,
-			errCode,
-			ttsTaskFailedStatusCode(msg.Header.ErrorCode),
-		)
+				Usage: partialUsage.ToModelUsage(),
+			}, relaymodel.WrapperOpenAIErrorWithMessage(
+				errMsg,
+				errCode,
+				ttsTaskFailedStatusCode(msg.Header.ErrorCode),
+			)
 	default:
 		return false, adaptor.DoResponseResult{}, nil
 	}

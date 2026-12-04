@@ -313,41 +313,38 @@ func TestTTSHandlerReturnsAudioOutputTokensForPricing(t *testing.T) {
 	assert.Equal(t, model.ZeroNullInt64(30), result.Usage.TotalTokens)
 }
 
-func TestTTSHandlerSSEUsageType(t *testing.T) {
+func TestTTSHandlerSSEUsage(t *testing.T) {
 	t.Parallel()
 
 	audioData := base64.StdEncoding.EncodeToString([]byte("audio bytes"))
 
 	for _, tc := range []struct {
-		name            string
-		usageJSON       string
-		wantUsageJSON   string
-		forbidSubstring string
-		wantInput       int64
-		wantOutput      int64
-		wantTotal       int64
+		name          string
+		usageJSON     string
+		wantUsageJSON string
+		wantInput     int64
+		wantOutput    int64
+		wantTotal     int64
 	}{
 		{
-			name: "with usageMetadata emits tokens usage",
+			name: "with usageMetadata emits token usage",
 			usageJSON: `,"usageMetadata": {
 				"promptTokenCount": 10,
 				"candidatesTokenCount": 20,
 				"totalTokenCount": 30,
 				"candidatesTokensDetails": [{"modality": "AUDIO", "tokenCount": 20}]
 			}`,
-			wantUsageJSON:   `"usage":{"type":"tokens","input_tokens":10,"output_tokens":20,"total_tokens":30}`,
-			forbidSubstring: `"characters"`,
-			wantInput:       10,
-			wantOutput:      20,
-			wantTotal:       30,
+			wantUsageJSON: `"usage":{"input_tokens":10,"output_tokens":20,"total_tokens":30}`,
+			wantInput:     10,
+			wantOutput:    20,
+			wantTotal:     30,
 		},
 		{
-			name:            "without usageMetadata falls back to characters usage",
-			wantUsageJSON:   `"usage":{"type":"characters","characters":10}`,
-			forbidSubstring: `"input_tokens"`,
-			wantInput:       10,
-			wantOutput:      0,
-			wantTotal:       10,
+			name:          "without usageMetadata falls back to input count with zero output",
+			wantUsageJSON: `"usage":{"input_tokens":10,"output_tokens":0,"total_tokens":10}`,
+			wantInput:     10,
+			wantOutput:    0,
+			wantTotal:     10,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -399,7 +396,6 @@ func TestTTSHandlerSSEUsageType(t *testing.T) {
 
 			body := recorder.Body.String()
 			assert.Contains(t, body, tc.wantUsageJSON)
-			assert.NotContains(t, body, tc.forbidSubstring)
 		})
 	}
 }

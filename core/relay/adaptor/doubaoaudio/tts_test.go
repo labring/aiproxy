@@ -113,7 +113,7 @@ func TestTTSDoResponseDeclaresEncoding(t *testing.T) {
 	}
 }
 
-func TestTTSDoResponseSSEUsageType(t *testing.T) {
+func TestTTSDoResponseSSEUsage(t *testing.T) {
 	t.Parallel()
 
 	conn := newTTSConn(t)
@@ -145,8 +145,7 @@ func TestTTSDoResponseSSEUsageType(t *testing.T) {
 
 	body := recorder.Body.String()
 	require.Contains(t, body, `"type":"speech.audio.delta"`)
-	require.Contains(t, body, `"usage":{"type":"characters","characters":16}`)
-	require.NotContains(t, body, `"input_tokens"`)
+	require.Contains(t, body, `"usage":{"input_tokens":16,"output_tokens":0,"total_tokens":16}`)
 }
 
 const ttsTestAudio = "audio"

@@ -1341,8 +1341,8 @@ func TTSHandler(
 	}
 
 	usage := relaymodel.TextToSpeechUsage{
-		Type:       relaymodel.TextToSpeechUsageTypeCharacters,
-		Characters: int64(meta.RequestUsage.InputTokens),
+		InputTokens: int64(meta.RequestUsage.InputTokens),
+		TotalTokens: int64(meta.RequestUsage.InputTokens),
 	}
 	if geminiResponse.UsageMetadata != nil {
 		modelUsage := geminiResponse.UsageMetadata.ToModelUsage()
@@ -1358,7 +1358,6 @@ func TTSHandler(
 		}
 
 		usage = relaymodel.TextToSpeechUsage{
-			Type:         relaymodel.TextToSpeechUsageTypeTokens,
 			InputTokens:  int64(modelUsage.InputTokens),
 			OutputTokens: outputTokens,
 			TotalTokens:  totalTokens,

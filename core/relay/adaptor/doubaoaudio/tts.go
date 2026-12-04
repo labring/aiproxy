@@ -270,8 +270,8 @@ func TTSDoResponse(
 	}
 
 	ttsUsage := relaymodel.TextToSpeechUsage{
-		Type:       relaymodel.TextToSpeechUsageTypeCharacters,
-		Characters: int64(meta.RequestUsage.InputTokens),
+		InputTokens: int64(meta.RequestUsage.InputTokens),
+		TotalTokens: int64(meta.RequestUsage.InputTokens),
 	}
 	usage := ttsUsage.ToModelUsage()
 
