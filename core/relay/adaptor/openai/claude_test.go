@@ -16,6 +16,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
 	"github.com/labring/aiproxy/core/relay/meta"
+	"github.com/labring/aiproxy/core/relay/mode"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -838,6 +839,67 @@ func TestConvertResponsesToClaudeStreamResponseReturnsErrorBeforeRealOutputAfter
 	assert.Equal(t, http.StatusBadGateway, err.StatusCode())
 	assert.Equal(t, "resp_123", result.UpstreamID)
 	assert.Empty(t, w.Body.String())
+}
+
+func TestConvertResponsesToClaudeStreamResponseForwardsErrorAfterDownstreamWrite(
+	t *testing.T,
+) {
+	gin.SetMode(gin.TestMode)
+
+	stream := strings.Join([]string{
+		`event: response.created`,
+		`data: {"type":"response.created","response":{"id":"resp_123","object":"response","created_at":1,"status":"in_progress","model":"gpt-5","output":[],"parallel_tool_calls":true,"store":false}}`,
+		"",
+		`event: response.content_part.added`,
+		`data: {"type":"response.content_part.added","item_id":"msg_1","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}`,
+		"",
+		`event: response.output_text.delta`,
+		`data: {"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"partial"}`,
+		"",
+		`event: error`,
+		`data: {"type":"error","error":{"type":"server_error","code":"server_error","message":"stream failed"}}`,
+		"",
+		`event: response.output_text.delta`,
+		`data: {"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"late"}`,
+		"",
+	}, "\n")
+
+	httpResp := &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(bytes.NewReader([]byte(stream))),
+		Header:     make(http.Header),
+	}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/messages",
+		nil,
+	)
+
+	m := &meta.Meta{
+		ActualModel: "gpt-5",
+		Mode:        mode.Anthropic,
+	}
+
+	result, err := openai.ConvertResponsesToClaudeStreamResponse(m, c, httpResp)
+	require.Nil(t, err)
+	assert.Equal(t, "resp_123", result.UpstreamID)
+
+	body := w.Body.String()
+	assert.Contains(t, body, "partial")
+	assert.NotContains(t, body, "late")
+	// The failure ends the stream in place of message_stop.
+	assert.NotContains(t, body, relaymodel.ClaudeStreamTypeMessageStop)
+	assert.Equal(t, 1, strings.Count(body, "event: error"))
+
+	var streamErr relaymodel.AnthropicErrorResponse
+	require.NoError(t, json.Unmarshal([]byte(lastStreamDataFrame(t, body)), &streamErr))
+	assert.Equal(t, "error", streamErr.Type)
+	assert.Equal(t, relaymodel.ErrorTypeUpstream, streamErr.Error.Type)
+	assert.Equal(t, "stream failed", streamErr.Error.Message)
 }
 
 func runResponsesToClaude(t *testing.T, body string) *httptest.ResponseRecorder {

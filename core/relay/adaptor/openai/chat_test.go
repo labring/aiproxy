@@ -1686,7 +1686,7 @@ func TestConvertResponsesToChatCompletionStreamResponseMapsInvalidRequestErrorTo
 	assert.Empty(t, w.Body.String())
 }
 
-func TestConvertResponsesToChatCompletionStreamResponseHandlesErrorAfterDownstreamWrite(
+func TestConvertResponsesToChatCompletionStreamResponseForwardsErrorAfterDownstreamWrite(
 	t *testing.T,
 ) {
 	gin.SetMode(gin.TestMode)
@@ -1727,8 +1727,16 @@ func TestConvertResponsesToChatCompletionStreamResponseHandlesErrorAfterDownstre
 	_, err := openai.ConvertResponsesToChatCompletionStreamResponse(m, c, httpResp)
 	require.Nil(t, err)
 	assert.Equal(t, "partial", collectChatCompletionStreamContent(t, w.Body.String()))
-	assert.Equal(t, 1, strings.Count(w.Body.String(), "data: [DONE]"))
 	assert.NotContains(t, w.Body.String(), "late")
+
+	// The failure ends the stream in place of [DONE].
+	assert.NotContains(t, w.Body.String(), "[DONE]")
+
+	var streamErr relaymodel.OpenAIErrorResponse
+	require.NoError(t, json.Unmarshal([]byte(lastStreamDataFrame(t, w.Body.String())), &streamErr))
+	assert.Equal(t, "stream failed", streamErr.Error.Message)
+	assert.Equal(t, "server_error", streamErr.Error.Type)
+	assert.Equal(t, "server_error", streamErr.Error.Code)
 }
 
 func TestConvertResponsesToChatCompletionStreamResponseHandlesIncompleteReasoningOnly(
@@ -2110,6 +2118,25 @@ func collectChatCompletionStreamContent(t *testing.T, body string) string {
 	}
 
 	return builder.String()
+}
+
+// lastStreamDataFrame returns the JSON payload of the last data frame of a stream.
+func lastStreamDataFrame(t *testing.T, body string) string {
+	t.Helper()
+
+	frames := make([]string, 0)
+	for line := range strings.SplitSeq(body, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data: ") || line == "data: [DONE]" {
+			continue
+		}
+
+		frames = append(frames, strings.TrimPrefix(line, "data: "))
+	}
+
+	require.NotEmpty(t, frames)
+
+	return frames[len(frames)-1]
 }
 
 func collectChatCompletionStreamChunks(

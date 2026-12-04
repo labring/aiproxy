@@ -1077,6 +1077,15 @@ func ConvertResponsesToClaudeStreamResponse(
 		c:    c,
 	}
 
+	// failStream ends the stream with an error event in place of message_stop.
+	failStream := func(event *relaymodel.ResponseStreamEvent) {
+		log.Error(
+			"response stream failed after data was sent: " + responseStreamErrorMessage(event),
+		)
+
+		_ = render.ClaudeEventObjectData(c, "error", responseClientStreamError(meta, event))
+	}
+
 	for scanner.Scan() {
 		data := scanner.Bytes()
 		if !render.IsValidSSEData(data) {
@@ -1102,11 +1111,7 @@ func ConvertResponsesToClaudeStreamResponse(
 
 		if event.Type == relaymodel.EventResponseFailed || event.Type == relaymodel.EventError {
 			if wroteStream {
-				log.Error(
-					"response stream failed after data was sent: " + responseStreamErrorMessage(
-						&event,
-					),
-				)
+				failStream(&event)
 
 				break
 			}
