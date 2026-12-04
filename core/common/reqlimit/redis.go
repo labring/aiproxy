@@ -358,8 +358,7 @@ func (r *redisRateRecord) SnapshotByPattern(
 	snapshots := make([]recordSnapshot, 0)
 	seenMetaKeys := make(map[string]struct{})
 
-	for iter.Next(ctx) {
-		metaKey := iter.Val()
+	for metaKey := range iter.Vals(ctx) {
 		if _, seen := seenMetaKeys[metaKey]; seen {
 			continue
 		}
