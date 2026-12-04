@@ -499,8 +499,16 @@ func ClaudeStreamHandler(
 				})
 			}
 
-			// Handle text content
-			if content, ok := choice.Delta.Content.(string); ok && content != "" {
+			// Handle text content (and refusal content)
+			textDelta := ""
+			if content, ok := choice.Delta.Content.(string); ok {
+				textDelta = content
+			}
+			if choice.Delta.Refusal != "" {
+				textDelta += choice.Delta.Refusal
+			}
+
+			if textDelta != "" {
 				// If we're not in a text block, start one
 				if currentContentType != relaymodel.ClaudeContentTypeText {
 					closeCurrentBlock()
@@ -518,14 +526,14 @@ func ClaudeStreamHandler(
 					})
 				}
 
-				contentText.WriteString(content)
+				contentText.WriteString(textDelta)
 
 				_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
 					Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
 					Index: currentContentIndex,
 					Delta: &relaymodel.ClaudeDelta{
 						Type: relaymodel.ClaudeDeltaTypeTextDelta,
-						Text: content,
+						Text: textDelta,
 					},
 				})
 			}
@@ -671,10 +679,18 @@ func ClaudeHandler(
 	// Process each choice (typically only one)
 	for _, choice := range openAIResponse.Choices {
 		// Handle text content
-		if content, ok := choice.Message.Content.(string); ok {
+		if content, ok := choice.Message.Content.(string); ok && (content != "" || choice.Message.Refusal == "") {
 			claudeResponse.Content = append(claudeResponse.Content, relaymodel.ClaudeContent{
 				Type: relaymodel.ClaudeContentTypeText,
 				Text: content,
+			})
+		}
+
+		// Handle refusal content
+		if choice.Message.Refusal != "" {
+			claudeResponse.Content = append(claudeResponse.Content, relaymodel.ClaudeContent{
+				Type: relaymodel.ClaudeContentTypeText,
+				Text: choice.Message.Refusal,
 			})
 		}
 
