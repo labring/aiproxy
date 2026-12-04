@@ -83,8 +83,13 @@ func ConvertRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, 
 			}
 		}
 
+		role := message.Role
+		if role == relaymodel.RoleDeveloper {
+			role = relaymodel.RoleSystem
+		}
+
 		m := Message{
-			Role:       message.Role,
+			Role:       role,
 			Content:    contentText.String(),
 			Images:     imageUrls,
 			ToolCallID: message.ToolCallID,
