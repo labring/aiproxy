@@ -4,13 +4,18 @@ package ali
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/bytedance/sonic"
+	"github.com/gin-gonic/gin"
+	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
+	relaymodel "github.com/labring/aiproxy/core/relay/model"
 )
 
 func TestConvertRerankRequestUsesSonicAST(t *testing.T) {
@@ -250,5 +255,68 @@ func assertRerankContent(t *testing.T, item any, key, value string) {
 
 	if content[key] != value {
 		t.Fatalf("unexpected %s content: %#v", key, item)
+	}
+}
+
+func TestRerankHandlerNilUsage(t *testing.T) {
+	t.Parallel()
+
+	gin.SetMode(gin.TestMode)
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "omitted usage",
+			body: `{"request_id":"req-1","output":{"results":[{"index":0,"relevance_score":0.9}]}}`,
+		},
+		{
+			name: "null usage",
+			body: `{"request_id":"req-2","output":{"results":[{"index":1,"relevance_score":0.8}]},"usage":null}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/rerank", nil)
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(tc.body)),
+			}
+
+			m := &meta.Meta{
+				RequestUsage: model.Usage{
+					InputTokens: 42,
+				},
+			}
+
+			result, relayErr := RerankHandler(m, ctx, resp)
+			if relayErr != nil {
+				t.Fatalf("RerankHandler returned error: %v", relayErr)
+			}
+
+			if result.Usage.InputTokens != 42 || result.Usage.TotalTokens != 42 {
+				t.Fatalf("unexpected usage: %+v", result.Usage)
+			}
+
+			var out relaymodel.RerankResponse
+			if err := sonic.Unmarshal(recorder.Body.Bytes(), &out); err != nil {
+				t.Fatalf("unmarshal response: %v", err)
+			}
+
+			if out.Meta.Tokens == nil || out.Meta.Tokens.InputTokens != 42 || out.Meta.Tokens.OutputTokens != 0 {
+				t.Fatalf("unexpected response tokens: %+v", out.Meta.Tokens)
+			}
+
+			if len(out.Results) != 1 {
+				t.Fatalf("expected 1 result, got %d", len(out.Results))
+			}
+		})
 	}
 }
