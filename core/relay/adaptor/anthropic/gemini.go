@@ -280,6 +280,7 @@ func GeminiStreamHandler(
 
 	usage := model.Usage{}
 	upstreamID := ""
+	writed := false
 
 	streamState := NewGeminiStreamState()
 
@@ -300,6 +301,21 @@ func GeminiStreamHandler(
 			continue
 		}
 
+		if claudeResp.Type == "error" {
+			streamErr := GeminiErrorHandlerWithBody(http.StatusBadRequest, data)
+			if !writed {
+				return adaptor.DoResponseResult{
+					Usage:      usage,
+					UpstreamID: upstreamID,
+				}, streamErr
+			}
+
+			log.Errorf("response error: %+v", streamErr)
+			_ = render.GeminiObjectData(c, streamErr)
+
+			break
+		}
+
 		if claudeResp.Message != nil && claudeResp.Message.ID != "" && upstreamID == "" {
 			upstreamID = claudeResp.Message.ID
 		}
@@ -311,6 +327,7 @@ func GeminiStreamHandler(
 		)
 		if geminiResp != nil {
 			_ = render.GeminiObjectData(c, geminiResp)
+			writed = true
 
 			if geminiResp.UsageMetadata != nil {
 				usage = geminiResp.UsageMetadata.ToModelUsage()

@@ -93,3 +93,70 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"outpu
 	assert.NotContains(t, output, `"error"`)
 	assert.Contains(t, output, "[DONE]")
 }
+
+func TestGeminiStreamHandler_ErrorBeforeOutput(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	body := `data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}
+
+`
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1beta/models/claude:streamGenerateContent",
+		nil,
+	)
+
+	_, err := anthropic.GeminiStreamHandler(
+		&meta.Meta{OriginModel: "claude", ActualModel: "claude"},
+		c,
+		&http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(body)),
+		},
+	)
+	require.Error(t, err)
+	assert.Equal(t, http.StatusTooManyRequests, err.StatusCode())
+	assert.Contains(t, err.Error(), "Overloaded")
+	assert.Empty(t, recorder.Body.String())
+}
+
+func TestGeminiStreamHandler_ErrorAfterOutput(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	body := `data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"claude","usage":{"input_tokens":10,"output_tokens":1}}}
+
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hel"}}
+
+data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}
+
+`
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1beta/models/claude:streamGenerateContent",
+		nil,
+	)
+
+	result, err := anthropic.GeminiStreamHandler(
+		&meta.Meta{OriginModel: "claude", ActualModel: "claude"},
+		c,
+		&http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(body)),
+		},
+	)
+	require.Nil(t, err)
+
+	output := recorder.Body.String()
+	assert.Contains(t, output, `"text":"Hel"`)
+	assert.Contains(t, output, `"message":"Overloaded"`)
+	assert.Contains(t, output, `"status":"overloaded_error"`)
+	assert.Equal(t, "msg_1", result.UpstreamID)
+}

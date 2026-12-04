@@ -30,6 +30,15 @@ func OpenAIErrorHandlerWithBody(statusCode int, respBody []byte) adaptor.Error {
 	return relaymodel.WrapperOpenAIErrorWithMessage(e.Message, e.Type, statusCode)
 }
 
+func GeminiErrorHandlerWithBody(statusCode int, respBody []byte) adaptor.Error {
+	statusCode, e := GetErrorWithBody(statusCode, respBody)
+	return relaymodel.NewGeminiError(statusCode, relaymodel.GeminiError{
+		Message: e.Message,
+		Status:  e.Type,
+		Code:    statusCode,
+	})
+}
+
 func ErrorHandler(resp *http.Response) adaptor.Error {
 	statusCode, e := GetError(resp)
 	return relaymodel.NewAnthropicError(statusCode, e)

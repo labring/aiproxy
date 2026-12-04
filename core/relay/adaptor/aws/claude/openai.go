@@ -107,6 +107,7 @@ func OpenaiStreamHandler(
 
 	log := common.GetLogger(c)
 
+loop:
 	for event := range stream.Events() {
 		switch v := event.(type) {
 		case *types.ResponseStreamMemberChunk:
@@ -114,7 +115,17 @@ func OpenaiStreamHandler(
 			if err != nil {
 				if writed {
 					log.Errorf("response error: %+v", err)
-					continue
+
+					if !anthropic.IsStreamErrorEvent(v.Value.Bytes) {
+						continue
+					}
+
+					// the upstream failed mid-stream: pass the error on
+					// instead of ending the stream as a success
+					_ = render.OpenaiObjectData(c, err)
+					failed = true
+
+					break loop
 				}
 
 				if usage == nil {
@@ -173,16 +184,18 @@ func OpenaiStreamHandler(
 
 	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk.
 	// Before any output it is returned so the relay can retry.
-	if streamErr := stream.Err(); streamErr != nil {
-		if !writed {
-			return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
-		}
+	if !failed {
+		if streamErr := stream.Err(); streamErr != nil {
+			if !writed {
+				return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
+			}
 
-		// the upstream failed mid-stream: pass the error on
-		// instead of ending the stream as a success
-		log.Errorf("response error: %+v", streamErr)
-		_ = render.OpenaiObjectData(c, bedrockStreamError(meta, streamErr))
-		failed = true
+			// the upstream failed mid-stream: pass the error on
+			// instead of ending the stream as a success
+			log.Errorf("response error: %+v", streamErr)
+			_ = render.OpenaiObjectData(c, bedrockStreamError(meta, streamErr))
+			failed = true
+		}
 	}
 
 	if usage == nil {
