@@ -269,6 +269,7 @@ type TTSData struct {
 }
 
 type TTSResponse struct {
+	BaseResp  *BaseResp    `json:"base_resp,omitempty"`
 	ExtraInfo TTSExtraInfo `json:"extra_info"`
 	Data      TTSData      `json:"data"`
 }
@@ -278,6 +279,10 @@ func TTSHandler(
 	c *gin.Context,
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
+	if resp.StatusCode != http.StatusOK {
+		return adaptor.DoResponseResult{}, statusErrorHandler(resp)
+	}
+
 	if utils.IsStreamResponse(resp) {
 		return ttsStreamHandler(meta, c, resp)
 	}
@@ -362,12 +367,8 @@ func ttsStreamHandler(
 	defer resp.Body.Close()
 
 	contextTypeWritten := false
-
-	if !sseFormat && audioFormat != "" {
-		c.Writer.Header().Set("Content-Type", "audio/"+audioFormat)
-
-		contextTypeWritten = true
-	}
+	written := false
+	failed := false
 
 	log := common.GetLogger(c)
 
@@ -393,6 +394,22 @@ func ttsStreamHandler(
 			continue
 		}
 
+		if streamErr := baseRespError(result.BaseResp); streamErr != nil {
+			if !written {
+				return adaptor.DoResponseResult{}, streamErr
+			}
+
+			log.Error("response stream failed after data was sent: " + result.BaseResp.StatusMsg)
+
+			if sseFormat {
+				_ = render.OpenaiObjectData(c, streamErr)
+			}
+
+			failed = true
+
+			break
+		}
+
 		if result.ExtraInfo.UsageCharacters > 0 {
 			usageCharacters = result.ExtraInfo.UsageCharacters
 		}
@@ -409,12 +426,19 @@ func ttsStreamHandler(
 
 		if sseFormat {
 			render.OpenaiAudioData(c, base64.StdEncoding.EncodeToString(audioBytes))
+
+			written = true
+
 			continue
 		}
 
 		// do not write content type for sse format
 		if !contextTypeWritten {
-			c.Writer.Header().Set("Content-Type", http.DetectContentType(audioBytes))
+			if audioFormat == "" {
+				c.Writer.Header().Set("Content-Type", http.DetectContentType(audioBytes))
+			} else {
+				c.Writer.Header().Set("Content-Type", "audio/"+audioFormat)
+			}
 
 			contextTypeWritten = true
 		}
@@ -424,6 +448,8 @@ func ttsStreamHandler(
 			log.Warnf("write response body failed: %v", err)
 		}
 
+		written = true
+
 		c.Writer.Flush()
 	}
 
@@ -432,7 +458,7 @@ func ttsStreamHandler(
 		TotalTokens: usageCharacters,
 	}
 
-	if sseFormat {
+	if sseFormat && !failed {
 		render.OpenaiAudioDone(c, usage)
 	}
 
