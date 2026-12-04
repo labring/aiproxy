@@ -188,24 +188,7 @@ func (a *Adaptor) DoResponse(
 		}
 
 		return openai.GeminiHandler(meta, c, resp)
-	case mode.AudioSpeech:
-		if resp.StatusCode != http.StatusOK {
-			return adaptor.DoResponseResult{}, ErrorHandler(resp)
-		}
-
-		result, err := a.Adaptor.DoResponse(meta, store, c, resp)
-		if err != nil {
-			return adaptor.DoResponseResult{}, err
-		}
-
-		size := c.Writer.Size()
-		result.Usage = model.Usage{
-			OutputTokens: model.ZeroNullInt64(size),
-			TotalTokens:  model.ZeroNullInt64(size),
-		}
-
-		return result, nil
-	case mode.Rerank:
+	case mode.AudioSpeech, mode.Rerank:
 		if resp.StatusCode != http.StatusOK {
 			return adaptor.DoResponseResult{}, ErrorHandler(resp)
 		}
