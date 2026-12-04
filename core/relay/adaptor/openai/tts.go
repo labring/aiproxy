@@ -153,7 +153,7 @@ func ttsStreamHandler(
 		case relaymodel.TextToSpeechSSEResponseTypeDone:
 			// Final response with usage
 			if sseResponse.Usage != nil {
-				normalized := normalizeTTSUsage(*sseResponse.Usage)
+				normalized := sseResponse.Usage.Normalized()
 				totalUsage = &normalized
 				render.OpenaiAudioDone(c, normalized)
 			}
@@ -176,17 +176,4 @@ func ttsStreamHandler(
 	render.OpenaiDone(c)
 
 	return adaptor.DoResponseResult{Usage: totalUsage.ToModelUsage()}, nil
-}
-
-func normalizeTTSUsage(usage relaymodel.TextToSpeechUsage) relaymodel.TextToSpeechUsage {
-	total := usage.TotalTokens
-	if sum := usage.InputTokens + usage.OutputTokens; sum > total {
-		total = sum
-	}
-
-	return relaymodel.TextToSpeechUsage{
-		InputTokens:  usage.InputTokens,
-		OutputTokens: usage.OutputTokens,
-		TotalTokens:  total,
-	}
 }

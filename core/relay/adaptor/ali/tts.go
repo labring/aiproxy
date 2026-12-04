@@ -412,16 +412,13 @@ func (u *ttsUsageTracker) toTTSUsage(
 ) relaymodel.TextToSpeechUsage {
 	hasTokens := u.inputTokens > 0 || u.outputTokens > 0 || u.totalTokens > 0
 	if hasTokens && (preferTokens || u.characters == 0) {
-		total := u.totalTokens
-		if sum := u.inputTokens + u.outputTokens; sum > total {
-			total = sum
-		}
-
-		return relaymodel.TextToSpeechUsage{
+		tokens := relaymodel.TextToSpeechUsage{
 			InputTokens:  u.inputTokens,
 			OutputTokens: u.outputTokens,
-			TotalTokens:  total,
+			TotalTokens:  u.totalTokens,
 		}
+
+		return tokens.Normalized()
 	}
 
 	if u.characters > 0 {

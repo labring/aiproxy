@@ -109,6 +109,45 @@ func TestTTSHandlerUsage(t *testing.T) {
 		},
 	)
 
+	t.Run("upstream sse total below input plus output is normalized", func(t *testing.T) {
+		t.Parallel()
+
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			nil,
+		)
+
+		mt := meta.NewMeta(nil, mode.AudioSpeech, "gpt-4o-mini-tts", model.ModelConfig{})
+
+		sseBody := strings.Join([]string{
+			`data: {"type":"speech.audio.delta","audio":"AQID"}`,
+			"",
+			`data: {"type":"speech.audio.done","usage":{"input_tokens":12,"output_tokens":52,"total_tokens":20}}`,
+			"",
+			`data: [DONE]`,
+			"",
+		}, "\n")
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(sseBody)),
+		}
+
+		result, err := openai.TTSHandler(mt, c, resp)
+		require.Nil(t, err)
+		assert.EqualValues(t, 64, result.Usage.TotalTokens)
+
+		assert.Contains(
+			t,
+			recorder.Body.String(),
+			`"usage":{"input_tokens":12,"output_tokens":52,"total_tokens":64}`,
+		)
+	})
+
 	t.Run("upstream sse without done usage emits fallback before DONE", func(t *testing.T) {
 		t.Parallel()
 

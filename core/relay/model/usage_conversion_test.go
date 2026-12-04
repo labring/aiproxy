@@ -550,4 +550,22 @@ func TestTextToSpeechUsage(t *testing.T) {
 		var nilUsage *model.TextToSpeechUsage
 		assert.Equal(t, coremodel.Usage{}, nilUsage.ToModelUsage())
 	})
+
+	t.Run("normalized total covers input plus output", func(t *testing.T) {
+		t.Parallel()
+
+		low := model.TextToSpeechUsage{
+			InputTokens:  22,
+			OutputTokens: 52,
+			TotalTokens:  20,
+		}.Normalized()
+		assert.Equal(t, int64(74), low.TotalTokens)
+
+		high := model.TextToSpeechUsage{
+			InputTokens:  22,
+			OutputTokens: 52,
+			TotalTokens:  100,
+		}.Normalized()
+		assert.Equal(t, int64(100), high.TotalTokens)
+	})
 }

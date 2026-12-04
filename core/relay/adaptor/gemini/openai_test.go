@@ -340,6 +340,19 @@ func TestTTSHandlerSSEUsage(t *testing.T) {
 			wantTotal:     30,
 		},
 		{
+			name: "total below input plus output is normalized",
+			usageJSON: `,"usageMetadata": {
+				"promptTokenCount": 10,
+				"candidatesTokenCount": 20,
+				"totalTokenCount": 15,
+				"candidatesTokensDetails": [{"modality": "AUDIO", "tokenCount": 20}]
+			}`,
+			wantUsageJSON: `"usage":{"input_tokens":10,"output_tokens":20,"total_tokens":30}`,
+			wantInput:     10,
+			wantOutput:    20,
+			wantTotal:     30,
+		},
+		{
 			name:          "without usageMetadata falls back to input count with zero output",
 			wantUsageJSON: `"usage":{"input_tokens":10,"output_tokens":0,"total_tokens":10}`,
 			wantInput:     10,

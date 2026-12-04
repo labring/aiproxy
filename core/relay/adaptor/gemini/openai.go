@@ -1352,16 +1352,11 @@ func TTSHandler(
 			outputTokens = int64(modelUsage.OutputTokens)
 		}
 
-		totalTokens := int64(modelUsage.TotalTokens)
-		if sum := int64(modelUsage.InputTokens) + outputTokens; sum > totalTokens {
-			totalTokens = sum
-		}
-
 		usage = relaymodel.TextToSpeechUsage{
 			InputTokens:  int64(modelUsage.InputTokens),
 			OutputTokens: outputTokens,
-			TotalTokens:  totalTokens,
-		}
+			TotalTokens:  int64(modelUsage.TotalTokens),
+		}.Normalized()
 	}
 
 	if audioData == "" {
