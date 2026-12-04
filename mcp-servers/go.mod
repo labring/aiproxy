@@ -1,6 +1,6 @@
 module github.com/labring/aiproxy/mcp-servers
 
-go 1.27.3
+go 1.27.4
 
 replace github.com/labring/aiproxy/core => ../core
 
