@@ -17,7 +17,39 @@ import (
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestConvertRequest_DeveloperRole(t *testing.T) {
+	meta := meta.NewMeta(
+		&model.Channel{Type: model.ChannelTypeOllama},
+		0,
+		"llama2",
+		model.ModelConfig{},
+	)
+	body := `{"messages":[
+		{"role":"developer","content":"Reply with the code word PLUM."},
+		{"role":"user","content":"What is the code word?"}
+	]}`
+	req := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/api/chat",
+		strings.NewReader(body),
+	)
+
+	result, err := ollama.ConvertRequest(meta, req)
+	require.NoError(t, err)
+
+	var converted ollama.ChatRequest
+
+	require.NoError(t, json.NewDecoder(result.Body).Decode(&converted))
+	require.Len(t, converted.Messages, 2)
+	assert.Equal(t, "system", converted.Messages[0].Role)
+	assert.Equal(t, "Reply with the code word PLUM.", converted.Messages[0].Content)
+	assert.Equal(t, "user", converted.Messages[1].Role)
+	assert.Equal(t, "What is the code word?", converted.Messages[1].Content)
+}
 
 func TestConvertRequest_JsonObject(t *testing.T) {
 	// Setup metadata
