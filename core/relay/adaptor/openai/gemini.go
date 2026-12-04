@@ -1161,9 +1161,16 @@ func ConvertResponsesToGeminiStreamResponse(
 		c:    c,
 	}
 
-	stopStream := false
+	// failStream ends the stream with an error chunk.
+	failStream := func(event *relaymodel.ResponseStreamEvent) {
+		log.Error(
+			"response stream failed after data was sent: " + responseStreamErrorMessage(event),
+		)
 
-	for scanner.Scan() && !stopStream {
+		_ = render.GeminiObjectData(c, responseClientStreamError(meta, event))
+	}
+
+	for scanner.Scan() {
 		data := scanner.Bytes()
 		if !render.IsValidSSEData(data) {
 			continue
@@ -1188,15 +1195,9 @@ func ConvertResponsesToGeminiStreamResponse(
 
 		if event.Type == relaymodel.EventResponseFailed || event.Type == relaymodel.EventError {
 			if wroteStream {
-				log.Error(
-					"response stream failed after data was sent: " + responseStreamErrorMessage(
-						&event,
-					),
-				)
+				failStream(&event)
 
-				stopStream = true
-
-				continue
+				break
 			}
 
 			err, handled := errorState.handleFailure(&event)

@@ -1797,6 +1797,7 @@ func ConvertResponsesToChatCompletionStreamResponse(
 		lastResponse        *relaymodel.Response
 		pendingInitialChunk *relaymodel.ChatCompletionsStreamResponse
 		wroteStream         bool
+		failed              bool
 	)
 
 	errorState := newResponsesStreamErrorState(meta)
@@ -1808,6 +1809,17 @@ func ConvertResponsesToChatCompletionStreamResponse(
 		toolCallIndexByOutputIndex: make(map[int]int),
 	}
 	stopStream := false
+
+	// failStream ends the stream with the upstream failure in place of [DONE].
+	failStream := func(event *relaymodel.ResponseStreamEvent) {
+		log.Error(
+			"response stream failed after data was sent: " + responseStreamErrorMessage(event),
+		)
+
+		_ = render.OpenaiObjectData(c, responseStreamError(event))
+
+		failed = true
+	}
 
 	var writeChatStreamResp func(*relaymodel.ChatCompletionsStreamResponse)
 
@@ -1881,11 +1893,7 @@ func ConvertResponsesToChatCompletionStreamResponse(
 			chatStreamResp = state.handleResponseCompleted(&event)
 		case relaymodel.EventResponseFailed, relaymodel.EventError:
 			if wroteStream {
-				log.Error(
-					"response stream failed after data was sent: " + responseStreamErrorMessage(
-						&event,
-					),
-				)
+				failStream(&event)
 
 				stopStream = true
 
@@ -1913,7 +1921,7 @@ func ConvertResponsesToChatCompletionStreamResponse(
 		return errorState.result(), responseStreamError(errorState.pendingFailure)
 	}
 
-	if wroteStream {
+	if wroteStream && !failed {
 		render.OpenaiDone(c)
 	}
 
@@ -1925,6 +1933,30 @@ func ConvertResponsesToChatCompletionStreamResponse(
 }
 
 func responseStreamError(event *relaymodel.ResponseStreamEvent) adaptor.Error {
+	statusCode, openAIError := responseStreamErrorDetail(event)
+
+	return relaymodel.NewOpenAIError(statusCode, openAIError)
+}
+
+// responseClientStreamError shapes a Responses stream failure for the client's
+// own protocol, so it can be forwarded once the stream has started.
+func responseClientStreamError(
+	mt *meta.Meta,
+	event *relaymodel.ResponseStreamEvent,
+) adaptor.Error {
+	statusCode, openAIError := responseStreamErrorDetail(event)
+
+	return relaymodel.WrapperErrorWithMessage(
+		mt.Mode,
+		statusCode,
+		openAIError.Message,
+		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+	)
+}
+
+func responseStreamErrorDetail(
+	event *relaymodel.ResponseStreamEvent,
+) (int, relaymodel.OpenAIError) {
 	openAIError := relaymodel.OpenAIError{
 		Message: responseStreamErrorMessage(event),
 		Type:    relaymodel.ErrorTypeUpstream,
@@ -1962,7 +1994,7 @@ func responseStreamError(event *relaymodel.ResponseStreamEvent) adaptor.Error {
 		statusCode = status
 	}
 
-	return relaymodel.NewOpenAIError(statusCode, openAIError)
+	return statusCode, openAIError
 }
 
 func streamErrorStatusCode(code any) (int, bool) {

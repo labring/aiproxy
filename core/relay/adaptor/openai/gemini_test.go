@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
 	"github.com/labring/aiproxy/core/relay/meta"
+	"github.com/labring/aiproxy/core/relay/mode"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -174,6 +175,59 @@ func TestConvertResponsesToGeminiStreamResponseReturnsErrorAfterUnwrittenFunctio
 	assert.Equal(t, http.StatusBadGateway, err.StatusCode())
 	assert.Empty(t, result.UpstreamID)
 	assert.Empty(t, w.Body.String())
+}
+
+func TestConvertResponsesToGeminiStreamResponseForwardsErrorAfterDownstreamWrite(
+	t *testing.T,
+) {
+	gin.SetMode(gin.TestMode)
+
+	stream := strings.Join([]string{
+		`data: {"type":"response.created","response":{"id":"resp_123","object":"response","created_at":1,"status":"in_progress","model":"gpt-5","output":[],"parallel_tool_calls":true,"store":false}}`,
+		"",
+		`data: {"type":"response.output_text.delta","delta":"partial"}`,
+		"",
+		`data: {"type":"error","error":{"type":"server_error","code":"server_error","message":"stream failed"}}`,
+		"",
+		`data: {"type":"response.output_text.delta","delta":"late"}`,
+		"",
+	}, "\n")
+
+	httpResp := &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(bytes.NewReader([]byte(stream))),
+		Header:     make(http.Header),
+	}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1beta/models/gemini-pro:streamGenerateContent",
+		nil,
+	)
+
+	m := &meta.Meta{
+		ActualModel: "gpt-5",
+		Mode:        mode.Gemini,
+	}
+
+	result, err := openai.ConvertResponsesToGeminiStreamResponse(m, c, httpResp)
+	require.Nil(t, err)
+	assert.Equal(t, "resp_123", result.UpstreamID)
+
+	body := w.Body.String()
+	assert.Contains(t, body, "partial")
+	assert.NotContains(t, body, "late")
+	// The failure ends the stream with an error chunk.
+	assert.Equal(t, 1, strings.Count(body, `"error"`))
+
+	var streamErr relaymodel.GeminiErrorResponse
+	require.NoError(t, json.Unmarshal([]byte(lastStreamDataFrame(t, body)), &streamErr))
+	assert.Equal(t, "stream failed", streamErr.Error.Message)
+	assert.Equal(t, relaymodel.ErrorTypeUpstream, streamErr.Error.Status)
+	assert.Equal(t, http.StatusBadGateway, streamErr.Error.Code)
 }
 
 func TestConvertGeminiRequest_ToolResponse(t *testing.T) {
