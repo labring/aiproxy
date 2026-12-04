@@ -132,8 +132,7 @@ func (m *redisModelMonitor) GetModelsErrorRate(ctx context.Context) (map[string]
 	now := time.Now().UnixMilli()
 
 	iter := rdb.Scan(ctx, 0, pattern, 0).Iterator()
-	for iter.Next(ctx) {
-		key := iter.Val()
+	for key := range iter.Vals(ctx) {
 		model := strings.TrimPrefix(key, keyPrefix)
 		model = strings.TrimSuffix(model, modelTotalStatsSuffix)
 
@@ -468,9 +467,7 @@ func (m *redisModelMonitor) GetChannelModelErrorRates(
 	now := time.Now().UnixMilli()
 
 	iter := rdb.Scan(ctx, 0, pattern, 0).Iterator()
-	for iter.Next(ctx) {
-		key := iter.Val()
-
+	for key := range iter.Vals(ctx) {
 		model, _, ok := getModelChannelID(keyPrefix, key)
 		if !ok {
 			continue
@@ -548,9 +545,7 @@ func (m *redisModelMonitor) GetModelChannelErrorRateByKey(
 			now := time.Now().UnixMilli()
 
 			iter := rdb.Scan(ctx, 0, pattern, 0).Iterator()
-			for iter.Next(ctx) {
-				key := iter.Val()
-
+			for key := range iter.Vals(ctx) {
 				_, channelKey, ok := getModelChannelKey(keyPrefix, key)
 				if !ok {
 					continue
@@ -602,9 +597,7 @@ func (m *redisModelMonitor) GetModelChannelErrorRate(
 			now := time.Now().UnixMilli()
 
 			iter := rdb.Scan(ctx, 0, pattern, 0).Iterator()
-			for iter.Next(ctx) {
-				key := iter.Val()
-
+			for key := range iter.Vals(ctx) {
 				_, channelID, ok := getModelChannelID(keyPrefix, key)
 				if !ok {
 					continue
@@ -774,8 +767,7 @@ func (m *redisModelMonitor) GetBannedChannelsWithModel(
 	pattern := prefix + "*" + bannedKeySuffix
 	iter := rdb.Scan(ctx, 0, pattern, 0).Iterator()
 
-	for iter.Next(ctx) {
-		key := iter.Val()
+	for key := range iter.Vals(ctx) {
 		channelIDStr := strings.TrimSuffix(strings.TrimPrefix(key, prefix), bannedKeySuffix)
 
 		channelID, err := strconv.ParseInt(channelIDStr, 10, 64)
@@ -850,8 +842,7 @@ func (m *redisModelMonitor) GetBannedChannelsMapWithModel(
 			pattern := prefix + "*" + bannedKeySuffix
 			iter := rdb.Scan(ctx, 0, pattern, 0).Iterator()
 
-			for iter.Next(ctx) {
-				key := iter.Val()
+			for key := range iter.Vals(ctx) {
 				channelIDStr := strings.TrimSuffix(strings.TrimPrefix(key, prefix), bannedKeySuffix)
 
 				channelID, err := strconv.ParseInt(channelIDStr, 10, 64)
@@ -899,8 +890,7 @@ func (m *redisModelMonitor) GetBannedChannelKeysMapWithModel(
 			pattern := prefix + "*" + bannedKeySuffix
 			iter := rdb.Scan(ctx, 0, pattern, 0).Iterator()
 
-			for iter.Next(ctx) {
-				key := iter.Val()
+			for key := range iter.Vals(ctx) {
 				channelKey := strings.TrimSuffix(strings.TrimPrefix(key, prefix), bannedKeySuffix)
 				result[channelKey] = struct{}{}
 			}
@@ -1083,8 +1073,7 @@ func (m *redisModelMonitor) GetAllBannedModelChannels(
 	pattern := keyPrefix + "*" + channelKeyPart + "*" + bannedKeySuffix
 	iter := rdb.Scan(ctx, 0, pattern, 0).Iterator()
 
-	for iter.Next(ctx) {
-		key := iter.Val()
+	for key := range iter.Vals(ctx) {
 		parts := strings.TrimPrefix(key, keyPrefix)
 		parts = strings.TrimSuffix(parts, bannedKeySuffix)
 
@@ -1145,9 +1134,7 @@ func (m *redisModelMonitor) GetAllChannelModelErrorRates(
 	now := time.Now().UnixMilli()
 
 	iter := rdb.Scan(ctx, 0, pattern, 0).Iterator()
-	for iter.Next(ctx) {
-		key := iter.Val()
-
+	for key := range iter.Vals(ctx) {
 		model, channelID, ok := getModelChannelID(keyPrefix, key)
 		if !ok {
 			continue
@@ -1191,9 +1178,7 @@ func (m *redisModelMonitor) GetAllModelChannelStats(
 	now := time.Now().UnixMilli()
 
 	iter := rdb.Scan(ctx, 0, pattern, 0).Iterator()
-	for iter.Next(ctx) {
-		key := iter.Val()
-
+	for key := range iter.Vals(ctx) {
 		model, channelID, ok := getModelChannelID(keyPrefix, key)
 		if !ok {
 			continue
