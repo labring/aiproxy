@@ -263,8 +263,8 @@ func Handler(
 	if cohereResponse.ResponseID == "" {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
 			cohereResponse.Message,
-			resp.StatusCode,
-			resp.StatusCode,
+			http.StatusBadGateway,
+			http.StatusBadGateway,
 		)
 	}
 
