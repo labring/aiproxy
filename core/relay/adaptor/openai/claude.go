@@ -504,6 +504,7 @@ func ClaudeStreamHandler(
 			if content, ok := choice.Delta.Content.(string); ok {
 				textDelta = content
 			}
+
 			if choice.Delta.Refusal != "" {
 				textDelta += choice.Delta.Refusal
 			}
@@ -679,7 +680,8 @@ func ClaudeHandler(
 	// Process each choice (typically only one)
 	for _, choice := range openAIResponse.Choices {
 		// Handle text content
-		if content, ok := choice.Message.Content.(string); ok && (content != "" || choice.Message.Refusal == "") {
+		if content, ok := choice.Message.Content.(string); ok &&
+			(content != "" || choice.Message.Refusal == "") {
 			claudeResponse.Content = append(claudeResponse.Content, relaymodel.ClaudeContent{
 				Type: relaymodel.ClaudeContentTypeText,
 				Text: content,

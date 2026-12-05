@@ -1451,6 +1451,7 @@ func TestClaudeStreamHandlerPreservesRefusal(t *testing.T) {
 		if !strings.HasPrefix(line, "data: ") {
 			continue
 		}
+
 		var evt relaymodel.ClaudeStreamResponse
 		if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &evt) == nil &&
 			evt.Type == relaymodel.ClaudeStreamTypeContentBlockDelta &&
@@ -1459,5 +1460,6 @@ func TestClaudeStreamHandlerPreservesRefusal(t *testing.T) {
 			text.WriteString(evt.Delta.Text)
 		}
 	}
+
 	assert.Equal(t, "I cannot assist with that.", text.String())
 }
