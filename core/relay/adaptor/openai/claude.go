@@ -90,6 +90,7 @@ func ConvertClaudeRequestModel(
 	if len(claudeRequest.Tools) > 0 {
 		openAIRequest.Tools = ConvertClaudeToolsToOpenAI(claudeRequest.Tools)
 		openAIRequest.ToolChoice = convertClaudeToolChoice(claudeRequest.ToolChoice)
+
 		if disableParallel, ok := claudeDisableParallelToolUse(claudeRequest.ToolChoice); ok {
 			parallel := !disableParallel
 			openAIRequest.ParallelToolCalls = &parallel
@@ -381,6 +382,7 @@ func claudeDisableParallelToolUse(toolChoice any) (bool, bool) {
 	}
 
 	disable, ok := choice["disable_parallel_tool_use"].(bool)
+
 	return disable, ok
 }
 
