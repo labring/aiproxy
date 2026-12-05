@@ -823,7 +823,7 @@ func ImageHandler(
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
 			aliResponse.Output.Message,
 			"ali_error",
-			resp.StatusCode,
+			http.StatusBadGateway,
 		)
 	}
 

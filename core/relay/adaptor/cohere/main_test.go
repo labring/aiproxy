@@ -276,3 +276,38 @@ func TestConvertRequestMaxCompletionTokens(t *testing.T) {
 		t.Fatalf("MaxTokens = %d, want 123", got)
 	}
 }
+
+func TestHandlerEmptyResponseIDReturnsBadGateway(t *testing.T) {
+	t.Parallel()
+
+	gin.SetMode(gin.TestMode)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Body: io.NopCloser(strings.NewReader(
+			`{"message":"upstream failure"}`,
+		)),
+	}
+
+	_, err := Handler(&meta.Meta{}, c, resp)
+	if err == nil {
+		t.Fatal("expected error for empty response_id, got nil")
+	}
+
+	if err.StatusCode() != http.StatusBadGateway {
+		t.Fatalf("expected status %d, got %d", http.StatusBadGateway, err.StatusCode())
+	}
+
+	body, marshalErr := err.MarshalJSON()
+	if marshalErr != nil {
+		t.Fatalf("marshal error: %v", marshalErr)
+	}
+
+	if !strings.Contains(string(body), `"message":"upstream failure"`) {
+		t.Fatalf("expected error message, got %s", body)
+	}
+}

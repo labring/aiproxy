@@ -195,7 +195,7 @@ func Handler(
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
 			cozeResponse.Msg,
 			cozeResponse.Code,
-			resp.StatusCode,
+			http.StatusBadGateway,
 		)
 	}
 
