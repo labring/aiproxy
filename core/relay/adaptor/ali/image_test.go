@@ -28,7 +28,11 @@ func TestImageHandlerFailedTaskReturnsBadGateway(t *testing.T) {
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"output":{"task_id":"task-123","task_status":"FAILED","message":"image generation failed"}}`))
+		_, _ = w.Write(
+			[]byte(
+				`{"output":{"task_id":"task-123","task_status":"FAILED","message":"image generation failed"}}`,
+			),
+		)
 	}))
 	defer server.Close()
 
