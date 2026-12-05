@@ -140,6 +140,27 @@ func GeminiStreamHandler(
 				continue
 			}
 
+			if claudeResp.Type == "error" {
+				streamErr := anthropic.GeminiErrorHandlerWithBody(
+					http.StatusBadRequest,
+					v.Value.Bytes,
+				)
+				if !writed {
+					return adaptor.DoResponseResult{
+						Usage:      usage,
+						UpstreamID: upstreamID,
+					}, streamErr
+				}
+
+				log.Errorf("response error: %+v", streamErr)
+				_ = render.GeminiObjectData(c, streamErr)
+
+				return adaptor.DoResponseResult{
+					Usage:      usage,
+					UpstreamID: upstreamID,
+				}, nil
+			}
+
 			if claudeResp.Message != nil && claudeResp.Message.ID != "" && upstreamID == "" {
 				upstreamID = claudeResp.Message.ID
 			}

@@ -642,7 +642,7 @@ func OpenAIStreamHandler(
 			if writed {
 				log.Errorf("response error: %+v", err)
 
-				if !isStreamErrorEvent(data) {
+				if !IsStreamErrorEvent(data) {
 					continue
 				}
 
@@ -739,7 +739,7 @@ func OpenAIStreamHandler(
 	}, nil
 }
 
-func isStreamErrorEvent(data []byte) bool {
+func IsStreamErrorEvent(data []byte) bool {
 	var event relaymodel.ClaudeStreamResponse
 	return sonic.Unmarshal(data, &event) == nil && event.Type == "error"
 }

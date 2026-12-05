@@ -208,3 +208,55 @@ func TestOpenaiStreamHandler_StreamErrStatus(t *testing.T) {
 		})
 	}
 }
+
+const errorEventChunk = `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`
+
+func TestGeminiStreamHandler_ErrorChunkBeforeOutput(t *testing.T) {
+	output, _, err := runStreamResult(
+		t,
+		awsa.GeminiStreamHandler,
+		mode.Gemini,
+		"/v1beta/models/claude:streamGenerateContent",
+		nil,
+		errorEventChunk,
+	)
+
+	require.Error(t, err)
+	assert.Equal(t, http.StatusTooManyRequests, err.StatusCode())
+	assert.Contains(t, err.Error(), "Overloaded")
+	assert.Empty(t, output)
+}
+
+func TestGeminiStreamHandler_ErrorChunkAfterOutput(t *testing.T) {
+	output, _, err := runStreamResult(
+		t,
+		awsa.GeminiStreamHandler,
+		mode.Gemini,
+		"/v1beta/models/claude:streamGenerateContent",
+		nil,
+		textDeltaChunk,
+		errorEventChunk,
+	)
+
+	require.Nil(t, err)
+	assert.Contains(t, output, `"text":"Hel"`)
+	assert.Contains(t, output, `"message":"Overloaded"`)
+	assert.Contains(t, output, `"status":"overloaded_error"`)
+}
+
+func TestOpenaiStreamHandler_ErrorChunkAfterOutput(t *testing.T) {
+	output, _, err := runStreamResult(
+		t,
+		awsa.OpenaiStreamHandler,
+		mode.ChatCompletions,
+		"/v1/chat/completions",
+		nil,
+		textDeltaChunk,
+		errorEventChunk,
+	)
+
+	require.Nil(t, err)
+	assert.Contains(t, output, `"content":"Hel"`)
+	assert.Contains(t, output, `"message":"Overloaded"`)
+	assert.NotContains(t, output, "[DONE]")
+}
