@@ -516,7 +516,7 @@ func convertGeminiToolsToOpenAI(geminiReq *relaymodel.GeminiChatRequest) []relay
 
 					// Clean parameters to remove null or empty required field
 					// Some OpenAI-compatible APIs reject null or empty required arrays
-					parameters = CleanToolParameters(parameters)
+					parameters = CleanToolParameters(NormalizeGeminiSchema(parameters))
 
 					function := relaymodel.Function{
 						Name:        name,
@@ -533,6 +533,69 @@ func convertGeminiToolsToOpenAI(geminiReq *relaymodel.GeminiChatRequest) []relay
 	}
 
 	return tools
+}
+
+// geminiSchemaIntFields are Gemini Schema fields typed as int64, which the
+// Gemini REST API encodes as JSON strings (e.g. "minItems": "1").
+var geminiSchemaIntFields = []string{
+	"minItems", "maxItems",
+	"minLength", "maxLength",
+	"minProperties", "maxProperties",
+}
+
+// NormalizeGeminiSchema converts a Gemini function declaration schema into
+// standard JSON Schema in place: Gemini uses upper-case OpenAPI types
+// (OBJECT, STRING, ...) and string-encoded int64 constraints, which
+// OpenAI- and Anthropic-compatible upstreams reject.
+func NormalizeGeminiSchema(schema any) any {
+	s, ok := schema.(map[string]any)
+	if !ok {
+		return schema
+	}
+
+	switch t := s["type"].(type) {
+	case string:
+		s["type"] = strings.ToLower(t)
+	case []any:
+		for i, v := range t {
+			if str, ok := v.(string); ok {
+				t[i] = strings.ToLower(str)
+			}
+		}
+	}
+
+	for _, field := range geminiSchemaIntFields {
+		if str, ok := s[field].(string); ok {
+			if n, err := strconv.ParseInt(str, 10, 64); err == nil {
+				s[field] = n
+			}
+		}
+	}
+
+	if props, ok := s["properties"].(map[string]any); ok {
+		for _, prop := range props {
+			NormalizeGeminiSchema(prop)
+		}
+	}
+
+	switch items := s["items"].(type) {
+	case map[string]any:
+		NormalizeGeminiSchema(items)
+	case []any:
+		for _, item := range items {
+			NormalizeGeminiSchema(item)
+		}
+	}
+
+	if anyOf, ok := s["anyOf"].([]any); ok {
+		for _, sub := range anyOf {
+			NormalizeGeminiSchema(sub)
+		}
+	}
+
+	NormalizeGeminiSchema(s["additionalProperties"])
+
+	return s
 }
 
 func convertGeminiToolConfigToOpenAI(geminiReq *relaymodel.GeminiChatRequest) any {
@@ -968,7 +1031,7 @@ func ConvertGeminiToResponsesRequest(
 						}
 
 						// Clean parameters to remove null/empty required field
-						parameters = CleanToolParameters(parameters)
+						parameters = CleanToolParameters(NormalizeGeminiSchema(parameters))
 
 						tools = append(tools, relaymodel.ResponseTool{
 							Type:        relaymodel.ToolChoiceTypeFunction,
