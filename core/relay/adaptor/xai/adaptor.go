@@ -34,10 +34,6 @@ func (a *Adaptor) ConvertRequest(
 	store adaptor.Store,
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
-	if !isReasoningModel(meta.ActualModel) {
-		return a.Adaptor.ConvertRequest(meta, store, req)
-	}
-
 	switch meta.Mode {
 	case mode.ChatCompletions:
 		useResponses, err := openai.ShouldUseResponsesAPI(meta)
@@ -45,6 +41,7 @@ func (a *Adaptor) ConvertRequest(
 			return adaptor.ConvertResult{}, err
 		}
 
+		// The Responses API accepts these parameters and ignores them.
 		if useResponses {
 			return a.Adaptor.ConvertRequest(meta, store, req)
 		}
@@ -54,59 +51,95 @@ func (a *Adaptor) ConvertRequest(
 			req,
 			false,
 			openai.PatchOpenAIReasoningEffort(meta),
-			removeUnsupportedParamsFromNode,
+			removeUnsupportedParamsFromNode(meta),
 		)
 	case mode.Anthropic:
 		if openai.IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {
 			return a.Adaptor.ConvertRequest(meta, store, req)
 		}
 
-		return openai.ConvertClaudeRequest(meta, req, removeUnsupportedParams)
+		return openai.ConvertClaudeRequest(meta, req, removeUnsupportedParams(meta))
 	case mode.Gemini:
 		if openai.IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {
 			return a.Adaptor.ConvertRequest(meta, store, req)
 		}
 
-		return openai.ConvertGeminiRequest(meta, req, removeUnsupportedParams)
+		return openai.ConvertGeminiRequest(meta, req, removeUnsupportedParams(meta))
 	default:
 		return a.Adaptor.ConvertRequest(meta, store, req)
 	}
 }
 
-// isReasoningModel reports whether the model is an xAI reasoning model that
-// rejects stop, presence_penalty and frequency_penalty.
+// On the Chat Completions API, current Grok models reject presence_penalty and
+// frequency_penalty with a 400 error, and reasoning models reject stop as well.
 // https://docs.x.ai/docs/guides/reasoning
-func isReasoningModel(modelName string) bool {
+var unsupportedPenaltyParams = []string{"presence_penalty", "frequency_penalty"}
+
+func removeUnsupportedParamsFromNode(mt *meta.Meta) func(node *ast.Node) error {
+	return func(node *ast.Node) error {
+		for _, key := range unsupportedPenaltyParams {
+			if _, err := node.Unset(key); err != nil {
+				return err
+			}
+		}
+
+		var effort string
+		if effortNode := node.Get("reasoning_effort"); effortNode.Exists() {
+			effort, _ = effortNode.String()
+		}
+
+		if isReasoningModel(mt.ActualModel, effort) {
+			if _, err := node.Unset("stop"); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}
+}
+
+func removeUnsupportedParams(mt *meta.Meta) openai.OpenAIRequestHook {
+	return func(req *relaymodel.GeneralOpenAIRequest) error {
+		req.PresencePenalty = nil
+		req.FrequencyPenalty = nil
+
+		if isReasoningModel(mt.ActualModel, reasoningEffortOf(req.ReasoningEffort)) {
+			req.Stop = nil
+		}
+
+		return nil
+	}
+}
+
+// isReasoningModel reports whether the request runs a Grok model with reasoning
+// on, which is the only case where stop is rejected. Retired slugs are served
+// by grok-4.3, so they follow its rules. Models that are not known keep stop,
+// as removing it changes what the model may generate.
+func isReasoningModel(modelName, effort string) bool {
 	modelName = strings.ToLower(modelName)
 
+	reasoningOff := relaymodel.NormalizeReasoningEffort(effort) == relaymodel.ReasoningEffortNone
+
 	switch {
-	case strings.HasPrefix(modelName, "grok-3-mini"):
+	case strings.Contains(modelName, "non-reasoning"):
+		return false
+	case strings.HasPrefix(modelName, "grok-4.3"):
+		return !reasoningOff
+	case strings.HasPrefix(modelName, "grok-4"), strings.HasPrefix(modelName, "grok-3"):
+		// Reasoning cannot be turned off on grok-4.5 and later. grok-3
+		// redirects to grok-4.3 with reasoning on.
 		return true
-	case strings.HasPrefix(modelName, "grok-4"):
-		return !strings.Contains(modelName, "non-reasoning")
 	default:
 		return false
 	}
 }
 
-var unsupportedReasoningParams = []string{"stop", "presence_penalty", "frequency_penalty"}
-
-func removeUnsupportedParamsFromNode(node *ast.Node) error {
-	for _, key := range unsupportedReasoningParams {
-		if _, err := node.Unset(key); err != nil {
-			return err
-		}
+func reasoningEffortOf(value *string) string {
+	if value == nil {
+		return ""
 	}
 
-	return nil
-}
-
-func removeUnsupportedParams(req *relaymodel.GeneralOpenAIRequest) error {
-	req.Stop = nil
-	req.PresencePenalty = nil
-	req.FrequencyPenalty = nil
-
-	return nil
+	return *value
 }
 
 func (a *Adaptor) DoResponse(
