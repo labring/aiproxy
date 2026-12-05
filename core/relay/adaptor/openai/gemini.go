@@ -253,6 +253,7 @@ func GeminiStreamHandler(
 
 	usage := model.Usage{}
 	streamState := NewGeminiStreamState()
+	writed := false
 
 	for scanner.Scan() {
 		data := scanner.Bytes()
@@ -262,6 +263,17 @@ func GeminiStreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
+			break
+		}
+
+		if chunkErr, ok := chatStreamChunkError(meta, data); ok {
+			if !writed {
+				return adaptor.DoResponseResult{Usage: usage}, chunkErr
+			}
+
+			common.GetLogger(c).Errorf("response error: %+v", chunkErr)
+			_ = render.GeminiObjectData(c, chunkErr)
+
 			break
 		}
 
@@ -278,6 +290,7 @@ func GeminiStreamHandler(
 		geminiResp := streamState.ConvertOpenAIStreamToGemini(meta, &openaiResp)
 		if geminiResp != nil {
 			_ = render.GeminiObjectData(c, geminiResp)
+			writed = true
 		}
 	}
 
