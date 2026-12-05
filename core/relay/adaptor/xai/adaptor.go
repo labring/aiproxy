@@ -49,10 +49,24 @@ func (a *Adaptor) ConvertRequest(
 			return a.Adaptor.ConvertRequest(meta, store, req)
 		}
 
-		return openai.ConvertChatCompletionsRequest(meta, req, false, removeUnsupportedParamsFromNode)
+		return openai.ConvertChatCompletionsRequest(
+			meta,
+			req,
+			false,
+			openai.PatchOpenAIReasoningEffort(meta),
+			removeUnsupportedParamsFromNode,
+		)
 	case mode.Anthropic:
+		if openai.IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {
+			return a.Adaptor.ConvertRequest(meta, store, req)
+		}
+
 		return openai.ConvertClaudeRequest(meta, req, removeUnsupportedParams)
 	case mode.Gemini:
+		if openai.IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {
+			return a.Adaptor.ConvertRequest(meta, store, req)
+		}
+
 		return openai.ConvertGeminiRequest(meta, req, removeUnsupportedParams)
 	default:
 		return a.Adaptor.ConvertRequest(meta, store, req)

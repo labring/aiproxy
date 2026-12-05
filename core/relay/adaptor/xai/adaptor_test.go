@@ -110,3 +110,21 @@ func TestConvertRequestKeepsParamsForNonReasoningModels(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertRequestKeepsReasoningEffortNormalization(t *testing.T) {
+	m := &meta.Meta{
+		Mode:        mode.ChatCompletions,
+		OriginModel: "grok-3-mini",
+		ActualModel: "grok-3-mini",
+	}
+	payload := convertPayload(t, m, "/v1/chat/completions", `{"model":"grok-3-mini",
+		"messages":[{"role":"user","content":"hi"}],"reasoning_effort":"med","stop":["END"]}`)
+
+	if got := payload["reasoning_effort"]; got != "medium" {
+		t.Fatalf("expected reasoning_effort to be normalized to medium, got %v", got)
+	}
+
+	if _, ok := payload["stop"]; ok {
+		t.Fatalf("expected stop to be removed, got %v", payload["stop"])
+	}
+}
