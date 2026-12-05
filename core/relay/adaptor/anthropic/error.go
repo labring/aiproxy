@@ -32,6 +32,7 @@ func OpenAIErrorHandlerWithBody(statusCode int, respBody []byte) adaptor.Error {
 
 func GeminiErrorHandlerWithBody(statusCode int, respBody []byte) adaptor.Error {
 	statusCode, e := GetErrorWithBody(statusCode, respBody)
+
 	return relaymodel.NewGeminiError(statusCode, relaymodel.GeminiError{
 		Message: e.Message,
 		Status:  e.Type,
