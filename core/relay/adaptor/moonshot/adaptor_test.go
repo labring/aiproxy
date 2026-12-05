@@ -175,6 +175,89 @@ func TestConvertChatCompletionsRequestDropsReasoningForNonToggleKimiModel(t *tes
 	}
 }
 
+func TestConvertRequestOmitsFixedSamplingParams(t *testing.T) {
+	samplingKeys := []string{"temperature", "top_p", "presence_penalty", "frequency_penalty"}
+
+	tests := []struct {
+		model string
+		keep  bool
+	}{
+		{model: "kimi-k2.6"},
+		{model: "kimi-k2.7-code"},
+		{model: "kimi-k2.7-code-highspeed"},
+		{model: "kimi-k3"},
+		{model: "kimi-k3.1-pro"},
+		{model: "kimi-k3.1-pro-highspeed"},
+		{model: "kimi-k2-0905-preview", keep: true},
+		{model: "moonshot-v1-8k", keep: true},
+	}
+
+	requests := []struct {
+		mode mode.Mode
+		path string
+		body string
+	}{
+		{
+			mode: mode.ChatCompletions,
+			path: "/v1/chat/completions",
+			body: `{
+				"model":"m",
+				"messages":[{"role":"user","content":"hello"}],
+				"temperature":0.2,
+				"top_p":0.9,
+				"presence_penalty":0.1,
+				"frequency_penalty":0.1
+			}`,
+		},
+		{
+			mode: mode.Anthropic,
+			path: "/v1/messages",
+			body: `{
+				"model":"m",
+				"max_tokens":16,
+				"messages":[{"role":"user","content":"hello"}],
+				"temperature":0.2,
+				"top_p":0.9
+			}`,
+		},
+	}
+
+	for _, tt := range tests {
+		for _, r := range requests {
+			t.Run(tt.model+"/"+r.mode.String(), func(t *testing.T) {
+				adaptor := &Adaptor{}
+				m := &meta.Meta{
+					Mode:        r.mode,
+					ActualModel: tt.model,
+				}
+
+				payload := convertAndDecodePayload(t, adaptor, m, newJSONRequest(t, r.path, r.body))
+
+				for _, key := range samplingKeys {
+					if r.mode == mode.Anthropic &&
+						(key == "presence_penalty" || key == "frequency_penalty") {
+						continue
+					}
+
+					_, exists := payload[key]
+					if tt.keep && !exists {
+						t.Fatalf("expected %s to be forwarded for %s", key, tt.model)
+					}
+
+					if !tt.keep && exists {
+						t.Fatalf(
+							"expected %s to be omitted for %s, got %#v",
+							key,
+							tt.model,
+							payload[key],
+						)
+					}
+				}
+			})
+		}
+	}
+}
+
 func newJSONRequest(t *testing.T, path, body string) *http.Request {
 	t.Helper()
 

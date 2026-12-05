@@ -112,6 +112,12 @@ func (a *Adaptor) ConvertRequest(
 }
 
 func patchReasoningFromNode(meta *meta.Meta, node *ast.Node) error {
+	if node != nil && hasFixedSamplingParams(meta) {
+		for _, key := range fixedSamplingParamKeys {
+			_, _ = node.Unset(key)
+		}
+	}
+
 	reasoning, err := utils.ParseOpenAIReasoningFromNode(node)
 	if err != nil {
 		return err
@@ -121,8 +127,16 @@ func patchReasoningFromNode(meta *meta.Meta, node *ast.Node) error {
 }
 
 func patchReasoningRequest(meta *meta.Meta, openAIReq *relaymodel.GeneralOpenAIRequest) error {
+	if openAIReq != nil && hasFixedSamplingParams(meta) {
+		openAIReq.Temperature = nil
+		openAIReq.TopP = nil
+		openAIReq.PresencePenalty = nil
+		openAIReq.FrequencyPenalty = nil
+	}
+
 	reasoning := utils.ParseOpenAIReasoning(openAIReq)
 	applyReasoningToMoonshotRequest(meta, openAIReq, reasoning)
+
 	return nil
 }
 
@@ -184,6 +198,33 @@ func supportsThinkingToggle(meta *meta.Meta) bool {
 
 	return strings.HasPrefix(modelName, "kimi-k2.5") ||
 		strings.HasPrefix(modelName, "kimi-k2.6")
+}
+
+// fixedSamplingParamKeys are the sampling parameters that Moonshot fixes for
+// some Kimi models and rejects when the client sends a different value.
+var fixedSamplingParamKeys = []string{
+	"temperature",
+	"top_p",
+	"presence_penalty",
+	"frequency_penalty",
+}
+
+// hasFixedSamplingParams reports whether the model uses fixed sampling
+// parameters, so client-provided values must be omitted and Moonshot applies
+// its own settings.
+// https://platform.kimi.ai/docs/api/models-overview.md
+func hasFixedSamplingParams(meta *meta.Meta) bool {
+	switch strings.ToLower(moonshotModelName(meta)) {
+	case "kimi-k2.6",
+		"kimi-k2.7-code",
+		"kimi-k2.7-code-highspeed",
+		"kimi-k3",
+		"kimi-k3.1-pro",
+		"kimi-k3.1-pro-highspeed":
+		return true
+	default:
+		return false
+	}
 }
 
 func moonshotModelName(meta *meta.Meta) string {
