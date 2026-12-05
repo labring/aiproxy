@@ -131,3 +131,179 @@ func TestTTSHandlerUsage(t *testing.T) {
 		assert.Contains(t, body, `"usage":{"input_tokens":14,"output_tokens":0,"total_tokens":14}`)
 	})
 }
+
+func TestTTSHandlerStreamErrors(t *testing.T) {
+	t.Parallel()
+
+	audioHex := hex.EncodeToString([]byte("minimax-audio"))
+	audioB64 := base64.StdEncoding.EncodeToString([]byte("minimax-audio"))
+
+	t.Run(
+		"non-200 stream response with base_resp returns mapped error and zero usage",
+		func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/audio/speech",
+				nil,
+			)
+
+			m := meta.NewMeta(nil, mode.AudioSpeech, "speech-02-hd", model.ModelConfig{})
+			m.Set("stream_format", "sse")
+			m.RequestUsage.InputTokens = 12
+
+			resp := &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Content-Type": {"text/event-stream"}},
+				Body: io.NopCloser(
+					strings.NewReader(
+						`{"base_resp":{"status_code":1002,"status_msg":"rate limit exceeded"}}`,
+					),
+				),
+			}
+
+			result, err := minimax.TTSHandler(m, c, resp)
+			require.NotNil(t, err)
+			assert.Equal(t, http.StatusTooManyRequests, err.StatusCode())
+			assert.Contains(t, err.Error(), "rate limit exceeded")
+			assert.EqualValues(t, 0, result.Usage.InputTokens)
+			assert.EqualValues(t, 0, result.Usage.TotalTokens)
+			assert.Empty(t, recorder.Body.String())
+		},
+	)
+
+	t.Run("non-200 stream response with plain text preserves status code", func(t *testing.T) {
+		t.Parallel()
+
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			nil,
+		)
+
+		m := meta.NewMeta(nil, mode.AudioSpeech, "speech-02-hd", model.ModelConfig{})
+		m.RequestUsage.InputTokens = 12
+
+		resp := &http.Response{
+			StatusCode: http.StatusBadGateway,
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader("upstream bad gateway")),
+		}
+
+		result, err := minimax.TTSHandler(m, c, resp)
+		require.NotNil(t, err)
+		assert.Equal(t, http.StatusBadGateway, err.StatusCode())
+		assert.EqualValues(t, 0, result.Usage.InputTokens)
+		assert.Empty(t, recorder.Body.String())
+	})
+
+	t.Run(
+		"stream chunk base_resp error before audio returns error without billing",
+		func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/audio/speech",
+				nil,
+			)
+
+			m := meta.NewMeta(nil, mode.AudioSpeech, "speech-02-hd", model.ModelConfig{})
+			m.Set("stream_format", "sse")
+			m.RequestUsage.InputTokens = 15
+
+			sseBody := "data: {\"base_resp\":{\"status_code\":1008,\"status_msg\":\"insufficient balance\"}}\n\n"
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(sseBody)),
+			}
+
+			result, err := minimax.TTSHandler(m, c, resp)
+			require.NotNil(t, err)
+			assert.Equal(t, http.StatusPaymentRequired, err.StatusCode())
+			assert.Contains(t, err.Error(), "insufficient balance")
+			assert.EqualValues(t, 0, result.Usage.InputTokens)
+			assert.EqualValues(t, 0, result.Usage.TotalTokens)
+			assert.Empty(t, recorder.Body.String())
+		},
+	)
+
+	t.Run(
+		"mid-stream base_resp error after audio forwards sse error and omits done",
+		func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/audio/speech",
+				nil,
+			)
+
+			m := meta.NewMeta(nil, mode.AudioSpeech, "speech-02-hd", model.ModelConfig{})
+			m.Set("stream_format", "sse")
+			m.RequestUsage.InputTokens = 5
+
+			sseBody := "data: {\"data\":{\"audio\":\"" + audioHex + "\",\"status\":1}}\n\n" +
+				"data: {\"base_resp\":{\"status_code\":1000,\"status_msg\":\"internal upstream failure\"}}\n\n"
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(sseBody)),
+			}
+
+			_, err := minimax.TTSHandler(m, c, resp)
+			require.Nil(t, err)
+
+			body := recorder.Body.String()
+			assert.Contains(t, body, audioB64)
+			assert.Contains(t, body, "internal upstream failure")
+			assert.NotContains(t, body, "speech.audio.done")
+		},
+	)
+}
+
+func TestTTSHandlerStreamKeepsRequestedAudioFormat(t *testing.T) {
+	t.Parallel()
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/audio/speech",
+		nil,
+	)
+
+	m := meta.NewMeta(nil, mode.AudioSpeech, "speech-02-hd", model.ModelConfig{})
+	m.Set("audio_format", "mp3")
+	m.RequestUsage.InputTokens = 5
+
+	// mp3 frames are not recognisable by content sniffing
+	mp3Hex := hex.EncodeToString([]byte{0xFF, 0xFB, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00})
+	streamBody := "data: {\"data\":{\"audio\":\"" + mp3Hex + "\",\"status\":2}}\n\n"
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"text/event-stream"}},
+		Body:       io.NopCloser(strings.NewReader(streamBody)),
+	}
+
+	_, err := minimax.TTSHandler(m, c, resp)
+	require.Nil(t, err)
+
+	assert.Equal(t, "audio/mp3", recorder.Header().Get("Content-Type"))
+	assert.Equal(t, "\xff\xfb\x90\x00\x00\x00\x00\x00", recorder.Body.String())
+}
