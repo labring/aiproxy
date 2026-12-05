@@ -183,8 +183,9 @@ func openAIConvertRequest(
 
 	if len(claudeTools) > 0 {
 		claudeToolChoice := struct {
-			Type string `json:"type"`
-			Name string `json:"name,omitempty"`
+			Type                   string `json:"type"`
+			Name                   string `json:"name,omitempty"`
+			DisableParallelToolUse bool   `json:"disable_parallel_tool_use,omitempty"`
 		}{Type: "auto"}
 		if choice, ok := textRequest.ToolChoice.(map[string]any); ok {
 			if function, ok := choice["function"].(map[string]any); ok {
@@ -199,6 +200,11 @@ func openAIConvertRequest(
 			case relaymodel.ToolChoiceRequired, relaymodel.ToolChoiceAny:
 				claudeToolChoice.Type = relaymodel.ToolChoiceAny
 			}
+		}
+
+		if textRequest.ParallelToolCalls != nil && !*textRequest.ParallelToolCalls &&
+			claudeToolChoice.Type != relaymodel.ToolChoiceNone {
+			claudeToolChoice.DisableParallelToolUse = true
 		}
 
 		claudeRequest.ToolChoice = claudeToolChoice

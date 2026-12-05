@@ -90,6 +90,11 @@ func ConvertClaudeRequestModel(
 	if len(claudeRequest.Tools) > 0 {
 		openAIRequest.Tools = ConvertClaudeToolsToOpenAI(claudeRequest.Tools)
 		openAIRequest.ToolChoice = convertClaudeToolChoice(claudeRequest.ToolChoice)
+
+		if disableParallel, ok := claudeDisableParallelToolUse(claudeRequest.ToolChoice); ok {
+			parallel := !disableParallel
+			openAIRequest.ParallelToolCalls = &parallel
+		}
 	}
 
 	// Convert stop sequences
@@ -368,6 +373,17 @@ func convertClaudeToolChoice(toolChoice any) any {
 	}
 
 	return relaymodel.ToolChoiceAuto
+}
+
+func claudeDisableParallelToolUse(toolChoice any) (bool, bool) {
+	choice, ok := toolChoice.(map[string]any)
+	if !ok {
+		return false, false
+	}
+
+	disable, ok := choice["disable_parallel_tool_use"].(bool)
+
+	return disable, ok
 }
 
 // ClaudeStreamHandler handles OpenAI streaming responses and converts them to Claude format
@@ -861,6 +877,10 @@ func ConvertClaudeToResponsesRequest(
 		responsesReq.ToolChoice = convertChatToolChoiceToResponseToolChoice(
 			openAIRequest.ToolChoice,
 		)
+	}
+
+	if openAIRequest.ParallelToolCalls != nil {
+		responsesReq.ParallelToolCalls = openAIRequest.ParallelToolCalls
 	}
 
 	applyReasoningToResponsesRequestForModel(
