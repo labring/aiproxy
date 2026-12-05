@@ -414,6 +414,7 @@ func ClaudeStreamHandler(
 		currentContentType  = ""
 		sentMessageStart    = false
 		toolCallsBuffer     = make(map[int]*relaymodel.ClaudeContent)
+		streamErr           adaptor.Error
 	)
 
 	// Helper function to close current content block
@@ -434,6 +435,16 @@ func ClaudeStreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
+			break
+		}
+
+		if chunkErr, ok := chatStreamChunkError(meta, data); ok {
+			if !sentMessageStart {
+				return adaptor.DoResponseResult{}, chunkErr
+			}
+
+			streamErr = chunkErr
+
 			break
 		}
 
@@ -623,6 +634,14 @@ func ClaudeStreamHandler(
 			meta.ActualModel,
 			int64(meta.RequestUsage.InputTokens),
 		)
+	}
+
+	if streamErr != nil {
+		log.Errorf("response error: %+v", streamErr)
+		// end the stream with an error event in place of message_stop
+		_ = render.ClaudeEventObjectData(c, "error", streamErr)
+
+		return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
 	}
 
 	claudeUsage := usage.ToClaudeUsage()
