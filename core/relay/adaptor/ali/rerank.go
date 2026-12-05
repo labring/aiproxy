@@ -318,17 +318,6 @@ func RerankHandler(
 		)
 	}
 
-	rerankResp := relaymodel.RerankResponse{
-		Meta: relaymodel.RerankMeta{
-			Tokens: &relaymodel.RerankMetaTokens{
-				InputTokens:  rerankResponse.Usage.TotalTokens,
-				OutputTokens: 0,
-			},
-		},
-		Results: rerankResponse.Output.Results,
-		ID:      rerankResponse.RequestID,
-	}
-
 	var usage model.Usage
 	if rerankResponse.Usage == nil {
 		usage = model.Usage{
@@ -340,6 +329,17 @@ func RerankHandler(
 			InputTokens: model.ZeroNullInt64(rerankResponse.Usage.TotalTokens),
 			TotalTokens: model.ZeroNullInt64(rerankResponse.Usage.TotalTokens),
 		}
+	}
+
+	rerankResp := relaymodel.RerankResponse{
+		Meta: relaymodel.RerankMeta{
+			Tokens: &relaymodel.RerankMetaTokens{
+				InputTokens:  int64(usage.InputTokens),
+				OutputTokens: 0,
+			},
+		},
+		Results: rerankResponse.Output.Results,
+		ID:      rerankResponse.RequestID,
 	}
 
 	jsonResponse, err := sonic.Marshal(&rerankResp)
