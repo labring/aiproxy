@@ -1382,3 +1382,84 @@ func TestConvertClaudeRequest_OutputFormat(t *testing.T) {
 		assert.Equal(t, wantSchema, responsesReq.Text.Format.Schema)
 	})
 }
+
+func TestClaudeHandlerPreservesRefusal(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	body := `{"id":"chatcmpl-refusal","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":"I cannot assist with that."},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":6,"total_tokens":16}}`
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/messages",
+		nil,
+	)
+
+	_, err := openai.ClaudeHandler(&meta.Meta{OriginModel: "gpt-4o"}, c, resp)
+	require.Nil(t, err)
+
+	var claudeResp relaymodel.ClaudeResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &claudeResp))
+	require.Len(t, claudeResp.Content, 1)
+	assert.Equal(t, relaymodel.ClaudeContentTypeText, claudeResp.Content[0].Type)
+	assert.Equal(t, "I cannot assist with that.", claudeResp.Content[0].Text)
+}
+
+func TestClaudeStreamHandlerPreservesRefusal(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	stream := strings.Join([]string{
+		`data: {"id":"chatcmpl-refusal","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","refusal":"I cannot "},"finish_reason":null}]}`,
+		"",
+		`data: {"id":"chatcmpl-refusal","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"refusal":"assist with that."},"finish_reason":null}]}`,
+		"",
+		`data: {"id":"chatcmpl-refusal","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":6,"total_tokens":16}}`,
+		"",
+		`data: [DONE]`,
+		"",
+	}, "\n")
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader(stream)),
+	}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/messages",
+		nil,
+	)
+
+	_, err := openai.ClaudeStreamHandler(&meta.Meta{
+		OriginModel: "gpt-4o",
+		ActualModel: "gpt-4o",
+	}, c, resp)
+	require.Nil(t, err)
+
+	var text strings.Builder
+	for line := range strings.SplitSeq(w.Body.String(), "\n") {
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+
+		var evt relaymodel.ClaudeStreamResponse
+		if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &evt) == nil &&
+			evt.Type == relaymodel.ClaudeStreamTypeContentBlockDelta &&
+			evt.Delta != nil &&
+			evt.Delta.Type == relaymodel.ClaudeDeltaTypeTextDelta {
+			text.WriteString(evt.Delta.Text)
+		}
+	}
+
+	assert.Equal(t, "I cannot assist with that.", text.String())
+}
