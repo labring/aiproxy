@@ -216,6 +216,16 @@ func ConvertOpenAIToGeminiResponse(
 			}
 		}
 
+		// Convert refusal
+		if choice.Message.Refusal != "" {
+			candidate.Content.Parts = append(
+				candidate.Content.Parts,
+				&relaymodel.GeminiPart{
+					Text: choice.Message.Refusal,
+				},
+			)
+		}
+
 		// Convert tool calls
 		for _, toolCall := range choice.Message.ToolCalls {
 			var args map[string]any
@@ -332,6 +342,14 @@ func (s *GeminiStreamState) ConvertOpenAIStreamToGemini(
 				})
 				hasContent = true
 			}
+		}
+
+		// Convert delta refusal
+		if choice.Delta.Refusal != "" {
+			candidate.Content.Parts = append(candidate.Content.Parts, &relaymodel.GeminiPart{
+				Text: choice.Delta.Refusal,
+			})
+			hasContent = true
 		}
 
 		// Buffer tool calls

@@ -1057,6 +1057,47 @@ func TestConvertOpenAIStreamToGemini_ContentFilterMapsToSafety(t *testing.T) {
 	assert.Equal(t, relaymodel.GeminiFinishReasonSafety, resp.Candidates[0].FinishReason)
 }
 
+func TestConvertOpenAIToGeminiResponse_PreservesRefusal(t *testing.T) {
+	resp := openai.ConvertOpenAIToGeminiResponse(
+		&meta.Meta{ActualModel: "gpt-4o"},
+		&relaymodel.TextResponse{
+			Choices: []*relaymodel.TextResponseChoice{
+				{
+					Index:        0,
+					FinishReason: relaymodel.FinishReasonStop,
+					Message: relaymodel.Message{
+						Role:    "assistant",
+						Refusal: "I can't help with that.",
+					},
+				},
+			},
+		},
+	)
+
+	require.Len(t, resp.Candidates, 1)
+	require.Len(t, resp.Candidates[0].Content.Parts, 1)
+	assert.Equal(t, "I can't help with that.", resp.Candidates[0].Content.Parts[0].Text)
+}
+
+func TestConvertOpenAIStreamToGemini_PreservesRefusalDelta(t *testing.T) {
+	state := openai.NewGeminiStreamState()
+	chunk := &relaymodel.ChatCompletionsStreamResponse{
+		Choices: []*relaymodel.ChatCompletionsStreamResponseChoice{
+			{
+				Index: 0,
+				Delta: relaymodel.Message{Refusal: "I can't help with that."},
+			},
+		},
+	}
+
+	resp := state.ConvertOpenAIStreamToGemini(&meta.Meta{ActualModel: "gpt-4o"}, chunk)
+
+	require.NotNil(t, resp)
+	require.Len(t, resp.Candidates, 1)
+	require.Len(t, resp.Candidates[0].Content.Parts, 1)
+	assert.Equal(t, "I can't help with that.", resp.Candidates[0].Content.Parts[0].Text)
+}
+
 func TestConvertGeminiRequest_StopSequences(t *testing.T) {
 	requestJSON := `{
 		"contents": [{"role":"user","parts":[{"text":"hello"}]}],
