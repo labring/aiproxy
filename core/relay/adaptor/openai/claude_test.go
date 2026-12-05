@@ -1463,3 +1463,65 @@ func TestClaudeStreamHandlerPreservesRefusal(t *testing.T) {
 
 	assert.Equal(t, "I cannot assist with that.", text.String())
 }
+
+func TestConvertResponsesToClaudeResponsePreservesRefusal(t *testing.T) {
+	w := runResponsesToClaude(
+		t,
+		`{"id":"resp_6","object":"response","status":"completed","model":"gpt-5",
+"output":[{"id":"msg_1","type":"message","status":"completed","role":"assistant","content":[{"type":"refusal","refusal":"I can't help with that."}]}],
+"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`,
+	)
+
+	var resp relaymodel.ClaudeResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.Len(t, resp.Content, 1)
+	assert.Equal(t, relaymodel.ClaudeContentTypeText, resp.Content[0].Type)
+	assert.Equal(t, "I can't help with that.", resp.Content[0].Text)
+}
+
+func TestConvertResponsesToClaudeStreamResponsePreservesRefusal(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	stream := strings.Join([]string{
+		`data: {"type":"response.created","response":{"id":"resp_7","object":"response","status":"in_progress","model":"gpt-5","output":[]}}`,
+		"",
+		`data: {"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[]}}`,
+		"",
+		`data: {"type":"response.content_part.added","output_index":0,"content_index":0,"part":{"type":"refusal","refusal":""}}`,
+		"",
+		`data: {"type":"response.refusal.delta","output_index":0,"content_index":0,"delta":"I can't "}`,
+		"",
+		`data: {"type":"response.refusal.delta","output_index":0,"content_index":0,"delta":"help with that."}`,
+		"",
+		`data: {"type":"response.output_item.done","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"refusal","refusal":"I can't help with that."}]}}`,
+		"",
+		`data: {"type":"response.completed","response":{"id":"resp_7","object":"response","status":"completed","model":"gpt-5","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"refusal","refusal":"I can't help with that."}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}`,
+		"",
+	}, "\n")
+
+	httpResp := &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(stream)),
+		Header:     make(http.Header),
+	}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
+
+	_, err := openai.ConvertResponsesToClaudeStreamResponse(
+		&meta.Meta{ActualModel: "gpt-5"},
+		c,
+		httpResp,
+	)
+	require.Nil(t, err)
+
+	body := w.Body.String()
+	assert.Contains(
+		t,
+		body,
+		`"content_block":{"type":"text","text":""}`,
+	)
+	assert.Contains(t, body, `"delta":{"type":"text_delta","text":"I can't "}`)
+	assert.Contains(t, body, `"delta":{"type":"text_delta","text":"help with that."}`)
+}
