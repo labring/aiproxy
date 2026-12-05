@@ -386,6 +386,38 @@ func claudeDisableParallelToolUse(toolChoice any) (bool, bool) {
 	return disable, ok
 }
 
+// sendClaudeMessageStart sends the message_start and ping events that open a Claude stream
+func sendClaudeMessageStart(
+	meta *meta.Meta,
+	c *gin.Context,
+	messageID string,
+	usage *relaymodel.ChatUsage,
+) {
+	messageStartResp := relaymodel.ClaudeStreamResponse{
+		Type: relaymodel.ClaudeStreamTypeMessageStart,
+		Message: &relaymodel.ClaudeResponse{
+			ID:      messageID,
+			Type:    relaymodel.ClaudeTypeMessage,
+			Role:    relaymodel.RoleAssistant,
+			Model:   responseModelName(meta),
+			Content: []relaymodel.ClaudeContent{},
+		},
+	}
+
+	// Add initial usage if available
+	if usage != nil {
+		messageStartResp.Message.Usage = usage.ToClaudeUsage()
+	}
+
+	_ = render.ClaudeObjectData(c, messageStartResp)
+
+	// Send ping event
+	_ = render.ClaudeObjectData(
+		c,
+		relaymodel.ClaudeStreamResponse{Type: relaymodel.ClaudeStreamTypePing},
+	)
+}
+
 // ClaudeStreamHandler handles OpenAI streaming responses and converts them to Claude format
 func ClaudeStreamHandler(
 	meta *meta.Meta,
@@ -466,31 +498,7 @@ func ClaudeStreamHandler(
 		if !sentMessageStart {
 			sentMessageStart = true
 
-			// Include initial usage if available
-			messageStartResp := relaymodel.ClaudeStreamResponse{
-				Type: relaymodel.ClaudeStreamTypeMessageStart,
-				Message: &relaymodel.ClaudeResponse{
-					ID:      messageID,
-					Type:    relaymodel.ClaudeTypeMessage,
-					Role:    relaymodel.RoleAssistant,
-					Model:   responseModelName(meta),
-					Content: []relaymodel.ClaudeContent{},
-				},
-			}
-
-			// Add initial usage if available
-			if openAIResponse.Usage != nil {
-				claudeUsage := openAIResponse.Usage.ToClaudeUsage()
-				messageStartResp.Message.Usage = claudeUsage
-			}
-
-			_ = render.ClaudeObjectData(c, messageStartResp)
-
-			// Send ping event
-			_ = render.ClaudeObjectData(
-				c,
-				relaymodel.ClaudeStreamResponse{Type: relaymodel.ClaudeStreamTypePing},
-			)
+			sendClaudeMessageStart(meta, c, messageID, openAIResponse.Usage)
 		}
 
 		// Process each choice
