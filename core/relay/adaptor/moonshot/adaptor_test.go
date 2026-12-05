@@ -245,7 +245,12 @@ func TestConvertRequestOmitsFixedSamplingParams(t *testing.T) {
 					}
 
 					if !tt.keep && exists {
-						t.Fatalf("expected %s to be omitted for %s, got %#v", key, tt.model, payload[key])
+						t.Fatalf(
+							"expected %s to be omitted for %s, got %#v",
+							key,
+							tt.model,
+							payload[key],
+						)
 					}
 				}
 			})

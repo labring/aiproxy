@@ -136,6 +136,7 @@ func patchReasoningRequest(meta *meta.Meta, openAIReq *relaymodel.GeneralOpenAIR
 
 	reasoning := utils.ParseOpenAIReasoning(openAIReq)
 	applyReasoningToMoonshotRequest(meta, openAIReq, reasoning)
+
 	return nil
 }
 
