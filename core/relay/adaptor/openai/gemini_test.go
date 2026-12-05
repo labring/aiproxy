@@ -1351,7 +1351,8 @@ func TestConvertGeminiRequest_NormalizesGeminiSchemaTypes(t *testing.T) {
 	props, ok := params["properties"].(map[string]any)
 	require.True(t, ok)
 
-	city := props["city"].(map[string]any)
+	city, ok := props["city"].(map[string]any)
+	require.True(t, ok)
 	assert.Equal(t, "string", city["type"])
 	assert.InDelta(t, float64(64), city["maxLength"], 0)
 
@@ -1360,12 +1361,23 @@ func TestConvertGeminiRequest_NormalizesGeminiSchemaTypes(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "string", typeProp["type"])
 
-	days := props["days"].(map[string]any)
+	days, ok := props["days"].(map[string]any)
+	require.True(t, ok)
 	assert.Equal(t, "array", days["type"])
 	assert.InDelta(t, float64(1), days["minItems"], 0)
-	assert.Equal(t, "integer", days["items"].(map[string]any)["type"])
+	items, ok := days["items"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "integer", items["type"])
 
-	anyOf := props["unit"].(map[string]any)["anyOf"].([]any)
-	assert.Equal(t, "string", anyOf[0].(map[string]any)["type"])
-	assert.Equal(t, "null", anyOf[1].(map[string]any)["type"])
+	unit, ok := props["unit"].(map[string]any)
+	require.True(t, ok)
+	anyOf, ok := unit["anyOf"].([]any)
+	require.True(t, ok)
+	require.Len(t, anyOf, 2)
+	first, ok := anyOf[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "string", first["type"])
+	second, ok := anyOf[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "null", second["type"])
 }
