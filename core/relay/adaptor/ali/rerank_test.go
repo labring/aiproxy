@@ -283,7 +283,12 @@ func TestRerankHandlerNilUsage(t *testing.T) {
 
 			recorder := httptest.NewRecorder()
 			ctx, _ := gin.CreateTestContext(recorder)
-			ctx.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/rerank", nil)
+			ctx.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/rerank",
+				nil,
+			)
 			resp := &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -310,7 +315,8 @@ func TestRerankHandlerNilUsage(t *testing.T) {
 				t.Fatalf("unmarshal response: %v", err)
 			}
 
-			if out.Meta.Tokens == nil || out.Meta.Tokens.InputTokens != 42 || out.Meta.Tokens.OutputTokens != 0 {
+			if out.Meta.Tokens == nil || out.Meta.Tokens.InputTokens != 42 ||
+				out.Meta.Tokens.OutputTokens != 0 {
 				t.Fatalf("unexpected response tokens: %+v", out.Meta.Tokens)
 			}
 
