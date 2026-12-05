@@ -518,3 +518,59 @@ func TestConvertGeminiRequestToStruct_StopSequences(t *testing.T) {
 		t.Fatalf("expected stop sequences [END STOP], got %#v", claudeReq.StopSequences)
 	}
 }
+
+func TestConvertGeminiRequestToStruct_Tools_NormalizesGeminiSchemaTypes(t *testing.T) {
+	requestJSON := `{
+		"contents": [{"parts": [{"text": "test"}], "role": "user"}],
+		"tools": [{
+			"functionDeclarations": [{
+				"name": "get_weather",
+				"parameters": {
+					"type": "OBJECT",
+					"properties": {
+						"city": {"type": "STRING"},
+						"days": {"type": "ARRAY", "items": {"type": "INTEGER"}}
+					},
+					"required": ["city"]
+				}
+			}]
+		}]
+	}`
+
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		"/v1beta/models/gemini-pro:generateContent",
+		strings.NewReader(requestJSON),
+	)
+	if err != nil {
+		t.Fatalf("failed to create request: %v", err)
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+
+	claudeReq, err := anthropic.ConvertGeminiRequestToStruct(
+		&meta.Meta{ActualModel: "claude-3-sonnet-20240229"},
+		req,
+	)
+	if err != nil {
+		t.Fatalf("ConvertGeminiRequestToStruct failed: %v", err)
+	}
+
+	if len(claudeReq.Tools) != 1 || claudeReq.Tools[0].InputSchema == nil {
+		t.Fatalf("expected one tool with input schema, got %+v", claudeReq.Tools)
+	}
+
+	schema := claudeReq.Tools[0].InputSchema
+	if schema.Type != "object" {
+		t.Errorf("expected input_schema.type object, got %s", schema.Type)
+	}
+
+	want := map[string]any{
+		"city": map[string]any{"type": "string"},
+		"days": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+	}
+	if !reflect.DeepEqual(schema.Properties, want) {
+		t.Errorf("expected lower-case property types %v, got %v", want, schema.Properties)
+	}
+}
