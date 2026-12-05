@@ -597,6 +597,13 @@ func convertGeminiGenerationConfigToOpenAI(
 		openaiReq.Temperature = geminiReq.GenerationConfig.Temperature
 
 		openaiReq.TopP = geminiReq.GenerationConfig.TopP
+		if geminiReq.GenerationConfig.Seed != nil {
+			openaiReq.Seed = float64(*geminiReq.GenerationConfig.Seed)
+		}
+
+		openaiReq.PresencePenalty = geminiReq.GenerationConfig.PresencePenalty
+		openaiReq.FrequencyPenalty = geminiReq.GenerationConfig.FrequencyPenalty
+
 		if geminiReq.GenerationConfig.MaxOutputTokens != nil {
 			openaiReq.MaxTokens = *geminiReq.GenerationConfig.MaxOutputTokens
 		}

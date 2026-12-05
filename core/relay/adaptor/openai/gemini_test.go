@@ -1217,3 +1217,78 @@ func TestForwardTopK(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertGeminiRequest_ForwardsSeedAndPenalties(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		requestJSON   string
+		wantSeed      any
+		wantPresence  any
+		wantFrequency any
+	}{
+		{
+			name: "forwards seed, presencePenalty and frequencyPenalty",
+			requestJSON: `{
+				"generationConfig": {
+					"seed": 42,
+					"presencePenalty": 0.5,
+					"frequencyPenalty": -0.25
+				},
+				"contents": [{"role":"user","parts":[{"text":"hello"}]}]
+			}`,
+			wantSeed:      float64(42),
+			wantPresence:  0.5,
+			wantFrequency: -0.25,
+		},
+		{
+			name: "forwards explicit zero penalties",
+			requestJSON: `{
+				"generationConfig": {
+					"presencePenalty": 0,
+					"frequencyPenalty": 0
+				},
+				"contents": [{"role":"user","parts":[{"text":"hello"}]}]
+			}`,
+			wantPresence:  float64(0),
+			wantFrequency: float64(0),
+		},
+		{
+			name: "omits fields when unset",
+			requestJSON: `{
+				"generationConfig": {
+					"temperature": 0.7
+				},
+				"contents": [{"role":"user","parts":[{"text":"hello"}]}]
+			}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			httpReq := httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1beta/models/gemini-2.5-pro:generateContent",
+				strings.NewReader(tt.requestJSON),
+			)
+			httpReq.Header.Set("Content-Type", "application/json")
+
+			m := &meta.Meta{
+				ActualModel: "gpt-4o",
+			}
+
+			result, err := openai.ConvertGeminiRequest(m, httpReq)
+			require.NoError(t, err)
+
+			var openAIReq map[string]any
+			require.NoError(t, json.NewDecoder(result.Body).Decode(&openAIReq))
+			assert.Equal(t, tt.wantSeed, openAIReq["seed"])
+			assert.Equal(t, tt.wantPresence, openAIReq["presence_penalty"])
+			assert.Equal(t, tt.wantFrequency, openAIReq["frequency_penalty"])
+		})
+	}
+}
