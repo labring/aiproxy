@@ -131,7 +131,7 @@ func applyReasoningToResponsesRequestForModel(
 	}
 }
 
-func patchOpenAIReasoningEffort(m *meta.Meta) func(node *ast.Node) error {
+func PatchOpenAIReasoningEffort(m *meta.Meta) func(node *ast.Node) error {
 	return func(node *ast.Node) error {
 		if node == nil {
 			return nil

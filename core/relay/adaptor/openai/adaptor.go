@@ -468,7 +468,7 @@ func ConvertRequest(
 	case mode.Embeddings:
 		return ConvertEmbeddingsRequest(meta, req, false)
 	case mode.Completions:
-		return ConvertCompletionsRequest(meta, req, patchOpenAIReasoningEffort(meta))
+		return ConvertCompletionsRequest(meta, req, PatchOpenAIReasoningEffort(meta))
 	case mode.ChatCompletions:
 		useResponses, err := ShouldUseResponsesAPI(meta)
 		if err != nil {
@@ -479,7 +479,7 @@ func ConvertRequest(
 			return ConvertChatCompletionToResponsesRequest(meta, req)
 		}
 
-		return ConvertChatCompletionsRequest(meta, req, false, patchOpenAIReasoningEffort(meta))
+		return ConvertChatCompletionsRequest(meta, req, false, PatchOpenAIReasoningEffort(meta))
 	case mode.Anthropic:
 		// Check if model requires Responses API conversion
 		if IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {
