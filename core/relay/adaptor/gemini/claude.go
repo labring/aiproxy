@@ -392,8 +392,20 @@ func ClaudeStreamHandler(
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
+	// A read failure must not be reported to the client as a completed stream.
+	if err := scanner.Err(); err != nil && !failed {
 		log.Error("error reading stream: " + err.Error())
+
+		streamErr := readError(meta, err)
+		// before any output, return the error so the relay can retry
+		if !sentMessageStart {
+			return adaptor.DoResponseResult{}, streamErr
+		}
+
+		closeCurrentBlock()
+
+		_ = render.ClaudeEventObjectData(c, "error", streamErr)
+		failed = true
 	}
 
 	usage.WebSearchCount = model.ZeroNullInt64(
