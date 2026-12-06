@@ -222,9 +222,14 @@ func openAIConvertRequest(
 		message.ReasoningContent = ""
 
 		if message.Role == relaymodel.RoleSystem || message.Role == relaymodel.RoleDeveloper {
+			systemText := message.StringContent()
+			if strings.TrimSpace(systemText) == "" {
+				continue
+			}
+
 			claudeRequest.System = append(claudeRequest.System, relaymodel.ClaudeContent{
 				Type:         relaymodel.ClaudeContentTypeText,
-				Text:         message.StringContent(),
+				Text:         systemText,
 				CacheControl: message.CacheControl.ResetTTL(),
 			})
 

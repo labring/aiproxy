@@ -843,3 +843,28 @@ func TestOpenAIConvertRequest_MaxCompletionTokens(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 777, claudeReq.MaxTokens)
 }
+
+func TestOpenAIConvertRequest_SkipsEmptySystemAndDeveloper(t *testing.T) {
+	body := `{"model":"claude-sonnet-4-20250514","messages":[` +
+		`{"role":"system","content":""},` +
+		`{"role":"developer","content":"  "},` +
+		`{"role":"system","content":"be brief"},` +
+		`{"role":"user","content":"hi"}]}`
+	req, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"http://localhost/v1/chat/completions",
+		bytes.NewBufferString(body),
+	)
+	require.NoError(t, err)
+
+	claudeReq, err := anthropic.OpenAIConvertRequest(&meta.Meta{
+		ActualModel: "claude-sonnet-4-20250514",
+		OriginModel: "claude-sonnet-4-20250514",
+		Mode:        mode.ChatCompletions,
+	}, req)
+	require.NoError(t, err)
+
+	require.Len(t, claudeReq.System, 1)
+	assert.Equal(t, "be brief", claudeReq.System[0].Text)
+}
