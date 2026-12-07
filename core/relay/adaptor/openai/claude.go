@@ -777,13 +777,26 @@ func ClaudeHandler(
 		})
 	}
 
-	// Convert usage
-	claudeResponse.Usage = openAIResponse.Usage.ToClaudeUsage()
+	// Convert usage. A usage the upstream leaves out of a response with output
+	// is completed from the request and the response. A response without
+	// output, such as an error sent with HTTP 200, is left as it is.
+	usage := &openAIResponse.Usage
+
+	if len(openAIResponse.Choices) > 0 || usage.TotalTokens != 0 {
+		usage = CompleteUsage(
+			usage,
+			int64(meta.RequestUsage.InputTokens),
+			ChoicesText(openAIResponse.Choices),
+			meta.ActualModel,
+		)
+	}
+
+	claudeResponse.Usage = usage.ToClaudeUsage()
 
 	// Add web search usage if available
-	if openAIResponse.Usage.WebSearchCount > 0 {
+	if usage.WebSearchCount > 0 {
 		claudeResponse.Usage.ServerToolUse = &relaymodel.ClaudeServerToolUse{
-			WebSearchRequests: openAIResponse.Usage.WebSearchCount,
+			WebSearchRequests: usage.WebSearchCount,
 		}
 	}
 
@@ -803,11 +816,6 @@ func ClaudeHandler(
 	_, _ = c.Writer.Write(claudeResponseData)
 
 	// Bill from the upstream usage: prompt_tokens already includes cached tokens
-	usage := openAIResponse.Usage
-	if usage.TotalTokens == 0 {
-		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	}
-
 	return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
 }
 

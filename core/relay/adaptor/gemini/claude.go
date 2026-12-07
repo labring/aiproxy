@@ -128,9 +128,11 @@ func ClaudeHandler(
 	claudeResponse := geminiResponse2Claude(meta, &geminiResponse)
 
 	// Bill from the upstream usage: promptTokenCount already includes cached tokens
-	var modelUsage model.Usage
-	if geminiResponse.UsageMetadata != nil {
-		modelUsage = geminiResponse.UsageMetadata.ToModelUsage()
+	modelUsage := responseUsage(meta, &geminiResponse)
+
+	// A response without a usage reports the usage that is billed
+	if geminiResponse.UsageMetadata == nil {
+		claudeResponse.Usage.FromModelUsage(modelUsage)
 	}
 
 	jsonResponse, err := sonic.Marshal(claudeResponse)

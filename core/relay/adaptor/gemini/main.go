@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/bytedance/sonic"
 	"github.com/bytedance/sonic/ast"
@@ -11,6 +12,7 @@ import (
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
+	"github.com/labring/aiproxy/core/relay/adaptor/openai"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/labring/aiproxy/core/relay/render"
@@ -220,10 +222,8 @@ func NativeHandler(
 	}
 
 	// Calculate usage
-	usage := model.Usage{}
-	if geminiResponse.UsageMetadata != nil {
-		usage = geminiResponse.UsageMetadata.ToModelUsage()
-	}
+	usage := responseUsage(meta, &geminiResponse)
+
 	// Get web search count from grounding metadata
 	usage.WebSearchCount = model.ZeroNullInt64(geminiResponse.GetWebSearchCount())
 
@@ -234,6 +234,43 @@ func NativeHandler(
 	_, _ = c.Writer.Write(respBody)
 
 	return adaptor.DoResponseResult{Usage: usage}, nil
+}
+
+// responseUsage returns the usage of a response. A usage the upstream leaves
+// out is taken from the request and the text of the response. A response
+// without output, such as an error sent with HTTP 200, is left as it is.
+func responseUsage(meta *meta.Meta, response *relaymodel.GeminiChatResponse) model.Usage {
+	switch {
+	case response.UsageMetadata != nil:
+		return response.UsageMetadata.ToModelUsage()
+	case len(response.Candidates) == 0:
+		return model.Usage{}
+	}
+
+	return openai.ResponseText2Usage(
+		responseText(response),
+		meta.ActualModel,
+		int64(meta.RequestUsage.InputTokens),
+	).ToModelUsage()
+}
+
+// responseText joins the text parts of the candidates of a response.
+func responseText(response *relaymodel.GeminiChatResponse) string {
+	var text strings.Builder
+
+	for _, candidate := range response.Candidates {
+		if candidate == nil {
+			continue
+		}
+
+		for _, part := range candidate.Content.Parts {
+			if part != nil {
+				text.WriteString(part.Text)
+			}
+		}
+	}
+
+	return text.String()
 }
 
 // NativeStreamHandler handles streaming responses in native Gemini format (passthrough)

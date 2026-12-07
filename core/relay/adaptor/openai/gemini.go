@@ -490,6 +490,17 @@ func GeminiHandler(
 		)
 	}
 
+	// A usage the upstream leaves out of a response with output is completed
+	// from the request and the response.
+	if len(openaiResp.Choices) > 0 || openaiResp.Usage.TotalTokens != 0 {
+		openaiResp.Usage = *CompleteUsage(
+			&openaiResp.Usage,
+			int64(meta.RequestUsage.InputTokens),
+			ChoicesText(openaiResp.Choices),
+			meta.ActualModel,
+		)
+	}
+
 	geminiResp := ConvertOpenAIToGeminiResponse(meta, &openaiResp)
 
 	jsonResponse, err := sonic.Marshal(geminiResp)
