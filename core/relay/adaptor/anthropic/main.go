@@ -480,29 +480,7 @@ func StreamHandler(
 			}
 		}
 
-		node, parseErr := common.GetJSONNodeNoCopy(data)
-		if parseErr != nil {
-			log.Error("error unmarshalling stream response: " + parseErr.Error())
-		} else {
-			// Check if model field exists in message.model (for message_start events)
-			messageNode := node.Get("message")
-			if messageNode != nil && messageNode.Exists() {
-				modelNode := messageNode.Get("model")
-				if modelNode != nil && modelNode.Exists() {
-					_, setErr := messageNode.Set("model", ast.NewString(m.OriginModel))
-					if setErr != nil {
-						log.Error("error set response model in message: " + setErr.Error())
-					} else {
-						newData, marshalErr := node.MarshalJSON()
-						if marshalErr != nil {
-							log.Error("error marshalling stream response: " + marshalErr.Error())
-						} else {
-							data = newData
-						}
-					}
-				}
-			}
-		}
+		data = rewriteMessageModel(data, m.OriginModel, log)
 
 		render.ClaudeData(c, data)
 
@@ -529,6 +507,57 @@ func StreamHandler(
 		Usage:      usage.ToModelUsage(),
 		UpstreamID: upstreamID,
 	}, nil
+}
+
+// rewriteMessageModel replaces the model of a message_start event with the
+// requested model. Events that already report it, and events without a model,
+// are returned unchanged.
+func rewriteMessageModel(data []byte, originModel string, log *log.Entry) []byte {
+	// Only message_start carries a model to rewrite, so only events that
+	// mention one need to be parsed.
+	if !bytes.Contains(data, []byte(`"model"`)) {
+		return data
+	}
+
+	node, err := common.GetJSONNodeNoCopy(data)
+	if err != nil {
+		log.Error("error unmarshalling stream response: " + err.Error())
+
+		return data
+	}
+
+	// Check if model field exists in message.model (for message_start events)
+	messageNode := node.Get("message")
+	if messageNode == nil || !messageNode.Exists() {
+		return data
+	}
+
+	modelNode := messageNode.Get("model")
+	if modelNode == nil || !modelNode.Exists() {
+		return data
+	}
+
+	// The event already reports the requested model, so it is forwarded as is
+	// instead of being re-serialized.
+	if model, err := modelNode.String(); err == nil && model == originModel {
+		return data
+	}
+
+	_, setErr := messageNode.Set("model", ast.NewString(originModel))
+	if setErr != nil {
+		log.Error("error set response model in message: " + setErr.Error())
+
+		return data
+	}
+
+	newData, marshalErr := node.MarshalJSON()
+	if marshalErr != nil {
+		log.Error("error marshalling stream response: " + marshalErr.Error())
+
+		return data
+	}
+
+	return newData
 }
 
 func Handler(
@@ -558,20 +587,25 @@ func Handler(
 
 	log := common.GetLogger(c)
 
-	// Set model to OriginModel in response body
+	// Set model to OriginModel in response body, unless the upstream already
+	// reports it and the body can be forwarded as is.
 	node, err := common.GetJSONNodeNoCopy(respBody)
 	if err != nil {
 		log.Error("error unmarshalling stream response: " + err.Error())
 	} else {
-		_, err = node.Set("model", ast.NewString(meta.OriginModel))
-		if err != nil {
-			log.Error("error set response model: " + err.Error())
-		} else {
-			newRespBody, err := node.MarshalJSON()
+		model, modelErr := node.Get("model").String()
+
+		if modelErr != nil || model != meta.OriginModel {
+			_, err = node.Set("model", ast.NewString(meta.OriginModel))
 			if err != nil {
-				log.Error("error marshalling response: " + err.Error())
+				log.Error("error set response model: " + err.Error())
 			} else {
-				respBody = newRespBody
+				newRespBody, err := node.MarshalJSON()
+				if err != nil {
+					log.Error("error marshalling response: " + err.Error())
+				} else {
+					respBody = newRespBody
+				}
 			}
 		}
 	}

@@ -111,7 +111,7 @@ func EmbeddingsHandler(
 
 	log := common.GetLogger(c)
 
-	node, err := common.UnmarshalResponse2Node(resp)
+	respBody, err := common.GetResponseBody(resp)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
@@ -120,8 +120,19 @@ func EmbeddingsHandler(
 		)
 	}
 
+	node, err := common.GetJSONNodeNoCopy(respBody)
+	if err != nil {
+		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+			err,
+			"unmarshal_response_body_failed",
+			http.StatusInternalServerError,
+		)
+	}
+
+	// patched tracks whether the response differs from what the upstream sent
+	patched := false
 	if preHandler != nil {
-		err := preHandler(meta, &node)
+		patched, err = preHandler(meta, &node)
 		if err != nil {
 			return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 				err,
@@ -164,6 +175,8 @@ func EmbeddingsHandler(
 				Usage: usage.ToModelUsage(),
 			}, responseErr
 		}
+
+		patched = true
 	} else if usage.TotalTokens != 0 && usage.PromptTokens == 0 { // some channels don't return prompt tokens
 		usage.PromptTokens = usage.TotalTokens
 
@@ -179,24 +192,39 @@ func EmbeddingsHandler(
 				Usage: usage.ToModelUsage(),
 			}, responseErr
 		}
+
+		patched = true
 	}
 
-	_, err = node.Set("model", ast.NewString(meta.OriginModel))
-	if err != nil {
-		return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, relaymodel.WrapperOpenAIError(
-			err,
-			"set_model_failed",
-			http.StatusInternalServerError,
-		)
-	}
+	// The response already reports the requested model and nothing was changed,
+	// so it can be forwarded as is instead of being re-serialized.
+	newData := respBody
+	if patched || !hasModel(&node, meta.OriginModel) {
+		_, err = node.Set("model", ast.NewString(meta.OriginModel))
+		if err != nil {
+			responseErr := relaymodel.WrapperOpenAIError(
+				err,
+				"set_model_failed",
+				http.StatusInternalServerError,
+			)
 
-	newData, err := node.MarshalJSON()
-	if err != nil {
-		return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, relaymodel.WrapperOpenAIError(
-			err,
-			"marshal_response_body_failed",
-			http.StatusInternalServerError,
-		)
+			return adaptor.DoResponseResult{
+				Usage: usage.ToModelUsage(),
+			}, responseErr
+		}
+
+		newData, err = node.MarshalJSON()
+		if err != nil {
+			responseErr := relaymodel.WrapperOpenAIError(
+				err,
+				"marshal_response_body_failed",
+				http.StatusInternalServerError,
+			)
+
+			return adaptor.DoResponseResult{
+				Usage: usage.ToModelUsage(),
+			}, responseErr
+		}
 	}
 
 	c.Writer.Header().Set("Content-Type", "application/json")

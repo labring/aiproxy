@@ -206,25 +206,25 @@ func ChatHandler(
 // (usage.prompt_tokens_details.cache_creation_input_tokens) into the canonical
 // cache_write_tokens so the forwarded response and usage accounting carry one
 // name. An explicitly supplied canonical count, including zero, wins.
-func patchQwenCacheCreationUsage(_ *meta.Meta, node *ast.Node) error {
+func patchQwenCacheCreationUsage(_ *meta.Meta, node *ast.Node) (bool, error) {
 	details := node.Get("usage").Get("prompt_tokens_details")
 	if !details.Exists() {
-		return nil
+		return false, nil
 	}
 
 	cacheWrite := details.Get("cache_write_tokens")
 	if cacheWrite.Exists() && cacheWrite.TypeSafe() != ast.V_NULL {
-		return nil
+		return false, nil
 	}
 
 	creation, err := details.Get("cache_creation_input_tokens").StrictInt64()
 	if err != nil || creation < 0 {
-		return nil
+		return false, nil
 	}
 
 	_, err = details.Set("cache_write_tokens", ast.NewNumber(strconv.FormatInt(creation, 10)))
 
-	return err
+	return err == nil, err
 }
 
 func aliChatUsageContext(usage coremodel.Usage) coremodel.UsageContext {

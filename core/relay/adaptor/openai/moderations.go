@@ -57,7 +57,7 @@ func ModerationsHandler(
 
 	log := common.GetLogger(c)
 
-	node, err := common.UnmarshalResponse2Node(resp)
+	respBody, err := common.GetResponseBody(resp)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
@@ -66,21 +66,36 @@ func ModerationsHandler(
 		)
 	}
 
-	if _, err := node.Set("model", ast.NewString(meta.OriginModel)); err != nil {
+	node, err := common.GetJSONNodeNoCopy(respBody)
+	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
-			"set_model_failed",
+			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
 	}
 
-	newData, err := node.MarshalJSON()
-	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
-			err,
-			"marshal_response_body_failed",
-			http.StatusInternalServerError,
-		)
+	// The response already reports the requested model, so it can be forwarded
+	// as is instead of being re-serialized.
+	newData := respBody
+	if !hasModel(&node, meta.OriginModel) {
+		_, err = node.Set("model", ast.NewString(meta.OriginModel))
+		if err != nil {
+			return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+				err,
+				"set_model_failed",
+				http.StatusInternalServerError,
+			)
+		}
+
+		newData, err = node.MarshalJSON()
+		if err != nil {
+			return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+				err,
+				"marshal_response_body_failed",
+				http.StatusInternalServerError,
+			)
+		}
 	}
 
 	usage := model.Usage{

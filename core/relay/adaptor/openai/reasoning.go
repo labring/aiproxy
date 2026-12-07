@@ -13,14 +13,17 @@ import (
 )
 
 // StreamReasoningToReasoningContentPreHandler rewrites
-// choices.[*].delta.reasoning -> choices.[*].delta.reasoning_content.
-func StreamReasoningToReasoningContentPreHandler(_ *meta.Meta, node *ast.Node) error {
+// choices.[*].delta.reasoning -> choices.[*].delta.reasoning_content, and
+// reports whether any choice was rewritten.
+func StreamReasoningToReasoningContentPreHandler(_ *meta.Meta, node *ast.Node) (bool, error) {
 	choicesNode := node.Get("choices")
 
 	nodes, err := choicesNode.ArrayUseNode()
 	if err != nil {
-		return err
+		return false, err
 	}
+
+	modified := false
 
 	for index, choice := range nodes {
 		deltaNode := choice.Get("delta")
@@ -30,37 +33,42 @@ func StreamReasoningToReasoningContentPreHandler(_ *meta.Meta, node *ast.Node) e
 			if errors.Is(err, ast.ErrNotExist) {
 				continue
 			}
-			return err
+			return modified, err
 		}
 
 		_, err = deltaNode.Set("reasoning_content", ast.NewString(reasoningString))
 		if err != nil {
-			return err
+			return modified, err
 		}
+
+		modified = true
 
 		_, err = deltaNode.Unset("reasoning")
 		if err != nil {
-			return err
+			return modified, err
 		}
 
 		_, err = choicesNode.SetByIndex(index, choice)
 		if err != nil {
-			return err
+			return modified, err
 		}
 	}
 
-	return nil
+	return modified, nil
 }
 
 // ReasoningToReasoningContentPreHandler rewrites
-// choices.[*].message.reasoning -> choices.[*].message.reasoning_content.
-func ReasoningToReasoningContentPreHandler(_ *meta.Meta, node *ast.Node) error {
+// choices.[*].message.reasoning -> choices.[*].message.reasoning_content, and
+// reports whether any choice was rewritten.
+func ReasoningToReasoningContentPreHandler(_ *meta.Meta, node *ast.Node) (bool, error) {
 	choicesNode := node.Get("choices")
 
 	nodes, err := choicesNode.ArrayUseNode()
 	if err != nil {
-		return err
+		return false, err
 	}
+
+	modified := false
 
 	for index, choice := range nodes {
 		messageNode := choice.Get("message")
@@ -70,26 +78,28 @@ func ReasoningToReasoningContentPreHandler(_ *meta.Meta, node *ast.Node) error {
 			if errors.Is(err, ast.ErrNotExist) {
 				continue
 			}
-			return err
+			return modified, err
 		}
 
 		_, err = messageNode.Set("reasoning_content", ast.NewString(reasoningString))
 		if err != nil {
-			return err
+			return modified, err
 		}
+
+		modified = true
 
 		_, err = messageNode.Unset("reasoning")
 		if err != nil {
-			return err
+			return modified, err
 		}
 
 		_, err = choicesNode.SetByIndex(index, choice)
 		if err != nil {
-			return err
+			return modified, err
 		}
 	}
 
-	return nil
+	return modified, nil
 }
 
 func applyReasoningToOpenAIRequestForModel(

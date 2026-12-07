@@ -69,39 +69,39 @@ func patchDeepseekReasonerSystemPrompt(node *ast.Node) error {
 	return nil
 }
 
-func newHandlerPreHandler(websearchCount *int64) func(_ *meta.Meta, node *ast.Node) error {
-	return func(meta *meta.Meta, node *ast.Node) error {
+func newHandlerPreHandler(websearchCount *int64) func(_ *meta.Meta, node *ast.Node) (bool, error) {
+	return func(meta *meta.Meta, node *ast.Node) (bool, error) {
 		return handlerPreHandler(meta, node, websearchCount)
 	}
 }
 
 // copy bot_usage.model_usage to usage
-func handlerPreHandler(meta *meta.Meta, node *ast.Node, websearchCount *int64) error {
+func handlerPreHandler(meta *meta.Meta, node *ast.Node, websearchCount *int64) (bool, error) {
 	if !strings.HasPrefix(strings.ToLower(featureModel(meta)), "bot-") {
-		return nil
+		return false, nil
 	}
 
 	botUsageNode := node.Get("bot_usage")
 	if botUsageNode.Check() != nil {
-		return nil
+		return false, nil
 	}
 
 	modelUsageNode := botUsageNode.Get("model_usage").Index(0)
 	if modelUsageNode.Check() != nil {
-		return nil
+		return false, nil
 	}
 
 	_, err := node.SetAny("usage", modelUsageNode)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	actionUsageNodes := botUsageNode.Get("action_usage")
 	if actionUsageNodes.Check() != nil {
-		return nil
+		return true, nil
 	}
 
-	return actionUsageNodes.ForEach(func(_ ast.Sequence, node *ast.Node) bool {
+	return true, actionUsageNodes.ForEach(func(_ ast.Sequence, node *ast.Node) bool {
 		if node.Check() != nil {
 			return true
 		}
