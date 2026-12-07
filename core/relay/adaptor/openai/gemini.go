@@ -342,6 +342,10 @@ func (s *GeminiStreamState) ConvertOpenAIStreamToGemini(
 	hasContent := geminiResp.UsageMetadata != nil
 
 	for _, choice := range openaiResp.Choices {
+		if choice == nil {
+			continue
+		}
+
 		candidate := &relaymodel.GeminiChatCandidate{
 			Index: int64(choice.Index),
 			Content: relaymodel.GeminiChatContent{

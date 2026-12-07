@@ -99,6 +99,23 @@ func TestGeminiHandlerSkipsNullChoice(t *testing.T) {
 	assert.EqualValues(t, 1, result.Usage.OutputTokens)
 }
 
+func TestGeminiStreamHandlerSkipsNullChoice(t *testing.T) {
+	t.Parallel()
+
+	w, result := forwardHandlerStream(
+		t,
+		GeminiStreamHandler,
+		&meta.Meta{OriginModel: "m", ActualModel: "m", RequestUsage: model.Usage{InputTokens: 7}},
+		`data: {"id":"chatcmpl-1","model":"m","choices":[null,{"index":0,"delta":{"content":"hi"}}]}`,
+		`data: {"id":"chatcmpl-1","model":"m","choices":[null,{"index":0,"delta":{},"finish_reason":"stop"}],`+
+			`"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}`,
+	)
+
+	assert.Contains(t, w.Body.String(), `"text":"hi"`)
+	assert.EqualValues(t, 3, result.Usage.InputTokens)
+	assert.EqualValues(t, 1, result.Usage.OutputTokens)
+}
+
 // A null image is forwarded as received: it is neither counted nor fetched.
 func TestImagesHandlerSkipsNullData(t *testing.T) {
 	t.Parallel()
