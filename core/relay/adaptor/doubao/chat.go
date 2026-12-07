@@ -91,6 +91,12 @@ func handlerPreHandler(meta *meta.Meta, node *ast.Node, websearchCount *int64) (
 		return false, nil
 	}
 
+	// A chunk is read lazily, and a lookup that meets a syntax error returns an
+	// error node. Adding usage to such a chunk would crash, so it is reported.
+	if usageNode := node.Get("usage"); usageNode != nil && !usageNode.Valid() {
+		return false, usageNode
+	}
+
 	_, err := node.SetAny("usage", modelUsageNode)
 	if err != nil {
 		return false, err

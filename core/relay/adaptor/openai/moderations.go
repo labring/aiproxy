@@ -66,7 +66,7 @@ func ModerationsHandler(
 		)
 	}
 
-	node, err := common.GetJSONNodeNoCopy(respBody)
+	node, err := common.GetValidatedJSONNode(respBody)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,

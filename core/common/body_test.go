@@ -3,6 +3,7 @@ package common_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -296,6 +297,31 @@ func TestGetJSONNodeNoCopy(t *testing.T) {
 
 	if value != "hello" {
 		t.Fatalf("unexpected value: %q", value)
+	}
+}
+
+func TestGetValidatedJSONNode(t *testing.T) {
+	for name, body := range map[string]string{
+		"error behind first key": "{\"model\":\"m\",\x01:1}",
+		"trailing garbage":       `{"model":"m"} trailing`,
+		"truncated":              `{"model":`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := common.GetValidatedJSONNode([]byte(body))
+			if !errors.Is(err, common.ErrInvalidJSONBody) {
+				t.Fatalf("expected malformed body to be rejected, got %v", err)
+			}
+		})
+	}
+
+	node, err := common.GetValidatedJSONNode([]byte(`{"model":"m"}`))
+	if err != nil {
+		t.Fatalf("valid body rejected: %v", err)
+	}
+
+	model, err := node.Get("model").String()
+	if err != nil || model != "m" {
+		t.Fatalf("model = %q, err = %v", model, err)
 	}
 }
 

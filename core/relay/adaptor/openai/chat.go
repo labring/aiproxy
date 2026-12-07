@@ -667,6 +667,15 @@ func StreamHandler(
 			continue
 		}
 
+		// The chunk is read lazily, so a syntax error behind the fields read so
+		// far only shows up when the chunk is rewritten, which would crash.
+		rewrite := modified || !hasModel(&node, meta.OriginModel)
+		if rewrite && !sonic.Valid(data) {
+			log.Error("error unmarshalling stream response: invalid json")
+
+			continue
+		}
+
 		if u != nil {
 			usage = *u
 
@@ -683,6 +692,10 @@ func StreamHandler(
 		}
 
 		for _, choice := range ch {
+			if choice == nil {
+				continue
+			}
+
 			if usage.TotalTokens == 0 {
 				if choice.Text != "" {
 					responseText.WriteString(choice.Text)
@@ -694,7 +707,7 @@ func StreamHandler(
 
 		// The chunk already reports the requested model and nothing was changed,
 		// so it can be forwarded as is instead of being re-serialized.
-		if !modified && hasModel(&node, meta.OriginModel) {
+		if !rewrite {
 			render.OpenaiBytesData(c, data)
 
 			continue
@@ -844,7 +857,7 @@ func Handler(
 		)
 	}
 
-	node, err := common.GetJSONNodeNoCopy(respBody)
+	node, err := common.GetValidatedJSONNode(respBody)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
@@ -894,6 +907,10 @@ func Handler(
 		(usage.PromptTokens == 0 && usage.CompletionTokens == 0) {
 		var completionTokens int64
 		for _, choice := range choices {
+			if choice == nil {
+				continue
+			}
+
 			if choice.Text != "" {
 				completionTokens += CountTokenText(choice.Text, meta.ActualModel)
 				continue
