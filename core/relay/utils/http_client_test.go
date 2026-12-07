@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -391,4 +393,66 @@ func TestChannelTLSVerificationIsIsolated(t *testing.T) {
 			require.ErrorContains(t, err, "x509")
 		}
 	}
+}
+
+func TestHTTPClientReusesUpstreamConnections(t *testing.T) {
+	t.Parallel()
+
+	var connections atomic.Int64
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	})
+	upstream := httptest.NewUnstartedServer(handler)
+	upstream.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	upstream.Start()
+	t.Cleanup(upstream.Close)
+
+	client, err := utils.LoadHTTPClientE(0, "")
+	require.NoError(t, err)
+	t.Cleanup(client.CloseIdleConnections)
+
+	const workers, rounds = 32, 8
+
+	var (
+		wg     sync.WaitGroup
+		failed atomic.Bool
+	)
+
+	for range workers {
+		wg.Go(func() {
+			for range rounds {
+				req, err := http.NewRequestWithContext(
+					t.Context(), http.MethodGet, upstream.URL, nil,
+				)
+				if err != nil {
+					failed.Store(true)
+
+					return
+				}
+
+				resp, err := client.Do(req)
+				if err != nil {
+					failed.Store(true)
+
+					return
+				}
+
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+		})
+	}
+
+	wg.Wait()
+
+	require.False(t, failed.Load())
+
+	// every worker reuses its connection; with the default of 2 idle
+	// connections per host most of the 256 requests would open a new one
+	assert.Less(t, connections.Load(), int64(workers*2))
 }

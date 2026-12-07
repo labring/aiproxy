@@ -19,6 +19,12 @@ import (
 const (
 	defaultHeaderTimeout = time.Minute * 15
 	tlsHandshakeTimeout  = time.Second * 5
+
+	// http.DefaultTransport keeps only 2 idle connections per host, so a proxy
+	// with more concurrency than that reconnects to HTTP/1.1 upstreams, and
+	// redoes the TLS handshake, on almost every request.
+	maxIdleConnsPerHost = 128
+	maxIdleConns        = 512
 )
 
 var (
@@ -56,6 +62,8 @@ func defaultTransportTemplate() *http.Transport {
 	transport.DialContext = defaultDialer.DialContext
 	transport.ResponseHeaderTimeout = defaultHeaderTimeout
 	transport.TLSHandshakeTimeout = tlsHandshakeTimeout
+	transport.MaxIdleConns = maxIdleConns
+	transport.MaxIdleConnsPerHost = maxIdleConnsPerHost
 
 	return transport
 }
