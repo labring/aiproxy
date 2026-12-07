@@ -230,6 +230,58 @@ func TestConvertResponsesToGeminiStreamResponseForwardsErrorAfterDownstreamWrite
 	assert.Equal(t, http.StatusBadGateway, streamErr.Error.Code)
 }
 
+func TestConvertResponsesToGeminiStreamResponsePreservesRefusal(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	stream := strings.Join([]string{
+		`data: {"type":"response.created","response":{"id":"resp_8","object":"response","status":"in_progress","model":"gpt-5","output":[]}}`,
+		"",
+		`data: {"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[]}}`,
+		"",
+		`data: {"type":"response.content_part.added","output_index":0,"content_index":0,"part":{"type":"refusal","refusal":""}}`,
+		"",
+		`data: {"type":"response.refusal.delta","output_index":0,"content_index":0,"delta":"I can't "}`,
+		"",
+		`data: {"type":"response.refusal.delta","output_index":0,"content_index":0,"delta":"help with that."}`,
+		"",
+		`data: {"type":"response.completed","response":{"id":"resp_8","object":"response","status":"completed","model":"gpt-5","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"refusal","refusal":"I can't help with that."}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}`,
+		"",
+	}, "\n")
+
+	httpResp := &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(bytes.NewReader([]byte(stream))),
+		Header:     make(http.Header),
+	}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1beta/models/gemini-pro:streamGenerateContent",
+		nil,
+	)
+
+	m := &meta.Meta{
+		ActualModel: "gpt-5",
+		Mode:        mode.Gemini,
+	}
+
+	result, err := openai.ConvertResponsesToGeminiStreamResponse(m, c, httpResp)
+	require.Nil(t, err)
+	assert.Equal(t, "resp_8", result.UpstreamID)
+
+	body := w.Body.String()
+	assert.Contains(t, body, `"text":"I can't "`)
+	assert.Contains(t, body, `"text":"help with that."`)
+
+	var lastChunk relaymodel.GeminiChatResponse
+	require.NoError(t, json.Unmarshal([]byte(lastStreamDataFrame(t, body)), &lastChunk))
+	require.Len(t, lastChunk.Candidates, 1)
+	assert.Equal(t, relaymodel.GeminiFinishReasonStop, lastChunk.Candidates[0].FinishReason)
+}
+
 func TestConvertGeminiRequest_ToolResponse(t *testing.T) {
 	// Reproduce the user's scenario:
 	// 1. Setup message (User)

@@ -1111,13 +1111,22 @@ func ConvertResponsesToGeminiResponse(
 			}
 
 		default:
-			// Handle message type with text content
+			// Handle message type with text and refusal content
 			for _, content := range outputItem.Content {
-				if (content.Type == "text" || content.Type == "output_text") && content.Text != "" {
+				// Gemini has no refusal part, so refusal text is sent as plain text
+				switch {
+				case (content.Type == "text" || content.Type == "output_text") && content.Text != "":
 					candidate.Content.Parts = append(
 						candidate.Content.Parts,
 						&relaymodel.GeminiPart{
 							Text: content.Text,
+						},
+					)
+				case content.Type == "refusal" && content.Refusal != "":
+					candidate.Content.Parts = append(
+						candidate.Content.Parts,
+						&relaymodel.GeminiPart{
+							Text: content.Refusal,
 						},
 					)
 				}
@@ -1241,7 +1250,7 @@ func ConvertResponsesToGeminiStreamResponse(
 		switch event.Type {
 		case relaymodel.EventOutputItemAdded:
 			state.handleOutputItemAdded(&event)
-		case relaymodel.EventOutputTextDelta:
+		case relaymodel.EventOutputTextDelta, relaymodel.EventRefusalDelta:
 			if state.handleOutputTextDelta(&event) {
 				wroteStream = true
 			}
@@ -1292,7 +1301,8 @@ func (s *geminiStreamState) handleOutputItemAdded(event *relaymodel.ResponseStre
 	}
 }
 
-// handleOutputTextDelta handles response.output_text.delta event for Gemini
+// handleOutputTextDelta handles response.output_text.delta and response.refusal.delta events
+// for Gemini
 func (s *geminiStreamState) handleOutputTextDelta(event *relaymodel.ResponseStreamEvent) bool {
 	if event.Delta == "" {
 		return false
