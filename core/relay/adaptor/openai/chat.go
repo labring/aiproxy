@@ -768,6 +768,46 @@ func GetUsageOrChoicesResponseFromNode(
 	return nil, choices, nil
 }
 
+// upstreamErrorFromNode detects error bodies that some OpenAI-compatible
+// channels return with HTTP 200, either as {"error":{...}} or as a flat
+// {"code":N,"message":"..."}. It returns nil when the body carries no error.
+func upstreamErrorFromNode(node *ast.Node) adaptor.Error {
+	raw, err := node.Raw()
+	if err != nil {
+		return nil
+	}
+
+	var body struct {
+		Error   *relaymodel.OpenAIError `json:"error"`
+		Code    any                     `json:"code"`
+		Message string                  `json:"message"`
+	}
+	if sonic.UnmarshalString(raw, &body) != nil {
+		return nil
+	}
+
+	openAIError := relaymodel.OpenAIError{
+		Type:  relaymodel.ErrorTypeUpstream,
+		Code:  relaymodel.ErrorCodeBadResponse,
+		Param: strconv.Itoa(http.StatusOK),
+	}
+
+	switch {
+	case body.Error != nil && (body.Error.Message != "" || body.Error.Code != nil):
+		if body.Error.Message != "" {
+			openAIError = *body.Error
+		} else {
+			openAIError.Message = "upstream returned an error in a 200 response"
+		}
+	case body.Message != "" && body.Code != nil && body.Code != float64(0) && body.Code != "0":
+		openAIError.Message = body.Message
+	default:
+		return nil
+	}
+
+	return relaymodel.NewOpenAIError(http.StatusBadGateway, openAIError)
+}
+
 func Handler(
 	meta *meta.Meta,
 	c *gin.Context,
@@ -809,6 +849,12 @@ func Handler(
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	if usage == nil && len(choices) == 0 {
+		if upstreamErr := upstreamErrorFromNode(&node); upstreamErr != nil {
+			return adaptor.DoResponseResult{}, upstreamErr
+		}
 	}
 
 	// Extract upstream ID from response if available
