@@ -717,6 +717,12 @@ func rewriteTopLevelModelNode(data []byte, node *ast.Node, modelName string) ([]
 		return data, nil
 	}
 
+	// The node is read lazily, so a syntax error behind the model only shows
+	// up when it is rewritten, which would crash.
+	if !sonic.Valid(data) {
+		return nil, common.ErrInvalidJSONBody
+	}
+
 	_, err := node.Set("model", ast.NewString(modelName))
 	if err != nil {
 		return nil, err

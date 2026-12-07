@@ -308,6 +308,20 @@ func GetJSONNodeNoCopy(data []byte, path ...any) (ast.Node, error) {
 	return sonic.GetWithOptions(data, ast.SearchOptions{}, path...)
 }
 
+// ErrInvalidJSONBody is returned for a body that is not valid JSON.
+var ErrInvalidJSONBody = errors.New("body is not valid JSON")
+
+// GetValidatedJSONNode validates the whole input before parsing it into an
+// editable node: sonic only reports a syntax error at the start of the input,
+// and editing a node that carries one further down would crash.
+func GetValidatedJSONNode(data []byte) (ast.Node, error) {
+	if !sonic.Valid(data) {
+		return ast.Node{}, ErrInvalidJSONBody
+	}
+
+	return GetJSONNodeNoCopy(data)
+}
+
 func GetResponseBodyLimit(resp *http.Response, n int64) ([]byte, error) {
 	var (
 		buf []byte
