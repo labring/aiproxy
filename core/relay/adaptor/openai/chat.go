@@ -739,9 +739,9 @@ func StreamHandler(
 			Choices: []*relaymodel.ChatCompletionsStreamResponseChoice{},
 			Usage:   &usage,
 		})
-	} else if usage.TotalTokens != 0 && usage.PromptTokens == 0 { // some channels don't return prompt tokens & completion tokens
-		usage.PromptTokens = int64(meta.RequestUsage.InputTokens)
-		usage.CompletionTokens = usage.TotalTokens - int64(meta.RequestUsage.InputTokens)
+	} else if usage.PromptTokens != 0 || usage.CompletionTokens != 0 || usage.TotalTokens != 0 {
+		// some channels leave parts of the usage out
+		usage = *completeUsage(&usage, int64(meta.RequestUsage.InputTokens), 0)
 	}
 
 	render.OpenaiDone(c)
@@ -774,6 +774,13 @@ func GetUsageOrChoicesResponseFromNode(
 		}
 	}
 
+	choices, err := choicesFromNode(node)
+
+	return nil, choices, err
+}
+
+// choicesFromNode decodes the choices of the node, which are nil when it has none.
+func choicesFromNode(node *ast.Node) ([]*relaymodel.TextResponseChoice, error) {
 	var choices []*relaymodel.TextResponseChoice
 
 	choicesNode := node.Get("choices")
@@ -781,17 +788,95 @@ func GetUsageOrChoicesResponseFromNode(
 		choicesRaw, err := choicesNode.Raw()
 		if err != nil {
 			if !errors.Is(err, ast.ErrNotExist) {
-				return nil, nil, err
+				return nil, err
 			}
 		} else {
 			err = sonic.UnmarshalString(choicesRaw, &choices)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 		}
 	}
 
-	return nil, choices, nil
+	return choices, nil
+}
+
+// completeNodeUsage completes the usage a response node reports, counting the
+// completion tokens from its choices when the upstream reports neither them
+// nor the total. It returns nil when the usage is complete.
+func completeNodeUsage(
+	node *ast.Node,
+	usage *relaymodel.ChatUsage,
+	choices []*relaymodel.TextResponseChoice,
+	requestTokens int64,
+	model string,
+) *relaymodel.ChatUsage {
+	if usage != nil && usage.PromptTokens != 0 && usage.CompletionTokens != 0 &&
+		usage.TotalTokens != 0 {
+		return nil
+	}
+
+	var completionTokens int64
+	if usage == nil || (usage.CompletionTokens == 0 && usage.TotalTokens == 0) {
+		if choices == nil {
+			// Choices that do not decode carry nothing to count.
+			choices, _ = choicesFromNode(node)
+		}
+
+		for _, choice := range choices {
+			if choice == nil {
+				continue
+			}
+
+			if choice.Text != "" {
+				completionTokens += CountTokenText(choice.Text, model)
+				continue
+			}
+
+			completionTokens += CountTokenText(choice.Message.StringContent(), model)
+		}
+	}
+
+	return completeUsage(usage, requestTokens, completionTokens)
+}
+
+// completeUsage fills in the parts that the upstream left out of a usage.
+// Some channels report only some of the prompt tokens, the completion tokens
+// and the total. A missing part is derived from the other two when both are
+// reported. Otherwise the prompt tokens are taken from the request, and the
+// completion tokens are the given count of the response.
+func completeUsage(
+	usage *relaymodel.ChatUsage,
+	requestTokens int64,
+	completionTokens int64,
+) *relaymodel.ChatUsage {
+	if usage == nil {
+		usage = &relaymodel.ChatUsage{}
+	}
+
+	completed := *usage
+
+	switch {
+	case completed.TotalTokens == 0:
+		if completed.PromptTokens == 0 {
+			completed.PromptTokens = requestTokens
+		}
+
+		if completed.CompletionTokens == 0 {
+			completed.CompletionTokens = completionTokens
+		}
+
+		completed.TotalTokens = completed.PromptTokens + completed.CompletionTokens
+	case completed.PromptTokens == 0 && completed.CompletionTokens == 0:
+		completed.PromptTokens = requestTokens
+		completed.CompletionTokens = max(completed.TotalTokens-requestTokens, 0)
+	case completed.PromptTokens == 0:
+		completed.PromptTokens = max(completed.TotalTokens-completed.CompletionTokens, 0)
+	case completed.CompletionTokens == 0:
+		completed.CompletionTokens = max(completed.TotalTokens-completed.PromptTokens, 0)
+	}
+
+	return &completed
 }
 
 // upstreamErrorFromNode detects error bodies that some OpenAI-compatible
@@ -902,47 +987,16 @@ func Handler(
 		}
 	}
 
-	if usage == nil ||
-		usage.TotalTokens == 0 ||
-		(usage.PromptTokens == 0 && usage.CompletionTokens == 0) {
-		var completionTokens int64
-		for _, choice := range choices {
-			if choice == nil {
-				continue
-			}
+	completed := completeNodeUsage(
+		&node,
+		usage,
+		choices,
+		int64(meta.RequestUsage.InputTokens),
+		meta.ActualModel,
+	)
 
-			if choice.Text != "" {
-				completionTokens += CountTokenText(choice.Text, meta.ActualModel)
-				continue
-			}
-
-			completionTokens += CountTokenText(choice.Message.StringContent(), meta.ActualModel)
-		}
-
-		usage = &relaymodel.ChatUsage{
-			PromptTokens:     int64(meta.RequestUsage.InputTokens),
-			CompletionTokens: completionTokens,
-			TotalTokens:      int64(meta.RequestUsage.InputTokens) + completionTokens,
-		}
-
-		_, err = node.Set("usage", ast.NewAny(usage))
-		if err != nil {
-			responseErr := relaymodel.WrapperOpenAIError(
-				err,
-				"set_usage_failed",
-				http.StatusInternalServerError,
-			)
-
-			return adaptor.DoResponseResult{
-				Usage:      usage.ToModelUsage(),
-				UpstreamID: upstreamID,
-			}, responseErr
-		}
-
-		patched = true
-	} else if usage.TotalTokens != 0 && usage.PromptTokens == 0 { // some channels don't return prompt tokens & completion tokens
-		usage.PromptTokens = int64(meta.RequestUsage.InputTokens)
-		usage.CompletionTokens = usage.TotalTokens - int64(meta.RequestUsage.InputTokens)
+	if completed != nil {
+		usage = completed
 
 		_, err = node.Set("usage", ast.NewAny(usage))
 		if err != nil {
