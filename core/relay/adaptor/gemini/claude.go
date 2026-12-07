@@ -393,7 +393,8 @@ func ClaudeStreamHandler(
 	}
 
 	// A read failure must not be reported to the client as a completed stream.
-	if err := scanner.Err(); err != nil && !failed {
+	// A stream that already failed left the loop with a break, so its scanner has no error.
+	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
 
 		streamErr := readError(meta, err)

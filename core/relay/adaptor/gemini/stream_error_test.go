@@ -235,3 +235,21 @@ func TestStreamHandlersForwardReadErrorAfterOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamHandlersReportStreamErrorOnceWhenReadFailsAfter(t *testing.T) {
+	for _, h := range geminiStreamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			recorder, err := runGeminiStreamReadError(
+				t, h.handler, h.mode, geminiStreamTextChunk+geminiStreamErrorChunk,
+			)
+
+			require.NoError(t, err)
+
+			body := recorder.Body.String()
+			require.Equal(t, 1, strings.Count(body, "The model is overloaded"))
+			require.NotContains(t, body, "unexpected EOF")
+			require.NotContains(t, body, "[DONE]")
+			require.NotContains(t, body, "message_stop")
+		})
+	}
+}
