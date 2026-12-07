@@ -400,8 +400,7 @@ func ClaudeStreamHandler(
 
 	log := common.GetLogger(c)
 
-	scanner, cleanup := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
-	defer cleanup()
+	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
 	// Initialize Claude response tracking
 	var (
@@ -1100,8 +1099,7 @@ func ConvertResponsesToClaudeStreamResponse(
 
 	log := common.GetLogger(c)
 
-	scanner, cleanup := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
-	defer cleanup()
+	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
 	errorState := newResponsesStreamErrorState(meta)
 

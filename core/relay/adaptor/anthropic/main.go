@@ -410,8 +410,7 @@ func StreamHandler(
 
 	log := common.GetLogger(c)
 
-	scanner, cleanup := utils.NewStreamScanner(resp.Body, m.ActualModel)
-	defer cleanup()
+	scanner := utils.NewStreamScanner(resp.Body, m.ActualModel)
 
 	responseText := strings.Builder{}
 

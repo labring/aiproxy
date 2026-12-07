@@ -275,8 +275,7 @@ func GeminiStreamHandler(
 
 	log := common.GetLogger(c)
 
-	scanner, cleanup := utils.NewStreamScanner(resp.Body, meta.ActualModel)
-	defer cleanup()
+	scanner := utils.NewStreamScanner(resp.Body, meta.ActualModel)
 
 	usage := model.Usage{}
 	upstreamID := ""

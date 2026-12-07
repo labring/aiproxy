@@ -522,8 +522,7 @@ func scanResponseStreamEvents(
 	go func() {
 		defer close(events)
 
-		scanner, cleanup := utils.NewStreamScanner(body, modelNames...)
-		defer cleanup()
+		scanner := utils.NewStreamScanner(body, modelNames...)
 
 		for scanner.Scan() {
 			data := scanner.Bytes()

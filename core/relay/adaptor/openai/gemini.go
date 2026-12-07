@@ -248,8 +248,7 @@ func GeminiStreamHandler(
 
 	defer resp.Body.Close()
 
-	scanner, cleanup := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
-	defer cleanup()
+	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
 	usage := model.Usage{}
 	streamState := NewGeminiStreamState()
@@ -1156,8 +1155,7 @@ func ConvertResponsesToGeminiStreamResponse(
 
 	log := common.GetLogger(c)
 
-	scanner, cleanup := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
-	defer cleanup()
+	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
 	errorState := newResponsesStreamErrorState(meta)
 

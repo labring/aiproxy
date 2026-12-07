@@ -1,6 +1,7 @@
 package utils_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -43,38 +44,100 @@ func TestIsStreamResponseWithHeader(t *testing.T) {
 	})
 }
 
-func TestScannerBuffer(t *testing.T) {
-	convey.Convey("ScannerBuffer", t, func() {
-		convey.Convey("should get buffer of correct size", func() {
-			buf := utils.GetScannerBuffer()
-			convey.So(len(*buf), convey.ShouldEqual, utils.ScannerBufferSize)
-			convey.So(cap(*buf), convey.ShouldEqual, utils.ScannerBufferSize)
-			utils.PutScannerBuffer(buf)
+// readSizer records the size of every buffer a scanner offers its reader.
+type readSizer struct {
+	io.Reader
+	sizes []int
+}
+
+func (r *readSizer) Read(p []byte) (int, error) {
+	r.sizes = append(r.sizes, len(p))
+
+	return r.Reader.Read(p)
+}
+
+func TestNewStreamScannerBufferSize(t *testing.T) {
+	newLine := func() *bytes.Reader {
+		return bytes.NewReader(append(bytes.Repeat([]byte("x"), 100), '\n'))
+	}
+
+	convey.Convey("NewStreamScanner should start with a small buffer", t, func() {
+		convey.Convey("regular models", func() {
+			sizer := &readSizer{Reader: newLine()}
+			scanner := utils.NewStreamScanner(sizer)
+
+			convey.So(scanner.Scan(), convey.ShouldBeTrue)
+			convey.So(sizer.sizes, convey.ShouldResemble, []int{utils.ScannerBufferSize})
+		})
+
+		convey.Convey("image models", func() {
+			sizer := &readSizer{Reader: newLine()}
+			scanner := utils.NewStreamScanner(sizer, "gpt-image-1")
+
+			convey.So(scanner.Scan(), convey.ShouldBeTrue)
+			convey.So(sizer.sizes, convey.ShouldResemble, []int{utils.ImageScannerBufferSize})
 		})
 	})
 }
 
-func TestNewStreamScannerUsesImageBufferForAnyMappedModel(t *testing.T) {
+func TestNewStreamScannerAllowsImageSizedLineForAnyMappedModel(t *testing.T) {
 	convey.Convey(
-		"NewStreamScanner should use image buffer when origin or actual model is image",
+		"NewStreamScanner should allow image sized lines when origin or actual model is image",
 		t,
 		func() {
-			largeLine := bytes.Repeat([]byte("x"), utils.ScannerBufferSize+1)
+			largeLine := bytes.Repeat([]byte("x"), utils.MaxScannerBufferSize+1)
 			lineLength := len(largeLine)
 			largeLine = append(largeLine, '\n')
 
-			scanner, cleanup := utils.NewStreamScanner(
+			scanner := utils.NewStreamScanner(
 				bytes.NewReader(largeLine),
 				"gpt-image-1",
 				"mapped-chat-model",
 			)
-			defer cleanup()
 
 			convey.So(scanner.Scan(), convey.ShouldBeTrue)
 			convey.So(len(scanner.Bytes()), convey.ShouldEqual, lineLength)
 			convey.So(scanner.Err(), convey.ShouldBeNil)
 		},
 	)
+}
+
+func TestNewScannerGrowsBufferForLongLines(t *testing.T) {
+	convey.Convey("NewScanner should grow its buffer for long lines", t, func() {
+		line := bytes.Repeat([]byte("x"), utils.ScannerBufferSize*64)
+		lineLength := len(line)
+		line = append(line, '\n')
+
+		scanner := utils.NewScanner(bytes.NewReader(line))
+
+		convey.So(scanner.Scan(), convey.ShouldBeTrue)
+		convey.So(len(scanner.Bytes()), convey.ShouldEqual, lineLength)
+		convey.So(scanner.Err(), convey.ShouldBeNil)
+	})
+}
+
+func TestNewStreamScannerRejectsLineOverLimit(t *testing.T) {
+	convey.Convey("NewStreamScanner should reject lines over the limit", t, func() {
+		convey.Convey("regular models", func() {
+			line := bytes.Repeat([]byte("x"), utils.MaxScannerBufferSize+1)
+			line = append(line, '\n')
+
+			scanner := utils.NewStreamScanner(bytes.NewReader(line))
+
+			convey.So(scanner.Scan(), convey.ShouldBeFalse)
+			convey.So(scanner.Err(), convey.ShouldBeError, bufio.ErrTooLong)
+		})
+
+		convey.Convey("image models", func() {
+			line := bytes.Repeat([]byte("x"), utils.MaxImageScannerBufferSize+1)
+			line = append(line, '\n')
+
+			scanner := utils.NewStreamScanner(bytes.NewReader(line), "gpt-image-1")
+
+			convey.So(scanner.Scan(), convey.ShouldBeFalse)
+			convey.So(scanner.Err(), convey.ShouldBeError, bufio.ErrTooLong)
+		})
+	})
 }
 
 func TestDoRequest(t *testing.T) {
