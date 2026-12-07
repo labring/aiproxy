@@ -2081,8 +2081,14 @@ func TestHandlerPreHandler_UsesOriginModelNameFirst(t *testing.T) {
 	}
 
 	websearchCount := int64(0)
-	if err := handlerPreHandler(m, &node, &websearchCount); err != nil {
+
+	modified, err := handlerPreHandler(m, &node, &websearchCount)
+	if err != nil {
 		t.Fatalf("handlerPreHandler returned error: %v", err)
+	}
+
+	if !modified {
+		t.Fatal("expected handlerPreHandler to report the node as modified")
 	}
 
 	usageNode := node.Get("usage")

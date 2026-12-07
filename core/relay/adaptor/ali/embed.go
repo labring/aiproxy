@@ -340,8 +340,10 @@ func EmbeddingsHandler(
 	return openai.DoResponse(meta, store, c, resp)
 }
 
-func multimodalEmbeddingPreHandler(_ *meta.Meta, node *ast.Node) error {
-	return patchMultimodalEmbeddingResponse(node)
+// multimodalEmbeddingPreHandler rewrites every response of a multimodal
+// embedding model, so it always reports the node as modified.
+func multimodalEmbeddingPreHandler(_ *meta.Meta, node *ast.Node) (bool, error) {
+	return true, patchMultimodalEmbeddingResponse(node)
 }
 
 func patchMultimodalEmbeddingResponse(node *ast.Node) error {

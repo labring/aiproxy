@@ -111,37 +111,37 @@ func setEmbeddingVisionURLItem(
 	return err
 }
 
-func embeddingPreHandler(_ *meta.Meta, node *ast.Node) error {
+func embeddingPreHandler(_ *meta.Meta, node *ast.Node) (bool, error) {
 	return patchEmbeddingsVisionResponse(node)
 }
 
-func patchEmbeddingsVisionResponse(node *ast.Node) error {
+func patchEmbeddingsVisionResponse(node *ast.Node) (bool, error) {
 	dataNode := node.Get("data")
 	if !dataNode.Exists() {
-		return nil
+		return false, nil
 	}
 
 	switch dataNode.TypeSafe() {
 	case ast.V_ARRAY:
-		return nil
+		return false, nil
 	case ast.V_OBJECT:
 		embeddingNode := dataNode.Get("embedding")
 		if !embeddingNode.Exists() {
-			return nil
+			return false, nil
 		}
 
 		if _, err := dataNode.Set("object", ast.NewString("embedding")); err != nil {
-			return err
+			return false, err
 		}
 
 		if _, err := dataNode.Set("index", ast.NewNumber("0")); err != nil {
-			return err
+			return true, err
 		}
 
 		_, err := node.Set("data", ast.NewArray([]ast.Node{*dataNode}))
 
-		return err
+		return true, err
 	default:
-		return nil
+		return false, nil
 	}
 }

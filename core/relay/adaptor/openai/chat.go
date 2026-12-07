@@ -606,7 +606,11 @@ func GetUsageOrChatChoicesResponseFromNode(
 	return nil, choices, nil
 }
 
-type PreHandler func(meta *meta.Meta, node *ast.Node) error
+// PreHandler may rewrite a response node before it is sent to the client. It
+// reports whether the response has to be re-serialized, and must do so
+// whenever it changed the node. When it reports false and the upstream already
+// sends the requested model, the handler forwards the upstream bytes untouched.
+type PreHandler func(meta *meta.Meta, node *ast.Node) (modified bool, err error)
 
 func StreamHandler(
 	meta *meta.Meta,
@@ -648,8 +652,9 @@ func StreamHandler(
 			continue
 		}
 
+		modified := false
 		if preHandler != nil {
-			err := preHandler(meta, &node)
+			modified, err = preHandler(meta, &node)
 			if err != nil {
 				log.Error("error pre handler: " + err.Error())
 				continue
@@ -685,6 +690,14 @@ func StreamHandler(
 					responseText.WriteString(choice.Delta.StringContent())
 				}
 			}
+		}
+
+		// The chunk already reports the requested model and nothing was changed,
+		// so it can be forwarded as is instead of being re-serialized.
+		if !modified && hasModel(&node, meta.OriginModel) {
+			render.OpenaiBytesData(c, data)
+
+			continue
 		}
 
 		_, err = node.Set("model", ast.NewString(meta.OriginModel))
@@ -822,7 +835,7 @@ func Handler(
 
 	log := common.GetLogger(c)
 
-	node, err := common.UnmarshalResponse2Node(resp)
+	respBody, err := common.GetResponseBody(resp)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
@@ -831,8 +844,19 @@ func Handler(
 		)
 	}
 
+	node, err := common.GetJSONNodeNoCopy(respBody)
+	if err != nil {
+		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+			err,
+			"unmarshal_response_body_failed",
+			http.StatusInternalServerError,
+		)
+	}
+
+	// patched tracks whether the response differs from what the upstream sent
+	patched := false
 	if preHandler != nil {
-		err := preHandler(meta, &node)
+		patched, err = preHandler(meta, &node)
 		if err != nil {
 			return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 				err,
@@ -897,6 +921,8 @@ func Handler(
 				UpstreamID: upstreamID,
 			}, responseErr
 		}
+
+		patched = true
 	} else if usage.TotalTokens != 0 && usage.PromptTokens == 0 { // some channels don't return prompt tokens & completion tokens
 		usage.PromptTokens = int64(meta.RequestUsage.InputTokens)
 		usage.CompletionTokens = usage.TotalTokens - int64(meta.RequestUsage.InputTokens)
@@ -914,34 +940,41 @@ func Handler(
 				UpstreamID: upstreamID,
 			}, responseErr
 		}
+
+		patched = true
 	}
 
-	_, err = node.Set("model", ast.NewString(meta.OriginModel))
-	if err != nil {
-		responseErr := relaymodel.WrapperOpenAIError(
-			err,
-			"set_model_failed",
-			http.StatusInternalServerError,
-		)
+	// The response already reports the requested model and nothing was changed,
+	// so it can be forwarded as is instead of being re-serialized.
+	newData := respBody
+	if patched || !hasModel(&node, meta.OriginModel) {
+		_, err = node.Set("model", ast.NewString(meta.OriginModel))
+		if err != nil {
+			responseErr := relaymodel.WrapperOpenAIError(
+				err,
+				"set_model_failed",
+				http.StatusInternalServerError,
+			)
 
-		return adaptor.DoResponseResult{
-			Usage:      usage.ToModelUsage(),
-			UpstreamID: upstreamID,
-		}, responseErr
-	}
+			return adaptor.DoResponseResult{
+				Usage:      usage.ToModelUsage(),
+				UpstreamID: upstreamID,
+			}, responseErr
+		}
 
-	newData, err := sonic.Marshal(&node)
-	if err != nil {
-		responseErr := relaymodel.WrapperOpenAIError(
-			err,
-			"marshal_response_body_failed",
-			http.StatusInternalServerError,
-		)
+		newData, err = sonic.Marshal(&node)
+		if err != nil {
+			responseErr := relaymodel.WrapperOpenAIError(
+				err,
+				"marshal_response_body_failed",
+				http.StatusInternalServerError,
+			)
 
-		return adaptor.DoResponseResult{
-			Usage:      usage.ToModelUsage(),
-			UpstreamID: upstreamID,
-		}, responseErr
+			return adaptor.DoResponseResult{
+				Usage:      usage.ToModelUsage(),
+				UpstreamID: upstreamID,
+			}, responseErr
+		}
 	}
 
 	c.Writer.Header().Set("Content-Type", "application/json")
@@ -956,6 +989,14 @@ func Handler(
 		Usage:      usage.ToModelUsage(),
 		UpstreamID: upstreamID,
 	}, nil
+}
+
+// hasModel reports whether the node is an object whose model is already the
+// given one.
+func hasModel(node *ast.Node, model string) bool {
+	current, err := node.Get("model").String()
+
+	return err == nil && current == model
 }
 
 // CleanToolParameters removes null or empty required field from tool parameters
@@ -2112,14 +2153,19 @@ func chainPreHandlers(handlers ...PreHandler) PreHandler {
 		return filtered[0]
 	}
 
-	return func(m *meta.Meta, node *ast.Node) error {
+	return func(m *meta.Meta, node *ast.Node) (bool, error) {
+		modified := false
+
 		for _, handler := range filtered {
-			if err := handler(m, node); err != nil {
-				return err
+			changed, err := handler(m, node)
+			if err != nil {
+				return modified, err
 			}
+
+			modified = modified || changed
 		}
 
-		return nil
+		return modified, nil
 	}
 }
 
