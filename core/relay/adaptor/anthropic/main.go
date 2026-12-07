@@ -433,6 +433,19 @@ func StreamHandler(
 			break
 		}
 
+		// The conversion only feeds the usage, the upstream ID and, until a
+		// usage arrives, the response text. An event that carries neither a
+		// usage nor an error is forwarded as received without being converted.
+		if usage != nil &&
+			!bytes.Contains(data, []byte(`"usage"`)) &&
+			!bytes.Contains(data, []byte(`"error"`)) {
+			render.ClaudeData(c, rewriteMessageModel(data, m.OriginModel, log))
+
+			writed = true
+
+			continue
+		}
+
 		response, err := streamState.StreamResponse2OpenAI(m, data)
 		if err != nil {
 			if writed {
