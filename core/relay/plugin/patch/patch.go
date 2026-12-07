@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bytedance/sonic"
 	"github.com/bytedance/sonic/ast"
@@ -18,6 +19,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/plugin"
 	"github.com/labring/aiproxy/core/relay/plugin/noop"
 	"github.com/labring/aiproxy/core/relay/utils"
+	"github.com/patrickmn/go-cache"
 )
 
 var _ plugin.Plugin = (*Plugin)(nil)
@@ -160,6 +162,29 @@ func (p *Plugin) ApplyPatches(
 	return patchedBytes, true, nil
 }
 
+// regexCache holds the compiled patterns of regex conditions, which come from
+// plugin configuration and are evaluated for every request. Invalid patterns
+// are cached as nil.
+var regexCache = cache.New(time.Hour, time.Minute)
+
+// compileRegex returns the compiled pattern, or nil when the pattern is invalid.
+func compileRegex(pattern string) *regexp.Regexp {
+	if value, ok := regexCache.Get(pattern); ok {
+		compiled, _ := value.(*regexp.Regexp)
+
+		return compiled
+	}
+
+	compiled, err := regexp.Compile(pattern)
+	if err != nil {
+		compiled = nil
+	}
+
+	regexCache.Set(pattern, compiled, cache.DefaultExpiration)
+
+	return compiled
+}
+
 // shouldApplyPatch determines if a patch should be applied based on conditions
 func (p *Plugin) shouldApplyPatch(patch *PatchRule, root *ast.Node, meta *meta.Meta) bool {
 	// Check if the patch has conditions
@@ -236,8 +261,8 @@ func (p *Plugin) evaluateCondition(
 	case OperatorHasSuffix:
 		result = strings.HasSuffix(actualStr, condition.Value)
 	case OperatorRegex:
-		matched, err := regexp.MatchString(condition.Value, actualStr)
-		result = err == nil && matched
+		compiled := compileRegex(condition.Value)
+		result = compiled != nil && compiled.MatchString(actualStr)
 	case OperatorExists:
 		result = actualValue != nil
 	case OperatorNotExists:
