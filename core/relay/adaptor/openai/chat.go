@@ -992,9 +992,14 @@ func Handler(
 }
 
 // hasModel reports whether the node is an object whose model is already the
-// given one.
+// given string. A model of another type, such as null, reports false.
 func hasModel(node *ast.Node, model string) bool {
-	current, err := node.Get("model").String()
+	modelNode := node.Get("model")
+	if modelNode == nil || modelNode.TypeSafe() != ast.V_STRING {
+		return false
+	}
+
+	current, err := modelNode.String()
 
 	return err == nil && current == model
 }

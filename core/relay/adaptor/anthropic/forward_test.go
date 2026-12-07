@@ -1,6 +1,7 @@
 package anthropic_test
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -132,4 +133,46 @@ func TestClaudeHandlerRewritesModelWhenUpstreamModelDiffers(t *testing.T) {
 
 	assert.Contains(t, w.Body.String(), `"model":"claude-sonnet-4-5-20250929"`)
 	assert.NotContains(t, w.Body.String(), `"claude-sonnet-4-5"`)
+}
+
+// A null model reads as an empty string, so the handlers must not mistake it
+// for a requested empty model.
+func TestClaudeHandlersRewriteNullModel(t *testing.T) {
+	t.Parallel()
+
+	const message = `"model": null, "content": [], "usage": {"input_tokens": 10, "output_tokens": 1}`
+
+	for name, origin := range map[string]string{"empty requested model": "", "requested model": "claude"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			mt := &meta.Meta{OriginModel: origin, ActualModel: origin}
+
+			w, _ := forwardClaudeStream(
+				t,
+				mt,
+				`data: {"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant", `+message+`}}`,
+			)
+
+			_, payload, _ := strings.Cut(w.Body.String(), "data: ")
+
+			var event struct {
+				Message map[string]any `json:"message"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(strings.SplitN(payload, "\n", 2)[0]), &event))
+			assert.Equal(t, origin, event.Message["model"])
+
+			w = forwardClaudeResponse(
+				t,
+				mt,
+				`{"id": "msg_1", "type": "message", "role": "assistant", `+message+`}`,
+			)
+
+			var response struct {
+				Model any `json:"model"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+			assert.Equal(t, origin, response.Model)
+		})
+	}
 }

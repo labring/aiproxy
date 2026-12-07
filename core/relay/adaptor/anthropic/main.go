@@ -539,7 +539,7 @@ func rewriteMessageModel(data []byte, originModel string, log *log.Entry) []byte
 
 	// The event already reports the requested model, so it is forwarded as is
 	// instead of being re-serialized.
-	if model, err := modelNode.String(); err == nil && model == originModel {
+	if modelIs(modelNode, originModel) {
 		return data
 	}
 
@@ -558,6 +558,18 @@ func rewriteMessageModel(data []byte, originModel string, log *log.Entry) []byte
 	}
 
 	return newData
+}
+
+// modelIs reports whether the node is a string holding the given model. A
+// model of another type, such as null, reports false.
+func modelIs(node *ast.Node, model string) bool {
+	if node == nil || node.TypeSafe() != ast.V_STRING {
+		return false
+	}
+
+	current, err := node.String()
+
+	return err == nil && current == model
 }
 
 func Handler(
@@ -592,20 +604,16 @@ func Handler(
 	node, err := common.GetJSONNodeNoCopy(respBody)
 	if err != nil {
 		log.Error("error unmarshalling stream response: " + err.Error())
-	} else {
-		model, modelErr := node.Get("model").String()
-
-		if modelErr != nil || model != meta.OriginModel {
-			_, err = node.Set("model", ast.NewString(meta.OriginModel))
+	} else if !modelIs(node.Get("model"), meta.OriginModel) {
+		_, err = node.Set("model", ast.NewString(meta.OriginModel))
+		if err != nil {
+			log.Error("error set response model: " + err.Error())
+		} else {
+			newRespBody, err := node.MarshalJSON()
 			if err != nil {
-				log.Error("error set response model: " + err.Error())
+				log.Error("error marshalling response: " + err.Error())
 			} else {
-				newRespBody, err := node.MarshalJSON()
-				if err != nil {
-					log.Error("error marshalling response: " + err.Error())
-				} else {
-					respBody = newRespBody
-				}
+				respBody = newRespBody
 			}
 		}
 	}
