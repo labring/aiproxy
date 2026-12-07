@@ -454,6 +454,23 @@ func TestConvertResponsesToGeminiResponse(t *testing.T) {
 			expectedFinish:  "SAFETY",
 		},
 		{
+			name: "refusal content is sent as a text part",
+			responsesResp: relaymodel.Response{
+				ID:     "resp_refusal",
+				Model:  "gpt-5-codex",
+				Status: relaymodel.ResponseStatusCompleted,
+				Output: []relaymodel.OutputItem{{
+					Role: "assistant",
+					Content: []relaymodel.OutputContent{{
+						Type: "refusal", Refusal: "I can't help with that.",
+					}},
+				}},
+				Usage: &relaymodel.ResponseUsage{InputTokens: 1, OutputTokens: 1, TotalTokens: 2},
+			},
+			expectedContent: "I can't help with that.",
+			expectedFinish:  "STOP",
+		},
+		{
 			name: "gemini response with reasoning",
 			responsesResp: relaymodel.Response{
 				ID:        "resp_gemini_reasoning",
@@ -522,7 +539,7 @@ func TestConvertResponsesToGeminiResponse(t *testing.T) {
 
 			// Verify
 			assert.Equal(t, "client-gemini", geminiResp.ModelVersion)
-			assert.NotEmpty(t, geminiResp.Candidates)
+			require.NotEmpty(t, geminiResp.Candidates)
 
 			if tt.hasReasoning {
 				// Should have multiple candidates
