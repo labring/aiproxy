@@ -1018,13 +1018,19 @@ func ConvertResponsesToClaudeResponse(
 				responsesFunctionCallToClaudeToolUse(outputItem),
 			)
 		default:
-			// Handle regular message content
+			// Handle regular message content (and refusal content)
 			for _, content := range outputItem.Content {
-				if (content.Type == relaymodel.ClaudeContentTypeText || content.Type == "output_text") &&
-					content.Text != "" {
+				switch {
+				case (content.Type == relaymodel.ClaudeContentTypeText || content.Type == "output_text") &&
+					content.Text != "":
 					claudeResp.Content = append(claudeResp.Content, relaymodel.ClaudeContent{
 						Type: relaymodel.ClaudeContentTypeText,
 						Text: content.Text,
+					})
+				case content.Type == "refusal" && content.Refusal != "":
+					claudeResp.Content = append(claudeResp.Content, relaymodel.ClaudeContent{
+						Type: relaymodel.ClaudeContentTypeText,
+						Text: content.Refusal,
 					})
 				}
 			}
@@ -1218,7 +1224,7 @@ func ConvertResponsesToClaudeStreamResponse(
 			state.handleContentPartAdded(&event)
 		case relaymodel.EventReasoningTextDelta:
 			state.handleReasoningTextDelta(&event)
-		case relaymodel.EventOutputTextDelta:
+		case relaymodel.EventOutputTextDelta, relaymodel.EventRefusalDelta:
 			state.handleOutputTextDelta(&event)
 		case relaymodel.EventFunctionCallArgumentsDelta:
 			state.handleFunctionCallArgumentsDelta(&event)
@@ -1248,6 +1254,7 @@ func claudeResponseStreamEventWrites(eventType string) bool {
 		relaymodel.EventContentPartAdded,
 		relaymodel.EventReasoningTextDelta,
 		relaymodel.EventOutputTextDelta,
+		relaymodel.EventRefusalDelta,
 		relaymodel.EventFunctionCallArgumentsDelta,
 		relaymodel.EventOutputItemDone,
 		relaymodel.EventResponseCompleted,
@@ -1365,7 +1372,7 @@ func (s *claudeStreamState) handleContentPartAdded(event *relaymodel.ResponseStr
 		return
 	}
 
-	if event.Part.Type == "output_text" &&
+	if (event.Part.Type == "output_text" || event.Part.Type == "refusal") &&
 		s.currentContentType != relaymodel.ClaudeContentTypeThinking {
 		s.currentContentType = relaymodel.ClaudeContentTypeText
 		// Send content_block_start for new text content
@@ -1396,7 +1403,7 @@ func (s *claudeStreamState) handleReasoningTextDelta(event *relaymodel.ResponseS
 	})
 }
 
-// handleOutputTextDelta handles response.output_text.delta event for Claude
+// handleOutputTextDelta handles response.output_text.delta and response.refusal.delta events for Claude
 func (s *claudeStreamState) handleOutputTextDelta(event *relaymodel.ResponseStreamEvent) {
 	if event.Delta == "" || !s.sentMessageStart {
 		return
