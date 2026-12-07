@@ -416,6 +416,51 @@ func TestOperators(t *testing.T) {
 	}
 }
 
+func TestRegexConditionPatternIsCompiledOnce(t *testing.T) {
+	pattern := `^gpt-[56](?:[.-]|$)`
+
+	first := patch.CompileRegex(pattern)
+	require.NotNil(t, first)
+	assert.Same(t, first, patch.CompileRegex(pattern))
+}
+
+func TestRegexConditionInvalidPatternNeverMatches(t *testing.T) {
+	plugin := patch.NewPatchPlugin()
+	config := &patch.Config{
+		UserPatches: []patch.PatchRule{
+			{
+				Name: "invalid_regex",
+				Conditions: []patch.PatchCondition{
+					{
+						Key:      "model",
+						Operator: patch.OperatorRegex,
+						Value:    "(unclosed",
+					},
+				},
+				Operations: []patch.PatchOperation{
+					{
+						Op:    patch.OpSet,
+						Key:   "matched",
+						Value: true,
+					},
+				},
+			},
+		},
+	}
+
+	inputBytes, err := sonic.Marshal(map[string]any{"model": "gpt-4o"})
+	require.NoError(t, err)
+
+	// an invalid pattern never matches, before and after it has been cached
+	for range 2 {
+		_, modified, err := plugin.ApplyPatches(
+			inputBytes, &meta.Meta{ActualModel: "gpt-4o"}, config,
+		)
+		require.NoError(t, err)
+		assert.False(t, modified)
+	}
+}
+
 func TestInvalidJSON(t *testing.T) {
 	plugin := patch.NewPatchPlugin()
 	config := &patch.Config{}
