@@ -1377,6 +1377,7 @@ func TestConvertGeminiRequest_NormalizesGeminiSchemaTypes(t *testing.T) {
 	first, ok := anyOf[0].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "string", first["type"])
+
 	second, ok := anyOf[1].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "null", second["type"])
