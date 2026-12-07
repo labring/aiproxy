@@ -633,6 +633,7 @@ func StreamHandler(
 	var (
 		usage      relaymodel.ChatUsage
 		upstreamID string
+		writed     bool
 	)
 
 	for scanner.Scan() {
@@ -709,6 +710,7 @@ func StreamHandler(
 		// so it can be forwarded as is instead of being re-serialized.
 		if !rewrite {
 			render.OpenaiBytesData(c, data)
+			writed = true
 
 			continue
 		}
@@ -719,10 +721,36 @@ func StreamHandler(
 		}
 
 		_ = render.OpenaiObjectData(c, &node)
+		writed = true
 	}
 
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
+
+		readErr := streamReadError(meta, err)
+		if !writed {
+			return adaptor.DoResponseResult{
+				Usage:      usage.ToModelUsage(),
+				UpstreamID: upstreamID,
+			}, readErr
+		}
+
+		if usage.TotalTokens == 0 && responseText.Len() > 0 {
+			usage = ResponseText2Usage(
+				responseText.String(),
+				meta.ActualModel,
+				int64(meta.RequestUsage.InputTokens),
+			)
+		} else if usage.PromptTokens != 0 || usage.CompletionTokens != 0 || usage.TotalTokens != 0 {
+			usage = *completeUsage(&usage, int64(meta.RequestUsage.InputTokens), 0)
+		}
+
+		_ = render.OpenaiObjectData(c, readErr)
+
+		return adaptor.DoResponseResult{
+			Usage:      usage.ToModelUsage(),
+			UpstreamID: upstreamID,
+		}, nil
 	}
 
 	if usage.TotalTokens == 0 && responseText.Len() > 0 {

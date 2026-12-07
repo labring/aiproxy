@@ -624,6 +624,15 @@ func ClaudeStreamHandler(
 
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
+
+		if streamErr == nil {
+			readErr := streamReadError(meta, err)
+			if !sentMessageStart {
+				return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, readErr
+			}
+
+			streamErr = readErr
+		}
 	}
 
 	// Close the last open content block
