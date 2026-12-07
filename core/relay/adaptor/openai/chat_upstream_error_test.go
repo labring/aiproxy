@@ -28,7 +28,12 @@ func TestHandlerRejectsErrorBodyWithStatusOK(t *testing.T) {
 
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
-			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/chat/completions",
+				nil,
+			)
 			result, relayErr := openai.Handler(&meta.Meta{ActualModel: "spark"}, c, &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -47,7 +52,12 @@ func TestHandlerKeepsValidResponseWithCodeField(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/chat/completions",
+		nil,
+	)
 	body := `{"code":0,"message":"success","choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}]}`
 	_, relayErr := openai.Handler(&meta.Meta{ActualModel: "spark"}, c, &http.Response{
 		StatusCode: http.StatusOK,
