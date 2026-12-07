@@ -607,8 +607,9 @@ func GetUsageOrChatChoicesResponseFromNode(
 }
 
 // PreHandler may rewrite a response node before it is sent to the client. It
-// reports whether it changed the node, so the handler can forward the upstream
-// bytes untouched when it did not.
+// reports whether the response has to be re-serialized, and must do so
+// whenever it changed the node. When it reports false and the upstream already
+// sends the requested model, the handler forwards the upstream bytes untouched.
 type PreHandler func(meta *meta.Meta, node *ast.Node) (modified bool, err error)
 
 func StreamHandler(

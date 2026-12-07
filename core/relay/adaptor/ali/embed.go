@@ -340,63 +340,55 @@ func EmbeddingsHandler(
 	return openai.DoResponse(meta, store, c, resp)
 }
 
+// multimodalEmbeddingPreHandler rewrites every response of a multimodal
+// embedding model, so it always reports the node as modified.
 func multimodalEmbeddingPreHandler(_ *meta.Meta, node *ast.Node) (bool, error) {
-	return patchMultimodalEmbeddingResponse(node)
+	return true, patchMultimodalEmbeddingResponse(node)
 }
 
-func patchMultimodalEmbeddingResponse(node *ast.Node) (bool, error) {
+func patchMultimodalEmbeddingResponse(node *ast.Node) error {
 	outputNode := node.Get("output")
 	if !outputNode.Exists() {
-		return false, nil
+		return nil
 	}
 
 	embeddingsNode := outputNode.Get("embeddings")
 	if !embeddingsNode.Exists() || embeddingsNode.TypeSafe() != ast.V_ARRAY {
-		return false, nil
+		return nil
 	}
 
-	var (
-		patchErr error
-		modified bool
-	)
+	var patchErr error
 
 	err := embeddingsNode.ForEach(func(_ ast.Sequence, item *ast.Node) bool {
 		if item.TypeSafe() != ast.V_OBJECT {
 			return true
 		}
 
-		_, setErr := item.Set("object", ast.NewString("embedding"))
-		if setErr == nil {
-			modified = true
-		}
+		_, patchErr = item.Set("object", ast.NewString("embedding"))
 
-		patchErr = setErr
-
-		return setErr == nil
+		return patchErr == nil
 	})
 	if err != nil {
-		return modified, err
+		return err
 	}
 
 	if patchErr != nil {
-		return modified, patchErr
+		return patchErr
 	}
 
 	if _, err := node.Set("object", ast.NewString("list")); err != nil {
-		return modified, err
+		return err
 	}
 
-	modified = true
-
 	if _, err := node.Set("data", *embeddingsNode); err != nil {
-		return modified, err
+		return err
 	}
 
 	if _, err := node.Unset("output"); err != nil {
-		return modified, err
+		return err
 	}
 
-	return modified, patchMultimodalEmbeddingUsage(node)
+	return patchMultimodalEmbeddingUsage(node)
 }
 
 func patchMultimodalEmbeddingUsage(node *ast.Node) error {
