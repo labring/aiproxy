@@ -103,6 +103,17 @@ func OpenSQLite(sqlitePath string) (*gorm.DB, error) {
 
 	dsn := fmt.Sprintf("%s?_busy_timeout=%d", sqlitePath, common.SQLiteBusyTimeout)
 
+	switch mode := strings.ToUpper(strings.TrimSpace(common.SQLiteJournalMode)); mode {
+	case "", "WAL":
+		dsn += "&_pragma=journal_mode(WAL)"
+	case "DELETE", "TRUNCATE", "PERSIST", "MEMORY":
+		dsn += "&_pragma=journal_mode(" + mode + ")"
+	default:
+		log.Warn(
+			"unknown SQLITE_JOURNAL_MODE " + mode + ", the journal mode of the database is left as it is",
+		)
+	}
+
 	return gorm.Open(sqlite.Open(dsn), &gorm.Config{
 		PrepareStmt:                              true, // precompile SQL
 		TranslateError:                           true,
