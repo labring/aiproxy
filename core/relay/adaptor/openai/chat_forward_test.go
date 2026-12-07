@@ -168,3 +168,25 @@ func TestHandlerReserializesResponseWhenPreHandlerReportsChange(t *testing.T) {
 	assert.Equal(t, "hmm", message["reasoning_content"])
 	assert.NotContains(t, message, "reasoning")
 }
+
+func TestHandlerRewritesNullModel(t *testing.T) {
+	t.Parallel()
+
+	const body = `{"id": "chatcmpl-1", "object": "chat.completion", "model": null, "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}}`
+
+	for name, origin := range map[string]string{"empty requested model": "", "requested model": "m"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w, _ := forwardChatResponse(
+				t,
+				&meta.Meta{OriginModel: origin, ActualModel: origin},
+				nil,
+				body,
+			)
+
+			response := decodeResponse(t, w.Body.String())
+			assert.Equal(t, origin, response["model"])
+		})
+	}
+}

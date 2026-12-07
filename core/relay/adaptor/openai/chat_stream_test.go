@@ -209,3 +209,28 @@ func TestStreamHandlerEstimatesUsageWhenForwardingChunks(t *testing.T) {
 	assert.Equal(t, "deepseek-chat", chunks[1]["model"])
 	assert.EqualValues(t, result.Usage.TotalTokens, chatStreamUsage(t, chunks[1])["total_tokens"])
 }
+
+// A null model reads as an empty string, so the handlers must not mistake it
+// for a requested empty model.
+func TestStreamHandlerRewritesNullModel(t *testing.T) {
+	t.Parallel()
+
+	const chunk = `data: {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": null, "choices": [{"index": 0, "delta": {"content": "hi"}, "finish_reason": null}]}`
+
+	for name, origin := range map[string]string{"empty requested model": "", "requested model": "m"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w, _ := forwardChatStream(
+				t,
+				&meta.Meta{OriginModel: origin, ActualModel: origin},
+				nil,
+				chunk,
+			)
+
+			chunks := chatStreamChunks(t, w.Body.String())
+			require.NotEmpty(t, chunks)
+			assert.Equal(t, origin, chunks[0]["model"])
+		})
+	}
+}
