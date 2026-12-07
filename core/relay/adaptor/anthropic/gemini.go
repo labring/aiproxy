@@ -291,6 +291,7 @@ func GeminiStreamHandler(
 	scanner := utils.NewStreamScanner(resp.Body, meta.ActualModel)
 
 	usage := model.Usage{}
+	outputText := strings.Builder{}
 	upstreamID := ""
 	writed := false
 
@@ -349,11 +350,25 @@ func GeminiStreamHandler(
 				usage = billed
 			}
 		}
+
+		// The output is counted for as long as the stream reports no usage
+		// with a total, so that a stream that reports none is still counted.
+		if usage.TotalTokens == 0 && claudeResp.Delta != nil {
+			outputText.WriteString(claudeResp.Delta.Text)
+			outputText.WriteString(claudeResp.Delta.Thinking)
+		}
 	}
 
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
 	}
+
+	usage = openai.CompleteStreamUsage(
+		usage,
+		int64(meta.RequestUsage.InputTokens),
+		outputText.String(),
+		meta.ActualModel,
+	)
 
 	return adaptor.DoResponseResult{
 		Usage:      usage,

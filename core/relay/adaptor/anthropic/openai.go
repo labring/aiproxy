@@ -717,17 +717,21 @@ func OpenAIStreamHandler(
 			upstreamID = response.ID
 		}
 
-		switch {
-		case response.Usage != nil:
+		if response.Usage != nil {
 			usage = response.Usage
+		}
 
-			responseText.Reset()
-		case usage == nil:
+		// The output is counted for as long as no usage with a total arrives,
+		// so that a stream that reports none is still counted.
+		switch {
+		case usage == nil || usage.TotalTokens == 0:
 			for _, choice := range response.Choices {
 				responseText.WriteString(choice.Delta.StringContent())
 			}
-		default:
+		case response.Usage == nil:
 			response.Usage = usage
+		default:
+			responseText.Reset()
 		}
 
 		_ = render.OpenaiObjectData(c, response)
@@ -753,7 +757,9 @@ func OpenAIStreamHandler(
 		failed = true
 	}
 
-	if usage == nil {
+	// A stream that reports no usage is counted from the request and its
+	// output, and the count is sent as the last chunk the way OpenAI reports it.
+	if usage == nil || usage.TotalTokens == 0 {
 		usage = &relaymodel.ChatUsage{
 			PromptTokens:     int64(m.RequestUsage.InputTokens),
 			CompletionTokens: openai.CountTokenText(responseText.String(), m.OriginModel),

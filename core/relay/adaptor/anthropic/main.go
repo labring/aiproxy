@@ -433,10 +433,11 @@ func StreamHandler(
 			break
 		}
 
-		// The conversion only feeds the usage, the upstream ID and, until a
-		// usage arrives, the response text. An event that carries neither a
-		// usage nor an error is forwarded as received without being converted.
-		if usage != nil &&
+		// The conversion only feeds the usage, the upstream ID and, for as long
+		// as the stream reports no usage with a total, the response text. An
+		// event that carries neither a usage nor an error is forwarded as
+		// received without being converted.
+		if usage != nil && usage.TotalTokens != 0 &&
 			!bytes.Contains(data, []byte(`"usage"`)) &&
 			!bytes.Contains(data, []byte(`"error"`)) {
 			render.ClaudeData(c, rewriteMessageModel(data, m.OriginModel, log))
@@ -479,17 +480,21 @@ func StreamHandler(
 		}
 
 		if response != nil {
-			switch {
-			case response.Usage != nil:
+			if response.Usage != nil {
 				usage = response.Usage
+			}
 
-				responseText.Reset()
-			case usage == nil:
+			// The output is counted for as long as no usage with a total
+			// arrives, so that a stream that reports none is still counted.
+			switch {
+			case usage == nil || usage.TotalTokens == 0:
 				for _, choice := range response.Choices {
 					responseText.WriteString(choice.Delta.StringContent())
 				}
-			default:
+			case response.Usage == nil:
 				response.Usage = usage
+			default:
+				responseText.Reset()
 			}
 		}
 

@@ -258,6 +258,13 @@ func responseUsage(meta *meta.Meta, response *relaymodel.GeminiChatResponse) mod
 func responseText(response *relaymodel.GeminiChatResponse) string {
 	var text strings.Builder
 
+	writeResponseText(&text, response)
+
+	return text.String()
+}
+
+// writeResponseText writes the text parts of the candidates of a response.
+func writeResponseText(text *strings.Builder, response *relaymodel.GeminiChatResponse) {
 	for _, candidate := range response.Candidates {
 		if candidate == nil {
 			continue
@@ -269,8 +276,23 @@ func responseText(response *relaymodel.GeminiChatResponse) string {
 			}
 		}
 	}
+}
 
-	return text.String()
+// trackStreamUsage records the usage a chunk of a stream reports and collects
+// the output of the stream for as long as it reports no usage with a total,
+// so that a stream that reports none is still counted.
+func trackStreamUsage(
+	usage *model.Usage,
+	outputText *strings.Builder,
+	chunk *relaymodel.GeminiChatResponse,
+) {
+	if chunk.UsageMetadata != nil {
+		*usage = chunk.UsageMetadata.ToModelUsage()
+	}
+
+	if usage.TotalTokens == 0 {
+		writeResponseText(outputText, chunk)
+	}
 }
 
 // NativeStreamHandler handles streaming responses in native Gemini format (passthrough)
@@ -290,6 +312,7 @@ func NativeStreamHandler(
 	scanner := utils.NewStreamScanner(resp.Body, meta.ActualModel)
 
 	usage := model.Usage{}
+	outputText := strings.Builder{}
 	webSearchQueries := map[string]struct{}{}
 	webSearchGrounded := false
 	webSearchGemini3 := isGemini3Meta(meta)
@@ -305,9 +328,7 @@ func NativeStreamHandler(
 		// Parse to extract usage metadata and web search count
 		var geminiResp relaymodel.GeminiChatResponse
 		if err := sonic.Unmarshal(data, &geminiResp); err == nil {
-			if geminiResp.UsageMetadata != nil {
-				usage = geminiResp.UsageMetadata.ToModelUsage()
-			}
+			trackStreamUsage(&usage, &outputText, &geminiResp)
 
 			trackGeminiWebSearch(
 				&geminiResp,
@@ -327,6 +348,13 @@ func NativeStreamHandler(
 
 	usage.WebSearchCount = model.ZeroNullInt64(
 		geminiWebSearchCount(webSearchQueries, webSearchGrounded, webSearchGemini3),
+	)
+
+	usage = openai.CompleteStreamUsage(
+		usage,
+		int64(meta.RequestUsage.InputTokens),
+		outputText.String(),
+		meta.ActualModel,
 	)
 
 	return adaptor.DoResponseResult{Usage: usage}, nil
