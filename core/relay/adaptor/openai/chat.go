@@ -2076,3 +2076,54 @@ func chainPreHandlers(handlers ...PreHandler) PreHandler {
 		return nil
 	}
 }
+
+type chatStreamChoiceFinish struct {
+	FinishReason string `json:"finish_reason"`
+}
+
+// chatStreamChunkError detects a failure reported inside a chat completions
+// stream chunk, either as an error object (`data: {"error":{...}}`) or as an
+// "error" finish reason, and shapes it for the client's own protocol.
+// ChatCompletionsStreamResponse has no error field, so without this check the
+// failure is dropped and the converted stream looks like a normal completion.
+func chatStreamChunkError(mt *meta.Meta, data []byte) (adaptor.Error, bool) {
+	if !bytes.Contains(data, []byte(`"error"`)) {
+		return nil, false
+	}
+
+	var chunk struct {
+		Error   *relaymodel.OpenAIError  `json:"error"`
+		Choices []chatStreamChoiceFinish `json:"choices"`
+	}
+	if err := sonic.Unmarshal(data, &chunk); err != nil {
+		return nil, false
+	}
+
+	var openAIError relaymodel.OpenAIError
+
+	if chunk.Error != nil {
+		openAIError = *chunk.Error
+	} else if !slices.ContainsFunc(chunk.Choices, func(choice chatStreamChoiceFinish) bool {
+		return choice.FinishReason == "error"
+	}) {
+		return nil, false
+	}
+
+	if openAIError.Message == "" {
+		openAIError.Message = "upstream stream finished with an error"
+	}
+
+	statusCode := http.StatusBadGateway
+	if status, ok := streamErrorStatusCode(openAIError.Code); ok {
+		statusCode = status
+	} else if status, ok := streamErrorStatusCode(openAIError.Type); ok {
+		statusCode = status
+	}
+
+	return relaymodel.WrapperErrorWithMessage(
+		mt.Mode,
+		statusCode,
+		openAIError.Message,
+		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+	), true
+}
