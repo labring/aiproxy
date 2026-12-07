@@ -112,3 +112,14 @@ func streamError(meta *meta.Meta, geminiError *relaymodel.GeminiError) adaptor.E
 
 	return relaymodel.WrapperErrorWithMessage(meta.Mode, status, message, opts...)
 }
+
+// readError converts a failure to read the upstream stream (for example a
+// dropped connection) into an upstream error.
+func readError(meta *meta.Meta, err error) adaptor.Error {
+	return relaymodel.WrapperError(
+		meta.Mode,
+		http.StatusBadGateway,
+		err,
+		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+	)
+}

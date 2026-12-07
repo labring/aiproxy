@@ -1773,8 +1773,19 @@ func StreamHandler(
 		writed = true
 	}
 
+	// A read failure must not be reported to the client as a completed stream.
+	// A stream that already failed left the loop with a break, so its scanner has no error.
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
+
+		streamErr := readError(meta, err)
+		// before any output, return the error so the relay can retry
+		if !writed {
+			return adaptor.DoResponseResult{}, streamErr
+		}
+
+		_ = render.OpenaiObjectData(c, streamErr)
+		failed = true
 	}
 
 	if !failed {

@@ -1,6 +1,7 @@
 package gemini_test
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -153,6 +154,102 @@ func TestStreamHandlerStreamErrorStatus(t *testing.T) {
 
 			require.ErrorAs(t, err, &apiErr)
 			require.Equal(t, tt.status, apiErr.StatusCode())
+		})
+	}
+}
+
+// failingBody returns the given data and then a read error, like a dropped
+// upstream connection.
+type failingBody struct {
+	data io.Reader
+}
+
+func (b failingBody) Read(p []byte) (int, error) {
+	n, err := b.data.Read(p)
+	if errors.Is(err, io.EOF) {
+		return n, io.ErrUnexpectedEOF
+	}
+
+	return n, err
+}
+
+func (failingBody) Close() error { return nil }
+
+func runGeminiStreamReadError(
+	t *testing.T,
+	handler geminiStreamHandler,
+	requestMode mode.Mode,
+	stream string,
+) (*httptest.ResponseRecorder, error) {
+	t.Helper()
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/chat/completions",
+		nil,
+	)
+
+	_, err := handler(
+		&meta.Meta{Mode: requestMode, OriginModel: "gemini-2.5-pro"},
+		c,
+		&http.Response{
+			StatusCode: http.StatusOK,
+			Body:       failingBody{data: strings.NewReader(stream)},
+		},
+	)
+
+	return recorder, err
+}
+
+func TestStreamHandlersReturnReadErrorBeforeOutput(t *testing.T) {
+	for _, h := range geminiStreamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			recorder, err := runGeminiStreamReadError(t, h.handler, h.mode, "")
+
+			var apiErr adaptor.Error
+
+			require.ErrorAs(t, err, &apiErr)
+			require.Equal(t, http.StatusBadGateway, apiErr.StatusCode())
+			require.Empty(t, recorder.Body.String())
+		})
+	}
+}
+
+func TestStreamHandlersForwardReadErrorAfterOutput(t *testing.T) {
+	for _, h := range geminiStreamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			recorder, err := runGeminiStreamReadError(
+				t, h.handler, h.mode, geminiStreamTextChunk,
+			)
+
+			require.NoError(t, err)
+
+			body := recorder.Body.String()
+			require.Contains(t, body, "Hello")
+			require.Contains(t, body, `"upstream_error"`)
+			require.NotContains(t, body, "[DONE]")
+			require.NotContains(t, body, "message_stop")
+		})
+	}
+}
+
+func TestStreamHandlersReportStreamErrorOnceWhenReadFailsAfter(t *testing.T) {
+	for _, h := range geminiStreamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			recorder, err := runGeminiStreamReadError(
+				t, h.handler, h.mode, geminiStreamTextChunk+geminiStreamErrorChunk,
+			)
+
+			require.NoError(t, err)
+
+			body := recorder.Body.String()
+			require.Equal(t, 1, strings.Count(body, "The model is overloaded"))
+			require.NotContains(t, body, "unexpected EOF")
+			require.NotContains(t, body, "[DONE]")
+			require.NotContains(t, body, "message_stop")
 		})
 	}
 }
