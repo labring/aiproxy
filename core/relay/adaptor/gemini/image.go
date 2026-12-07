@@ -497,6 +497,10 @@ func geminiImageEmptyResponseError(candidates []*relaymodel.GeminiChatCandidate)
 		}
 
 		for _, part := range candidate.Content.Parts {
+			if part == nil {
+				continue
+			}
+
 			if text := strings.TrimSpace(part.Text); text != "" {
 				details = append(details, text)
 			}
@@ -524,7 +528,15 @@ func geminiImageResponseToOpenAI(
 	}
 
 	for _, candidate := range response.Candidates {
+		if candidate == nil {
+			continue
+		}
+
 		for _, part := range candidate.Content.Parts {
+			if part == nil {
+				continue
+			}
+
 			if part.InlineData == nil ||
 				!strings.HasPrefix(part.InlineData.MimeType, "image/") {
 				continue
@@ -623,6 +635,10 @@ func imageStreamHandler(
 			}
 
 			for _, part := range candidate.Content.Parts {
+				if part == nil {
+					continue
+				}
+
 				if part.InlineData == nil ||
 					!strings.HasPrefix(part.InlineData.MimeType, "image/") {
 					continue

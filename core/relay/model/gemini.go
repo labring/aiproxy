@@ -138,7 +138,7 @@ func (r *GeminiChatResponse) GetWebSearchCount() int64 {
 	}
 
 	for _, candidate := range r.Candidates {
-		if candidate.GroundingMetadata != nil &&
+		if candidate != nil && candidate.GroundingMetadata != nil &&
 			len(candidate.GroundingMetadata.WebSearchQueries) > 0 {
 			return 1
 		}

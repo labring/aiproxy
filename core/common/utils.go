@@ -15,3 +15,22 @@ func ShortUUID() string {
 
 	return conv.BytesToString(buf[:])
 }
+
+// NonNil returns the elements of a slice that are not nil. A slice without a
+// nil element is returned as is.
+func NonNil[T any](items []*T) []*T {
+	for _, item := range items {
+		if item == nil {
+			kept := make([]*T, 0, len(items))
+			for _, item := range items {
+				if item != nil {
+					kept = append(kept, item)
+				}
+			}
+
+			return kept
+		}
+	}
+
+	return items
+}

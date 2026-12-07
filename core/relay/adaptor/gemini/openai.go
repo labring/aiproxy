@@ -1324,7 +1324,15 @@ func TTSHandler(
 	)
 
 	for _, candidate := range geminiResponse.Candidates {
+		if candidate == nil {
+			continue
+		}
+
 		for _, part := range candidate.Content.Parts {
+			if part == nil {
+				continue
+			}
+
 			if part.InlineData == nil || !strings.HasPrefix(part.InlineData.MimeType, "audio/") {
 				continue
 			}
@@ -1463,6 +1471,10 @@ func responseChat2OpenAI(
 	}
 
 	for i, candidate := range response.Candidates {
+		if candidate == nil {
+			continue
+		}
+
 		choice := relaymodel.TextResponseChoice{
 			Index: i,
 			Message: relaymodel.Message{
@@ -1479,13 +1491,17 @@ func responseChat2OpenAI(
 
 			hasStructuredContent := false
 			for _, part := range candidate.Content.Parts {
-				if part.InlineData != nil && !isGeminiAudioInlineData(part) {
+				if part != nil && part.InlineData != nil && !isGeminiAudioInlineData(part) {
 					hasStructuredContent = true
 					break
 				}
 			}
 
 			for _, part := range candidate.Content.Parts {
+				if part == nil {
+					continue
+				}
+
 				if part.FunctionCall != nil {
 					toolCall, err := getToolCall(part)
 					if err != nil {
@@ -1586,6 +1602,10 @@ func streamResponseChat2OpenAI(
 	}
 
 	for i, candidate := range geminiResponse.Candidates {
+		if candidate == nil {
+			continue
+		}
+
 		choice := relaymodel.ChatCompletionsStreamResponseChoice{
 			Index: i,
 			Delta: relaymodel.Message{
@@ -1602,13 +1622,17 @@ func streamResponseChat2OpenAI(
 
 			hasStructuredContent := false
 			for _, part := range candidate.Content.Parts {
-				if part.InlineData != nil && !isGeminiAudioInlineData(part) {
+				if part != nil && part.InlineData != nil && !isGeminiAudioInlineData(part) {
 					hasStructuredContent = true
 					break
 				}
 			}
 
 			for _, part := range candidate.Content.Parts {
+				if part == nil {
+					continue
+				}
+
 				if part.FunctionCall != nil {
 					toolCall, err := getToolCall(part)
 					if err != nil {
