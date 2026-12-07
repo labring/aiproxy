@@ -201,8 +201,17 @@ func NativeHandler(
 
 	defer resp.Body.Close()
 
+	respBody, err := common.GetResponseBody(resp)
+	if err != nil {
+		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+			err,
+			"unmarshal_response_body_failed",
+			http.StatusInternalServerError,
+		)
+	}
+
 	var geminiResponse relaymodel.GeminiChatResponse
-	if err := sonic.ConfigDefault.NewDecoder(resp.Body).Decode(&geminiResponse); err != nil {
+	if err := sonic.Unmarshal(respBody, &geminiResponse); err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
 			"unmarshal_response_body_failed",
@@ -218,19 +227,11 @@ func NativeHandler(
 	// Get web search count from grounding metadata
 	usage.WebSearchCount = model.ZeroNullInt64(geminiResponse.GetWebSearchCount())
 
-	// Pass through the response as-is
-	jsonResponse, err := sonic.Marshal(geminiResponse)
-	if err != nil {
-		return adaptor.DoResponseResult{Usage: usage}, relaymodel.WrapperOpenAIError(
-			err,
-			"marshal_response_body_failed",
-			http.StatusInternalServerError,
-		)
-	}
-
+	// Pass through the response as-is. Encoding GeminiChatResponse would drop
+	// the fields it does not declare, such as citations and grounding supports.
 	c.Writer.Header().Set("Content-Type", "application/json")
-	c.Writer.Header().Set("Content-Length", strconv.Itoa(len(jsonResponse)))
-	_, _ = c.Writer.Write(jsonResponse)
+	c.Writer.Header().Set("Content-Length", strconv.Itoa(len(respBody)))
+	_, _ = c.Writer.Write(respBody)
 
 	return adaptor.DoResponseResult{Usage: usage}, nil
 }
