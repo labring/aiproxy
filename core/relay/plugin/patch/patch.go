@@ -117,10 +117,10 @@ func (p *Plugin) ApplyPatches(
 	meta *meta.Meta,
 	config *Config,
 ) ([]byte, bool, error) {
-	// Parse JSON using sonic AST
-	node, err := common.GetJSONNodeNoCopy(bodyBytes)
+	// Parse JSON using sonic AST. A body that is not valid JSON is returned as
+	// is: a patch may add a member, which would crash on such a node.
+	node, err := common.GetValidatedJSONNode(bodyBytes)
 	if err != nil {
-		// If it's not valid JSON, return as is
 		return bodyBytes, false, nil
 	}
 

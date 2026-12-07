@@ -325,6 +325,40 @@ func TestGetValidatedJSONNode(t *testing.T) {
 	}
 }
 
+func TestUnmarshalResponse2NodeRejectsMalformedBody(t *testing.T) {
+	for name, body := range map[string]string{
+		"error behind first key": "{\"usage\":{},\x01:1}",
+		"trailing garbage":       `{"usage":{}} trailing`,
+		"truncated":              `{"usage":`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp := &http.Response{Body: io.NopCloser(strings.NewReader(body))}
+			defer resp.Body.Close()
+
+			_, err := common.UnmarshalResponse2Node(resp)
+
+			if !errors.Is(err, common.ErrInvalidJSONBody) {
+				t.Fatalf("expected malformed body to be rejected, got %v", err)
+			}
+		})
+	}
+
+	resp := &http.Response{
+		Body: io.NopCloser(strings.NewReader(`{"usage":{"total_tokens":3}}`)),
+	}
+	defer resp.Body.Close()
+
+	node, err := common.UnmarshalResponse2Node(resp, "usage")
+	if err != nil {
+		t.Fatalf("valid body rejected: %v", err)
+	}
+
+	total, err := node.Get("total_tokens").Int64()
+	if err != nil || total != 3 {
+		t.Fatalf("total_tokens = %d, err = %v", total, err)
+	}
+}
+
 func TestGetResponseBodyLimitKnownLengthTooLargeHidesLimit(t *testing.T) {
 	resp := &http.Response{
 		Body:          io.NopCloser(strings.NewReader("abcd")),

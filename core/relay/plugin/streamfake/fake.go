@@ -159,7 +159,13 @@ func (p *StreamFake) handleFakeStreamResponse(
 	respBody, err := rw.convertToNonStream()
 	if err != nil {
 		log.Errorf("failed to convert to non-streaming response: %v", err)
-		return result, relayErr
+
+		// Nothing has been written to the client yet.
+		return result, relaymodel.WrapperOpenAIError(
+			err,
+			"convert_to_non_stream_failed",
+			http.StatusInternalServerError,
+		)
 	}
 
 	// Set appropriate headers for non-streaming response
@@ -246,7 +252,8 @@ func (rw *fakeStreamResponseWriter) parseStreamingData(data []byte) error {
 		}
 	}
 
-	node, err := common.GetJSONNodeNoCopy(data)
+	// The last chunk is edited at the end of the stream, so it has to be valid.
+	node, err := common.GetValidatedJSONNode(data)
 	if err != nil || !node.Valid() {
 		return nil
 	}
