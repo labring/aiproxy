@@ -603,7 +603,7 @@ func applyVideoPersonGenerationConfig(request *geminiVideoRequest, cfg Config) {
 }
 
 func ensureNativeVideoPersonGenerationAllowAll(body []byte) ([]byte, error) {
-	node, err := common.GetJSONNodeNoCopy(body)
+	node, err := common.GetValidatedJSONNode(body)
 	if err != nil {
 		return nil, err
 	}

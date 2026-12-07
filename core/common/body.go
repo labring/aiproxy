@@ -365,10 +365,17 @@ func UnmarshalResponse(resp *http.Response, v any) error {
 	return sonic.Unmarshal(responseBody, &v)
 }
 
+// UnmarshalResponse2Node reads the response body into an editable AST node.
+// The whole body is validated first: sonic only reports a syntax error at its
+// start, and editing a node that carries one further down would crash.
 func UnmarshalResponse2Node(resp *http.Response, path ...any) (ast.Node, error) {
 	responseBody, err := GetResponseBody(resp)
 	if err != nil {
 		return ast.Node{}, err
+	}
+
+	if !sonic.Valid(responseBody) {
+		return ast.Node{}, ErrInvalidJSONBody
 	}
 
 	return GetJSONNodeNoCopy(responseBody, path...)

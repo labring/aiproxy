@@ -100,3 +100,7 @@ func GeminiVideoUsageContextForTest(meta *meta.Meta) model.UsageContext {
 func GeminiVideoStoreMetadataForTest(value string) string {
 	return parseGeminiVideoStoreMetadata(value).OperationName
 }
+
+func EnsureNativeVideoPersonGenerationAllowAllForTest(body []byte) ([]byte, error) {
+	return ensureNativeVideoPersonGenerationAllowAll(body)
+}
