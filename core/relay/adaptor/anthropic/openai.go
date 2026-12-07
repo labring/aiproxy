@@ -77,6 +77,10 @@ func openAIConvertRequest(
 	claudeTools := make([]relaymodel.ClaudeTool, 0, len(textRequest.Tools))
 
 	for _, tool := range textRequest.Tools {
+		if tool == nil {
+			continue
+		}
+
 		if tool.Type != "function" {
 			claudeTools = append(claudeTools, relaymodel.ClaudeTool{
 				Type:            tool.Type,
@@ -217,6 +221,10 @@ func openAIConvertRequest(
 	hasToolCalls := false
 
 	for _, message := range textRequest.Messages {
+		if message == nil {
+			continue
+		}
+
 		// StringContent would prefer ReasoningContent over Content, so clear it
 		// on this copy: reasoning must not replace the visible message text.
 		message.ReasoningContent = ""

@@ -26,6 +26,10 @@ func GetGeminiRequestUsage(c *gin.Context, mc model.ModelConfig) (RequestUsage, 
 	// Count system instruction tokens
 	if geminiReq.SystemInstruction != nil {
 		for _, part := range geminiReq.SystemInstruction.Parts {
+			if part == nil {
+				continue
+			}
+
 			if part.Text != "" {
 				totalTokens += countTokensForText(part.Text, mc.Model)
 			}
@@ -38,7 +42,15 @@ func GetGeminiRequestUsage(c *gin.Context, mc model.ModelConfig) (RequestUsage, 
 
 	// Count tokens from all messages
 	for _, content := range geminiReq.Contents {
+		if content == nil {
+			continue
+		}
+
 		for _, part := range content.Parts {
+			if part == nil {
+				continue
+			}
+
 			if part.Text != "" {
 				totalTokens += countTokensForText(part.Text, mc.Model)
 			}

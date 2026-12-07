@@ -496,7 +496,7 @@ func convertGeminiSystemInstruction(
 	var system []relaymodel.ClaudeContent
 	if geminiReq.SystemInstruction != nil && len(geminiReq.SystemInstruction.Parts) > 0 {
 		for _, part := range geminiReq.SystemInstruction.Parts {
-			if part.Text != "" {
+			if part != nil && part.Text != "" {
 				system = append(system, relaymodel.ClaudeContent{
 					Type: relaymodel.ClaudeContentTypeText,
 					Text: part.Text,
@@ -513,6 +513,10 @@ func convertGeminiContent(
 	msgIndex int,
 	toolCallMap map[string][]string,
 ) relaymodel.ClaudeMessage {
+	if content == nil {
+		return relaymodel.ClaudeMessage{}
+	}
+
 	msg := relaymodel.ClaudeMessage{}
 
 	// Map role
@@ -531,6 +535,10 @@ func convertGeminiContent(
 
 	// Convert parts
 	for i, part := range content.Parts {
+		if part == nil {
+			continue
+		}
+
 		switch {
 		case part.FunctionCall != nil:
 			// Handle function call - convert to tool use
