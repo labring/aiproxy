@@ -166,8 +166,7 @@ func ClaudeStreamHandler(
 
 	log := common.GetLogger(c)
 
-	scanner, cleanup := utils.NewStreamScanner(resp.Body, meta.ActualModel)
-	defer cleanup()
+	scanner := utils.NewStreamScanner(resp.Body, meta.ActualModel)
 
 	var (
 		messageID           = "msg_" + common.ShortUUID()

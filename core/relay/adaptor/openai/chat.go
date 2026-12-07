@@ -624,8 +624,7 @@ func StreamHandler(
 
 	responseText := strings.Builder{}
 
-	scanner, cleanup := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
-	defer cleanup()
+	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
 	var (
 		usage      relaymodel.ChatUsage
@@ -1788,8 +1787,7 @@ func ConvertResponsesToChatCompletionStreamResponse(
 
 	log := common.GetLogger(c)
 
-	scanner, cleanup := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
-	defer cleanup()
+	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
 	var (
 		usage               model.Usage

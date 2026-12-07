@@ -98,8 +98,7 @@ func StreamHandler(
 
 	var writed, failed bool
 
-	scanner, cleanup := utils.NewScanner(resp.Body)
-	defer cleanup()
+	scanner := utils.NewScanner(resp.Body)
 
 	for scanner.Scan() {
 		data := scanner.Bytes()

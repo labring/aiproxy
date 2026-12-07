@@ -56,14 +56,19 @@ func (rw *responseWriter) WriteString(s string) (int, error) {
 
 var bufferPool = sync.Pool{
 	New: func() any {
-		return bytes.NewBuffer(make([]byte, 0, maxBufferSize))
+		return new(bytes.Buffer)
 	},
 }
 
-func getBuffer() *bytes.Buffer {
+// getBuffer returns a buffer that holds size bytes without growing.
+func getBuffer(size int) *bytes.Buffer {
 	v, ok := bufferPool.Get().(*bytes.Buffer)
 	if !ok {
 		panic(fmt.Sprintf("buffer type error: %T, %v", v, v))
+	}
+
+	if v.Cap() < size {
+		return bytes.NewBuffer(make([]byte, 0, size))
 	}
 
 	return v
@@ -338,7 +343,7 @@ func handleResponse(
 	bodyLimit = responseBodyCaptureLimit(opt)
 
 	if bodyLimit > 0 {
-		buf = getBuffer()
+		buf = getBuffer(bodyLimit)
 		defer putBuffer(buf)
 	}
 

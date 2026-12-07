@@ -2,11 +2,9 @@ package utils
 
 import (
 	"bufio"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/bytedance/sonic"
@@ -216,97 +214,46 @@ func IsStreamResponseWithHeader(header http.Header) bool {
 		strings.Contains(contentType, "x-ndjson")
 }
 
-const scannerBufferSize = 8 * 1024 * 1024
+const (
+	// scannerBufferSize is the initial buffer of a stream scanner, which grows
+	// on demand up to maxScannerBufferSize.
+	scannerBufferSize    = 8 * 1024
+	maxScannerBufferSize = 8 * 1024 * 1024
 
-var scannerBufferPool = sync.Pool{
-	New: func() any {
-		buf := make([]byte, scannerBufferSize)
-		return &buf
-	},
-}
-
-//nolint:forcetypeassert
-func GetScannerBuffer() *[]byte {
-	v, ok := scannerBufferPool.Get().(*[]byte)
-	if !ok {
-		panic(fmt.Sprintf("scanner buffer type error: %T, %v", v, v))
-	}
-
-	return v
-}
-
-func PutScannerBuffer(buf *[]byte) {
-	if cap(*buf) != scannerBufferSize {
-		return
-	}
-
-	scannerBufferPool.Put(buf)
-}
-
-const ImageScannerBufferSize = 50 * 1024 * 1024
-
-var imageScannerBufferPool = sync.Pool{
-	New: func() any {
-		buf := make([]byte, ImageScannerBufferSize)
-		return &buf
-	},
-}
-
-//nolint:forcetypeassert
-func GetImageScannerBuffer() *[]byte {
-	v, ok := imageScannerBufferPool.Get().(*[]byte)
-	if !ok {
-		panic(fmt.Sprintf("image scanner buffer type error: %T, %v", v, v))
-	}
-
-	return v
-}
-
-func PutImageScannerBuffer(buf *[]byte) {
-	if cap(*buf) != ImageScannerBufferSize {
-		return
-	}
-
-	imageScannerBufferPool.Put(buf)
-}
+	// imageScannerBufferSize is the initial buffer of an image stream scanner,
+	// which grows up to maxImageScannerBufferSize.
+	imageScannerBufferSize    = 32 * 1024
+	maxImageScannerBufferSize = 50 * 1024 * 1024
+)
 
 // IsImageModel checks if the model name indicates an image generation model
 func IsImageModel(modelName string) bool {
 	return strings.Contains(modelName, "image")
 }
 
-// NewStreamScanner creates a bufio.Scanner with appropriate buffer size based on model type.
-// Returns the scanner and a cleanup function that must be called when done.
-func NewStreamScanner(r io.Reader, modelNames ...string) (*bufio.Scanner, func()) {
+// NewStreamScanner creates a bufio.Scanner whose buffer grows on demand, up to
+// the largest line allowed for the model type.
+func NewStreamScanner(r io.Reader, modelNames ...string) *bufio.Scanner {
 	scanner := bufio.NewScanner(r)
 
 	if FirstMatchingModelName(IsImageModel, modelNames...) != "" {
-		buf := GetImageScannerBuffer()
-		scanner.Buffer(*buf, cap(*buf))
+		scanner.Buffer(make([]byte, imageScannerBufferSize), maxImageScannerBufferSize)
 
-		return scanner, func() {
-			PutImageScannerBuffer(buf)
-		}
+		return scanner
 	}
 
-	buf := GetScannerBuffer()
-	scanner.Buffer(*buf, cap(*buf))
+	scanner.Buffer(make([]byte, scannerBufferSize), maxScannerBufferSize)
 
-	return scanner, func() {
-		PutScannerBuffer(buf)
-	}
+	return scanner
 }
 
-// NewScanner creates a bufio.Scanner with standard buffer size.
-// Returns the scanner and a cleanup function that must be called when done.
-func NewScanner(r io.Reader) (*bufio.Scanner, func()) {
+// NewScanner creates a bufio.Scanner whose buffer grows on demand, up to
+// maxScannerBufferSize.
+func NewScanner(r io.Reader) *bufio.Scanner {
 	scanner := bufio.NewScanner(r)
-	buf := GetScannerBuffer()
-	scanner.Buffer(*buf, cap(*buf))
+	scanner.Buffer(make([]byte, scannerBufferSize), maxScannerBufferSize)
 
-	return scanner, func() {
-		PutScannerBuffer(buf)
-	}
+	return scanner
 }
 
 // IsGeminiStreamRequest checks if the request path ends with :streamGenerateContent

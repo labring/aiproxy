@@ -200,8 +200,7 @@ func StreamHandler(
 
 	log := common.GetLogger(c)
 
-	scanner, cleanup := utils.NewScanner(resp.Body)
-	defer cleanup()
+	scanner := utils.NewScanner(resp.Body)
 
 	var usage relaymodel.ChatUsage
 

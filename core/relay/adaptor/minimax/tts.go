@@ -372,8 +372,7 @@ func ttsStreamHandler(
 
 	log := common.GetLogger(c)
 
-	scanner, cleanup := utils.NewScanner(resp.Body)
-	defer cleanup()
+	scanner := utils.NewScanner(resp.Body)
 
 	usageCharacters := int64(meta.RequestUsage.InputTokens)
 

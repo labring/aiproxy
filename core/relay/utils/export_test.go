@@ -1,3 +1,8 @@
 package utils
 
-var ScannerBufferSize = scannerBufferSize
+var (
+	ScannerBufferSize         = scannerBufferSize
+	MaxScannerBufferSize      = maxScannerBufferSize
+	ImageScannerBufferSize    = imageScannerBufferSize
+	MaxImageScannerBufferSize = maxImageScannerBufferSize
+)

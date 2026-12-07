@@ -257,8 +257,7 @@ func ImageStreamHandler(
 
 	log := common.GetLogger(c)
 
-	scanner, cleanup := relayutils.NewStreamScanner(resp.Body, meta.ActualModel)
-	defer cleanup()
+	scanner := relayutils.NewStreamScanner(resp.Body, meta.ActualModel)
 
 	usage := coremodel.Usage{}
 	usageContext := meta.RequestUsageContext

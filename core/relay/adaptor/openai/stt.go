@@ -254,8 +254,7 @@ func handleSTTStream(
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	defer resp.Body.Close()
 
-	scanner, cleanup := utils.NewScanner(resp.Body)
-	defer cleanup()
+	scanner := utils.NewScanner(resp.Body)
 
 	return adaptor.DoResponseResult{Usage: processSTTStreamChunks(scanner, c, meta)}, nil
 }

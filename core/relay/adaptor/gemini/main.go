@@ -249,8 +249,7 @@ func NativeStreamHandler(
 
 	log := common.GetLogger(c)
 
-	scanner, cleanup := utils.NewStreamScanner(resp.Body, meta.ActualModel)
-	defer cleanup()
+	scanner := utils.NewStreamScanner(resp.Body, meta.ActualModel)
 
 	usage := model.Usage{}
 	webSearchQueries := map[string]struct{}{}
