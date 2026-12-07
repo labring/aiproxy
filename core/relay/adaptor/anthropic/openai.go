@@ -700,8 +700,23 @@ func OpenAIStreamHandler(
 		writed = true
 	}
 
-	if err := scanner.Err(); err != nil {
+	// A read failure (e.g. the upstream connection dropped) must not be
+	// reported to the client as a completed stream.
+	if err := scanner.Err(); err != nil && !failed {
 		log.Error("error reading stream: " + err.Error())
+
+		streamErr := relaymodel.WrapperError(
+			m.Mode,
+			http.StatusBadGateway,
+			err,
+			relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+		)
+		if !writed {
+			return adaptor.DoResponseResult{}, streamErr
+		}
+
+		_ = render.OpenaiObjectData(c, streamErr)
+		failed = true
 	}
 
 	if usage == nil {
