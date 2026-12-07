@@ -501,7 +501,7 @@ func ClaudeStreamHandler(
 		}
 
 		// Process each choice
-		for _, choice := range openAIResponse.Choices {
+		for _, choice := range common.NonNil(openAIResponse.Choices) {
 			// Handle reasoning/thinking content
 			if choice.Delta.ReasoningContent != "" {
 				// If we're not in a thinking block, start one
@@ -721,6 +721,10 @@ func ClaudeHandler(
 
 	// Process each choice (typically only one)
 	for _, choice := range openAIResponse.Choices {
+		if choice == nil {
+			continue
+		}
+
 		// Handle text content
 		if content, ok := choice.Message.Content.(string); ok &&
 			(content != "" || choice.Message.Refusal == "") {

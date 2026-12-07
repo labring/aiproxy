@@ -287,14 +287,14 @@ func ClaudeStreamHandler(
 		}
 
 		// Process each candidate
-		for _, candidate := range geminiResponse.Candidates {
+		for _, candidate := range common.NonNil(geminiResponse.Candidates) {
 			// Handle finish reason
 			if candidate.FinishReason != "" {
 				stopReason = geminiFinishReason2Claude(candidate.FinishReason)
 			}
 
 			// Process content parts
-			for _, part := range candidate.Content.Parts {
+			for _, part := range common.NonNil(candidate.Content.Parts) {
 				switch {
 				case part.Thought:
 					// Handle thinking content
@@ -470,11 +470,19 @@ func geminiResponse2Claude(
 
 	// Convert content from candidates
 	for _, candidate := range response.Candidates {
+		if candidate == nil {
+			continue
+		}
+
 		// Map finish reason
 		claudeResponse.StopReason = geminiFinishReason2Claude(candidate.FinishReason)
 
 		// Extract content
 		for _, part := range candidate.Content.Parts {
+			if part == nil {
+				continue
+			}
+
 			if part.FunctionCall != nil {
 				if claudeResponse.StopReason == relaymodel.ClaudeStopReasonEndTurn {
 					claudeResponse.StopReason = relaymodel.ClaudeStopReasonToolUse

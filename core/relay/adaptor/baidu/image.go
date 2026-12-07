@@ -80,6 +80,10 @@ func ToOpenAIImageResponse(imageResponse *ImageResponse) *relaymodel.ImageRespon
 		Created: imageResponse.Created,
 	}
 	for _, data := range imageResponse.Data {
+		if data == nil {
+			continue
+		}
+
 		response.Data = append(response.Data, &relaymodel.ImageData{
 			B64Json: data.B64Image,
 		})

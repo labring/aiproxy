@@ -169,6 +169,10 @@ func getToolCalls(ollamaResponse *ChatResponse, indexOffset int) []relaymodel.To
 
 	toolCalls := make([]relaymodel.ToolCall, 0, len(ollamaResponse.Message.ToolCalls))
 	for _, tool := range ollamaResponse.Message.ToolCalls {
+		if tool == nil {
+			continue
+		}
+
 		argString, err := sonic.MarshalString(tool.Function.Arguments)
 		if err != nil {
 			continue

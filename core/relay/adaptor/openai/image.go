@@ -191,7 +191,7 @@ func ImagesHandler(
 
 	if meta.GetString(MetaResponseFormat) == "b64_json" {
 		for _, data := range imageResponse.Data {
-			if len(data.B64Json) > 0 {
+			if data == nil || len(data.B64Json) > 0 {
 				continue
 			}
 
