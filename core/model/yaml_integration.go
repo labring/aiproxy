@@ -323,6 +323,24 @@ func applyYAMLConfigToModelConfigCache(
 	return wrappedCache
 }
 
+// declaredModelConfigs returns the models of the modelconfigs section of the
+// configuration file.
+func declaredModelConfigs() map[string]struct{} {
+	yamlConfig := LoadYAMLConfig()
+	if yamlConfig == nil || len(yamlConfig.ModelConfigs) == 0 {
+		return nil
+	}
+
+	models := make(map[string]struct{}, len(yamlConfig.ModelConfigs))
+	for i := range yamlConfig.ModelConfigs {
+		if model := yamlConfig.ModelConfigs[i].Model; model != "" {
+			models[model] = struct{}{}
+		}
+	}
+
+	return models
+}
+
 // yamlModelConfigCache wraps database cache with YAML overrides
 // When looking up a model config:
 // 1. First check YAML configs (high priority)

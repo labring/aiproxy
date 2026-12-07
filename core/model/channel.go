@@ -128,11 +128,51 @@ func (c ChannelConfigs) LoadConfig(config any) error {
 	return sonic.Unmarshal(v, config)
 }
 
+// GetModelConfigWithModels splits models into those that have a model config,
+// in the database or in the configuration file, and those that do not.
 func GetModelConfigWithModels(models []string) ([]string, []string, error) {
 	if len(models) == 0 || config.DisableModelConfig {
 		return models, nil, nil
 	}
 
+	declared := declaredModelConfigs()
+	if len(declared) == 0 {
+		return modelConfigsInDatabase(models)
+	}
+
+	lookedUp := make([]string, 0, len(models))
+	for _, model := range models {
+		if _, ok := declared[model]; !ok {
+			lookedUp = append(lookedUp, model)
+		}
+	}
+
+	if len(lookedUp) == 0 {
+		return models, nil, nil
+	}
+
+	_, missingModels, err := modelConfigsInDatabase(lookedUp)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if len(missingModels) == 0 {
+		return models, nil, nil
+	}
+
+	foundModels := make([]string, 0, len(models)-len(missingModels))
+	for _, model := range models {
+		if !slices.Contains(missingModels, model) {
+			foundModels = append(foundModels, model)
+		}
+	}
+
+	return foundModels, missingModels, nil
+}
+
+// modelConfigsInDatabase splits models into those that have a model config in
+// the database and those that do not.
+func modelConfigsInDatabase(models []string) ([]string, []string, error) {
 	where := DB.Model(&ModelConfig{}).Where("model IN ?", models)
 
 	var count int64
