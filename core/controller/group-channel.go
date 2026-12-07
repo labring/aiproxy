@@ -830,15 +830,17 @@ func AddGlobalGroupChannel(c *gin.Context) {
 //	@Success		200			{object}	middleware.APIResponse
 //	@Router			/api/group/{group}/channels/ [post]
 func AddGroupChannels(c *gin.Context) {
-	reqs := make([]*AddGroupChannelRequest, 0)
+	// A list of values, so that a null entry is an empty request that the
+	// validation rejects instead of a nil pointer that crashes the binder.
+	reqs := make([]AddGroupChannelRequest, 0)
 	if err := c.ShouldBindJSON(&reqs); err != nil {
 		middleware.ErrorResponse(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	channels := make([]*model.GroupChannel, 0, len(reqs))
-	for _, req := range reqs {
-		channel, err := req.toGroupChannel(groupParam(c))
+	for i := range reqs {
+		channel, err := reqs[i].toGroupChannel(groupParam(c))
 		if err != nil {
 			middleware.ErrorResponse(c, http.StatusBadRequest, err.Error())
 			return
@@ -867,15 +869,15 @@ func AddGroupChannels(c *gin.Context) {
 //	@Success		200			{object}	middleware.APIResponse
 //	@Router			/api/group_channels/ [post]
 func AddGlobalGroupChannels(c *gin.Context) {
-	reqs := make([]*AddGroupChannelRequest, 0)
+	reqs := make([]AddGroupChannelRequest, 0)
 	if err := c.ShouldBindJSON(&reqs); err != nil {
 		middleware.ErrorResponse(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	channels := make([]*model.GroupChannel, 0, len(reqs))
-	for _, req := range reqs {
-		channel, err := req.toGroupChannel(req.GroupID)
+	for i := range reqs {
+		channel, err := reqs[i].toGroupChannel(reqs[i].GroupID)
 		if err != nil {
 			middleware.ErrorResponse(c, http.StatusBadRequest, err.Error())
 			return

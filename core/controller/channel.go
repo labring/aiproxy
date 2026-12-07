@@ -229,7 +229,9 @@ func GetAllChannels(c *gin.Context) {
 //	@Success		200			{object}	middleware.APIResponse
 //	@Router			/api/channels/ [post]
 func AddChannels(c *gin.Context) {
-	channels := make([]*AddChannelRequest, 0)
+	// A list of values: a null entry decodes to an empty request, which the
+	// validation below rejects, while a list of pointers would crash the binder.
+	channels := make([]AddChannelRequest, 0)
 
 	err := c.ShouldBindJSON(&channels)
 	if err != nil {
@@ -238,8 +240,8 @@ func AddChannels(c *gin.Context) {
 	}
 
 	_channels := make([]*model.Channel, 0, len(channels))
-	for _, req := range channels {
-		channel, err := req.ToChannel()
+	for i := range channels {
+		channel, err := channels[i].ToChannel()
 		if err != nil {
 			middleware.ErrorResponse(c, http.StatusBadRequest, err.Error())
 			return
