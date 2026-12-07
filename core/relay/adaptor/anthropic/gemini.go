@@ -236,6 +236,18 @@ func GeminiHandler(
 		)
 	}
 
+	// A response that is not an error and reports no usage is billed from the
+	// request and its text.
+	if claudeResp.Type != "error" && claudeResp.Usage == (relaymodel.ClaudeUsage{}) {
+		claudeResp.Usage.FromModelUsage(
+			openai.ResponseText2Usage(
+				responseText(&claudeResp),
+				meta.ActualModel,
+				int64(meta.RequestUsage.InputTokens),
+			).ToModelUsage(),
+		)
+	}
+
 	geminiResp := ConvertClaudeToGeminiResponse(meta, &claudeResp)
 
 	jsonResponse, err := sonic.Marshal(geminiResp)

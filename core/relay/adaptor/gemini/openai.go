@@ -1823,6 +1823,17 @@ func Handler(
 
 	fullTextResponse := responseChat2OpenAI(meta, &geminiResponse)
 
+	// A usage the upstream leaves out of a response with output is completed
+	// from the request and the response.
+	if len(geminiResponse.Candidates) > 0 || fullTextResponse.Usage.TotalTokens != 0 {
+		fullTextResponse.Usage = *openai.CompleteUsage(
+			&fullTextResponse.Usage,
+			int64(meta.RequestUsage.InputTokens),
+			responseText(&geminiResponse),
+			meta.ActualModel,
+		)
+	}
+
 	jsonResponse, err := sonic.Marshal(fullTextResponse)
 	if err != nil {
 		responseErr := relaymodel.WrapperOpenAIError(

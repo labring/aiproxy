@@ -593,15 +593,36 @@ func Response2OpenAI(
 		Object:  relaymodel.ChatCompletionObject,
 		Created: time.Now().Unix(),
 		Choices: []*relaymodel.TextResponseChoice{&choice},
-		Usage:   claudeResponse.Usage.ToOpenAIUsage(),
-	}
-	if fullTextResponse.Usage.PromptTokens == 0 {
-		fullTextResponse.Usage.PromptTokens = int64(meta.RequestUsage.InputTokens)
 	}
 
-	fullTextResponse.Usage.TotalTokens = fullTextResponse.Usage.PromptTokens + fullTextResponse.Usage.CompletionTokens
+	// A usage the upstream leaves out is taken from the request and the response
+	usage := claudeResponse.Usage.ToOpenAIUsage()
+
+	fullTextResponse.Usage = *openai.CompleteUsage(
+		&usage,
+		int64(meta.RequestUsage.InputTokens),
+		responseText(&claudeResponse),
+		meta.ActualModel,
+	)
 
 	return &fullTextResponse, nil
+}
+
+// responseText returns the text of a response: the text and the thinking of
+// its content.
+func responseText(response *relaymodel.ClaudeResponse) string {
+	var text strings.Builder
+
+	for _, content := range response.Content {
+		switch content.Type {
+		case relaymodel.ClaudeContentTypeText:
+			text.WriteString(content.Text)
+		case relaymodel.ClaudeContentTypeThinking:
+			text.WriteString(content.Thinking)
+		}
+	}
+
+	return text.String()
 }
 
 func OpenAIStreamHandler(
