@@ -68,7 +68,7 @@ var (
 	// Buffer pool for response writers
 	bufferPool = sync.Pool{
 		New: func() any {
-			return bytes.NewBuffer(make([]byte, 0, defaultBufferSize))
+			return new(bytes.Buffer)
 		},
 	}
 )
