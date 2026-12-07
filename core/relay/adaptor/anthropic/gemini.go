@@ -12,6 +12,7 @@ import (
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
+	"github.com/labring/aiproxy/core/relay/adaptor/openai"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/labring/aiproxy/core/relay/render"
@@ -654,6 +655,8 @@ func convertGeminiFunctionDeclaration(fn map[string]any) relaymodel.ClaudeTool {
 		_, hasRequired := parameters["required"]
 
 		if hasType || hasProps || hasRequired {
+			openai.NormalizeGeminiSchema(parameters)
+
 			if t, ok := parameters["type"].(string); ok {
 				inputSchema.Type = t
 			}

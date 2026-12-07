@@ -1292,3 +1292,93 @@ func TestConvertGeminiRequest_ForwardsSeedAndPenalties(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertGeminiRequest_NormalizesGeminiSchemaTypes(t *testing.T) {
+	// Gemini Schema uses upper-case OpenAPI types (OBJECT, STRING, ...) and
+	// int64 fields encoded as strings; OpenAI-compatible upstreams expect
+	// lower-case JSON Schema types and numeric constraints.
+	requestJSON := `{
+		"contents": [{"parts": [{"text": "Hello"}], "role": "user"}],
+		"tools": [{
+			"functionDeclarations": [{
+				"name": "get_weather",
+				"parameters": {
+					"type": "OBJECT",
+					"properties": {
+						"city": {"type": "STRING", "maxLength": "64"},
+						"type": {"type": "STRING"},
+						"days": {
+							"type": "ARRAY",
+							"minItems": "1",
+							"items": {"type": "INTEGER"}
+						},
+						"unit": {"anyOf": [{"type": "STRING"}, {"type": "NULL"}]}
+					},
+					"required": ["city"]
+				}
+			}]
+		}]
+	}`
+
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		"/v1beta/models/gemini-pro:generateContent",
+		strings.NewReader(requestJSON),
+	)
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+
+	result, err := openai.ConvertGeminiRequest(&meta.Meta{ActualModel: "gpt-4o"}, req)
+	require.NoError(t, err)
+
+	bodyBytes, err := io.ReadAll(result.Body)
+	require.NoError(t, err)
+
+	var body struct {
+		Tools []struct {
+			Function struct {
+				Parameters map[string]any `json:"parameters"`
+			} `json:"function"`
+		} `json:"tools"`
+	}
+	require.NoError(t, json.Unmarshal(bodyBytes, &body))
+	require.Len(t, body.Tools, 1)
+
+	params := body.Tools[0].Function.Parameters
+	assert.Equal(t, "object", params["type"])
+
+	props, ok := params["properties"].(map[string]any)
+	require.True(t, ok)
+
+	city, ok := props["city"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "string", city["type"])
+	assert.InDelta(t, float64(64), city["maxLength"], 0)
+
+	// A property literally named "type" must stay a property.
+	typeProp, ok := props["type"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "string", typeProp["type"])
+
+	days, ok := props["days"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "array", days["type"])
+	assert.InDelta(t, float64(1), days["minItems"], 0)
+	items, ok := days["items"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "integer", items["type"])
+
+	unit, ok := props["unit"].(map[string]any)
+	require.True(t, ok)
+	anyOf, ok := unit["anyOf"].([]any)
+	require.True(t, ok)
+	require.Len(t, anyOf, 2)
+	first, ok := anyOf[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "string", first["type"])
+
+	second, ok := anyOf[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "null", second["type"])
+}
