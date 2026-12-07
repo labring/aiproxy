@@ -204,6 +204,8 @@ func StreamHandler(
 
 	var usage relaymodel.ChatUsage
 
+	var written, failed, finished bool
+
 	for scanner.Scan() {
 		data := scanner.Text()
 		data = strings.TrimSuffix(data, "\r")
@@ -226,13 +228,35 @@ func StreamHandler(
 		}
 
 		_ = render.OpenaiObjectData(c, response)
+		written = true
+		finished = finished || cohereResponse.EventType == "stream-end"
 	}
 
+	// A read failure (e.g. the upstream connection dropped) must not be
+	// reported to the client as a completed stream. After the final chunk the
+	// answer is already complete.
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
+
+		if !finished {
+			streamErr := relaymodel.WrapperError(
+				meta.Mode,
+				http.StatusBadGateway,
+				err,
+				relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+			)
+			if !written {
+				return adaptor.DoResponseResult{}, streamErr
+			}
+
+			_ = render.OpenaiObjectData(c, streamErr)
+			failed = true
+		}
 	}
 
-	render.OpenaiDone(c)
+	if !failed {
+		render.OpenaiDone(c)
+	}
 
 	return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
 }

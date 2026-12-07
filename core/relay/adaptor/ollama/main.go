@@ -297,6 +297,7 @@ func StreamHandler(
 	toolCallCount := 0
 	written := false
 	failed := false
+	finished := false
 
 	scanner := utils.NewScanner(resp.Body)
 
@@ -334,10 +335,29 @@ func StreamHandler(
 
 		_ = render.OpenaiObjectData(c, response)
 		written = true
+		finished = finished || ollamaResponse.Done
 	}
 
-	if err := scanner.Err(); err != nil {
+	// A read failure (e.g. the upstream connection dropped) must not be
+	// reported to the client as a completed stream. After the final chunk the
+	// answer is already complete.
+	if err := scanner.Err(); err != nil && !failed {
 		log.Error("error reading stream: " + err.Error())
+
+		if !finished {
+			streamErr := relaymodel.WrapperError(
+				meta.Mode,
+				http.StatusBadGateway,
+				err,
+				relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+			)
+			if !written {
+				return adaptor.DoResponseResult{}, streamErr
+			}
+
+			_ = render.OpenaiObjectData(c, streamErr)
+			failed = true
+		}
 	}
 
 	if !failed {

@@ -96,7 +96,7 @@ func StreamHandler(
 	responseText := strings.Builder{}
 	createdTime := time.Now().Unix()
 
-	var writed, failed bool
+	var writed, failed, finished bool
 
 	scanner := utils.NewScanner(resp.Body)
 
@@ -149,10 +149,29 @@ func StreamHandler(
 
 		_ = render.OpenaiObjectData(c, response)
 		writed = true
+		finished = finished || cozeResponse.IsFinish || cozeResponse.Event == "done"
 	}
 
-	if err := scanner.Err(); err != nil {
+	// A read failure (e.g. the upstream connection dropped) must not be
+	// reported to the client as a completed stream. After the final chunk the
+	// answer is already complete.
+	if err := scanner.Err(); err != nil && !failed {
 		log.Error("error reading stream: " + err.Error())
+
+		if !finished {
+			streamErr := relaymodel.WrapperError(
+				meta.Mode,
+				http.StatusBadGateway,
+				err,
+				relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+			)
+			if !writed {
+				return adaptor.DoResponseResult{}, streamErr
+			}
+
+			_ = render.OpenaiObjectData(c, streamErr)
+			failed = true
+		}
 	}
 
 	if !failed {
