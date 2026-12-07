@@ -511,7 +511,7 @@ func convertGeminiSystemToOpenAI(geminiReq *relaymodel.GeminiChatRequest) []rela
 
 	var systemText strings.Builder
 	for _, part := range geminiReq.SystemInstruction.Parts {
-		if part.Text != "" {
+		if part != nil && part.Text != "" {
 			systemText.WriteString(part.Text)
 		}
 	}
@@ -719,6 +719,10 @@ func convertGeminiContentToOpenAI(
 	content *relaymodel.GeminiChatContent,
 	pendingTools *[]relaymodel.ToolCall,
 ) []relaymodel.Message {
+	if content == nil {
+		return nil
+	}
+
 	var messages []relaymodel.Message
 
 	// Map role
@@ -745,6 +749,10 @@ func convertGeminiContentToOpenAI(
 
 	// Convert parts
 	for _, part := range content.Parts {
+		if part == nil {
+			continue
+		}
+
 		switch {
 		case part.FunctionCall != nil:
 			// Handle function call (Assistant)
@@ -991,7 +999,7 @@ func ConvertGeminiToResponsesRequest(
 	if geminiReq.SystemInstruction != nil && len(geminiReq.SystemInstruction.Parts) > 0 {
 		var systemText strings.Builder
 		for _, part := range geminiReq.SystemInstruction.Parts {
-			if part.Text != "" {
+			if part != nil && part.Text != "" {
 				systemText.WriteString(part.Text)
 			}
 		}
