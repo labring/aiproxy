@@ -1359,6 +1359,38 @@ func (s *claudeStreamState) handleResponseCreated(event *relaymodel.ResponseStre
 	})
 }
 
+// startBlock sends content_block_start for a block of the given type, unless a
+// block of that type is already open. A block of another type is stopped first.
+func (s *claudeStreamState) startBlock(block *relaymodel.ClaudeContent) {
+	if s.currentContentType == block.Type {
+		return
+	}
+
+	s.closeBlock()
+
+	s.currentContentType = block.Type
+	_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{
+		Type:         relaymodel.ClaudeStreamTypeContentBlockStart,
+		Index:        s.contentIndex,
+		ContentBlock: block,
+	})
+}
+
+// closeBlock sends content_block_stop for the open block, if there is one.
+func (s *claudeStreamState) closeBlock() {
+	if s.currentContentType == "" {
+		return
+	}
+
+	_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{
+		Type:  relaymodel.ClaudeStreamTypeContentBlockStop,
+		Index: s.contentIndex,
+	})
+
+	s.contentIndex++
+	s.currentContentType = ""
+}
+
 // handleOutputItemAdded handles response.output_item.added event for Claude
 func (s *claudeStreamState) handleOutputItemAdded(event *relaymodel.ResponseStreamEvent) {
 	if event.Item == nil || !s.sentMessageStart {
@@ -1368,33 +1400,27 @@ func (s *claudeStreamState) handleOutputItemAdded(event *relaymodel.ResponseStre
 	// Track if this is a reasoning item
 	switch event.Item.Type {
 	case "reasoning":
-		s.currentContentType = relaymodel.ClaudeContentTypeThinking
 		// Send content_block_start for thinking
-		_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{
-			Type:  relaymodel.ClaudeStreamTypeContentBlockStart,
-			Index: s.contentIndex,
-			ContentBlock: &relaymodel.ClaudeContent{
-				Type:     relaymodel.ClaudeContentTypeThinking,
-				Thinking: "",
-			},
+		s.startBlock(&relaymodel.ClaudeContent{
+			Type:     relaymodel.ClaudeContentTypeThinking,
+			Thinking: "",
 		})
 	case relaymodel.InputItemTypeFunctionCall:
-		s.currentContentType = relaymodel.ClaudeContentTypeToolUse
 		s.sawToolUse = true
 		s.currentToolUseID = event.Item.ID
 		s.currentToolUseName = event.Item.Name
 		s.currentToolUseCallID = event.Item.CallID
 		s.toolUseInput = ""
+		// Every tool call is a block of its own: stop the block of a tool call
+		// whose completion was not reported
+		s.closeBlock()
+
 		// Send content_block_start for tool_use
-		_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{
-			Type:  relaymodel.ClaudeStreamTypeContentBlockStart,
-			Index: s.contentIndex,
-			ContentBlock: &relaymodel.ClaudeContent{
-				Type:  relaymodel.ClaudeContentTypeToolUse,
-				ID:    event.Item.CallID,
-				Name:  event.Item.Name,
-				Input: map[string]any{},
-			},
+		s.startBlock(&relaymodel.ClaudeContent{
+			Type:  relaymodel.ClaudeContentTypeToolUse,
+			ID:    event.Item.CallID,
+			Name:  event.Item.Name,
+			Input: map[string]any{},
 		})
 	}
 }
@@ -1428,19 +1454,15 @@ func (s *claudeStreamState) handleContentPartAdded(event *relaymodel.ResponseStr
 		return
 	}
 
-	if (event.Part.Type == "output_text" || event.Part.Type == "refusal") &&
-		s.currentContentType != relaymodel.ClaudeContentTypeThinking {
-		s.currentContentType = relaymodel.ClaudeContentTypeText
-		// Send content_block_start for new text content
-		_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{
-			Type:  relaymodel.ClaudeStreamTypeContentBlockStart,
-			Index: s.contentIndex,
-			ContentBlock: &relaymodel.ClaudeContent{
-				Type: relaymodel.ClaudeContentTypeText,
-				Text: "",
-			},
-		})
+	if event.Part.Type != "output_text" && event.Part.Type != "refusal" {
+		return
 	}
+
+	// Send content_block_start for new text content
+	s.startBlock(&relaymodel.ClaudeContent{
+		Type: relaymodel.ClaudeContentTypeText,
+		Text: "",
+	})
 }
 
 // handleReasoningTextDelta handles response.reasoning_text.delta event for Claude
@@ -1448,6 +1470,13 @@ func (s *claudeStreamState) handleReasoningTextDelta(event *relaymodel.ResponseS
 	if event.Delta == "" || !s.sentMessageStart {
 		return
 	}
+
+	// A stream that sends the delta without the event that introduces the
+	// reasoning still has a block to write it into
+	s.startBlock(&relaymodel.ClaudeContent{
+		Type:     relaymodel.ClaudeContentTypeThinking,
+		Thinking: "",
+	})
 
 	_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{
 		Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
@@ -1464,6 +1493,13 @@ func (s *claudeStreamState) handleOutputTextDelta(event *relaymodel.ResponseStre
 	if event.Delta == "" || !s.sentMessageStart {
 		return
 	}
+
+	// A stream that sends the delta without the events that introduce the
+	// output item and the part still has a block to write it into
+	s.startBlock(&relaymodel.ClaudeContent{
+		Type: relaymodel.ClaudeContentTypeText,
+		Text: "",
+	})
 
 	_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{
 		Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
@@ -1496,13 +1532,9 @@ func (s *claudeStreamState) handleOutputItemDone(event *relaymodel.ResponseStrea
 		s.toolUseInput = ""
 	}
 
-	// Send content_block_stop for any type
-	_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{
-		Type:  relaymodel.ClaudeStreamTypeContentBlockStop,
-		Index: s.contentIndex,
-	})
-	s.contentIndex++
-	s.currentContentType = ""
+	// Only an item that reports output has a block to stop: the completion of
+	// a built-in tool call arrives the same way, without a block of its own.
+	s.closeBlock()
 }
 
 // handleResponseCompleted handles response.completed/incomplete/done event for Claude
@@ -1510,6 +1542,9 @@ func (s *claudeStreamState) handleResponseCompleted(event *relaymodel.ResponseSt
 	if event.Response == nil {
 		return
 	}
+
+	// A block whose item was not reported as done is stopped before the message ends
+	s.closeBlock()
 
 	// Send message_delta with stop reason
 	stopReason := responsesStopReasonToClaude(
