@@ -1686,7 +1686,7 @@ func ConvertResponsesToChatCompletionResponse(
 
 	// A response the upstream failed is reported as its error, so that the
 	// relay retries the request.
-	if responsesResp.Error != nil {
+	if responseFailed(&responsesResp) {
 		statusCode, e := responseError(&responsesResp)
 
 		return adaptor.DoResponseResult{}, OpenAIError(statusCode, e)
@@ -2151,12 +2151,40 @@ func ConvertResponsesToChatCompletionStreamResponse(
 	return errorState.result(), nil
 }
 
-// responseError reads the error of a response the upstream failed.
+// responseError reads the error of a response the upstream failed: the one it
+// carries, or else the failure of its status.
 func responseError(response *relaymodel.Response) (int, relaymodel.OpenAIError) {
-	return responseStreamErrorDetail(&relaymodel.ResponseStreamEvent{
-		Type:     relaymodel.EventResponseFailed,
-		Response: response,
-	})
+	openAIError := relaymodel.OpenAIError{
+		Message: "upstream response failed",
+		Type:    relaymodel.ErrorTypeUpstream,
+		Code:    relaymodel.ErrorCodeBadResponse,
+	}
+
+	if response.Error != nil {
+		if response.Error.Message != "" {
+			openAIError.Message = response.Error.Message
+		}
+
+		if response.Error.Code != "" {
+			openAIError.Code = response.Error.Code
+		}
+	}
+
+	statusCode := http.StatusBadGateway
+
+	if status, ok := streamErrorStatusCode(openAIError.Code); ok {
+		statusCode = status
+	} else if status, ok := streamErrorStatusCode(openAIError.Message); ok {
+		statusCode = status
+	}
+
+	return statusCode, openAIError
+}
+
+// responseFailed reports whether the upstream failed the response: it carries
+// an error, or its status is failed.
+func responseFailed(response *relaymodel.Response) bool {
+	return response.Error != nil || response.Status == relaymodel.ResponseStatusFailed
 }
 
 func responseStreamErrorDetail(

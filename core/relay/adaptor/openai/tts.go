@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"io"
@@ -18,6 +19,10 @@ import (
 	"github.com/labring/aiproxy/core/relay/render"
 	"github.com/labring/aiproxy/core/relay/utils"
 )
+
+// jsonObjectStart is how a JSON object that names its fields begins. Speech
+// does not begin that way.
+const jsonObjectStart = `{"`
 
 func ConvertTTSRequest(
 	meta *meta.Meta,
@@ -88,15 +93,32 @@ func TTSHandler(
 	}
 
 	// Speech is answered as audio. Some channels report a failure with HTTP 200
-	// as a JSON body instead; a JSON body that carries no error is forwarded.
-	if strings.Contains(resp.Header.Get("Content-Type"), "json") {
+	// as a JSON body instead, without naming JSON in the content type: the
+	// first bytes of the body are looked at, and a body that starts as a JSON
+	// object is read before any of it reaches the client. A JSON body that
+	// carries no error is forwarded.
+	reader := bufio.NewReader(resp.Body)
+
+	jsonBody := strings.Contains(resp.Header.Get("Content-Type"), "json")
+
+	head, err := reader.Peek(len(jsonObjectStart))
+	switch {
+	case err == nil:
+		jsonBody = jsonBody || string(head) == jsonObjectStart
+	case errors.Is(err, io.EOF):
+		// The body is too short to carry an error.
+	default:
+		// Nothing reached the client, so the failure of the upstream is
+		// reported and the relay can retry the request.
+		return adaptor.DoResponseResult{}, streamReadError(meta, err)
+	}
+
+	if jsonBody {
+		resp.Body = io.NopCloser(reader)
+
 		responseBody, err := common.GetResponseBody(resp)
 		if err != nil {
-			return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
-				err,
-				"read_response_body_failed",
-				http.StatusInternalServerError,
-			)
+			return adaptor.DoResponseResult{}, streamReadError(meta, err)
 		}
 
 		if upstreamErr := upstreamErrorFromBytes(responseBody); upstreamErr != nil {
@@ -114,7 +136,7 @@ func TTSHandler(
 	}
 
 	if sseFormat {
-		_, err := io.Copy(render.NewOpenaiAudioDataWriter(c), resp.Body)
+		_, err := io.Copy(render.NewOpenaiAudioDataWriter(c), reader)
 		if err != nil {
 			log.Warnf("write response body failed: %v", err)
 		}
@@ -130,7 +152,7 @@ func TTSHandler(
 		c.Writer.Header().Set("Content-Length", contentLength)
 	}
 
-	_, err := io.Copy(c.Writer, resp.Body)
+	_, err = io.Copy(c.Writer, reader)
 	if err != nil {
 		log.Warnf("write response body failed: %v", err)
 	}
