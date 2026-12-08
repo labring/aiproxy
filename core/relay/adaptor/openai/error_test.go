@@ -177,59 +177,80 @@ func TestNonStreamHandlersReportUpstreamError(t *testing.T) {
 	}
 }
 
-// A response of the Responses API that failed arrives with HTTP 200 and its
-// error. The handlers of the other formats report the error in place of
-// converting the response into an answer with no content.
+// A response of the Responses API that failed arrives with HTTP 200, with its
+// error or with none. The handlers of the other formats report the failure in
+// place of converting the response into an answer with no content.
 func TestNonStreamHandlersReportFailedResponse(t *testing.T) {
 	t.Parallel()
+
+	cases := []struct {
+		name   string
+		body   string
+		openai string
+		claude string
+		gemini string
+	}{
+		{
+			name:   "failed with its error",
+			body:   `{"id":"resp_1","object":"response","status":"failed","error":{"code":"server_error","message":"boom"},"output":[]}`,
+			openai: `{"error":{"code":"server_error","message":"boom","type":"upstream_error"}}`,
+			claude: `{"type":"error","error":{"type":"upstream_error","message":"boom"}}`,
+			gemini: `{"error":{"code":502,"message":"boom","status":"upstream_error"}}`,
+		},
+		{
+			name:   "failed with an error that has no message",
+			body:   `{"id":"resp_1","object":"response","status":"failed","error":{"code":"server_error"},"output":[]}`,
+			openai: `{"error":{"code":"server_error","message":"upstream response failed","type":"upstream_error"}}`,
+			claude: `{"type":"error","error":{"type":"upstream_error","message":"upstream response failed"}}`,
+			gemini: `{"error":{"code":502,"message":"upstream response failed","status":"upstream_error"}}`,
+		},
+		{
+			name:   "failed with no error",
+			body:   `{"id":"resp_1","object":"response","status":"failed","output":[]}`,
+			openai: `{"error":{"code":"bad_response","message":"upstream response failed","type":"upstream_error"}}`,
+			claude: `{"type":"error","error":{"type":"upstream_error","message":"upstream response failed"}}`,
+			gemini: `{"error":{"code":502,"message":"upstream response failed","status":"upstream_error"}}`,
+		},
+		{
+			name:   "an error of the API in a response with HTTP 200",
+			body:   `{"error":{"message":"bad","type":"invalid_request_error"}}`,
+			openai: `{"error":{"code":"bad_response","message":"bad","type":"upstream_error"}}`,
+			claude: `{"type":"error","error":{"type":"upstream_error","message":"bad"}}`,
+			gemini: `{"error":{"code":502,"message":"bad","status":"upstream_error"}}`,
+		},
+	}
 
 	for format, handler := range map[string]responseHandler{
 		"openai": openai.ConvertResponsesToChatCompletionResponse,
 		"claude": openai.ConvertResponsesToClaudeResponse,
 		"gemini": openai.ConvertResponsesToGeminiResponse,
 	} {
-		t.Run(format+" format", func(t *testing.T) {
-			t.Parallel()
-
-			mt := &meta.Meta{Mode: mode.Responses, OriginModel: "m", ActualModel: "m"}
-
-			w, result, err := serveResponse(
-				t,
-				handler,
-				mt,
-				http.StatusOK,
-				`{"id":"resp_1","object":"response","status":"failed","error":{"code":"server_error","message":"boom"},"output":[]}`,
-			)
-
-			require.NotNil(t, err)
-			assert.Equal(t, http.StatusBadGateway, err.StatusCode())
-
-			body, marshalErr := err.MarshalJSON()
-			require.NoError(t, marshalErr)
-
-			switch format {
-			case "openai":
-				assert.JSONEq(
-					t,
-					`{"error":{"code":"server_error","message":"boom","type":"upstream_error"}}`,
-					string(body),
-				)
-			case "claude":
-				assert.JSONEq(
-					t,
-					`{"type":"error","error":{"type":"upstream_error","message":"boom"}}`,
-					string(body),
-				)
-			case "gemini":
-				assert.JSONEq(
-					t,
-					`{"error":{"code":502,"message":"boom","status":"upstream_error"}}`,
-					string(body),
-				)
+		for _, tc := range cases {
+			expected := map[string]string{
+				"openai": tc.openai,
+				"claude": tc.claude,
+				"gemini": tc.gemini,
 			}
 
-			assert.Zero(t, result.Usage.TotalTokens)
-			assert.Empty(t, w.Body.String())
-		})
+			t.Run(tc.name+" in "+format+" format", func(t *testing.T) {
+				t.Parallel()
+
+				mt := &meta.Meta{Mode: mode.Responses, OriginModel: "m", ActualModel: "m"}
+
+				w, result, err := serveResponse(t, handler, mt, http.StatusOK, tc.body)
+
+				require.NotNil(t, err)
+				assert.Equal(t, http.StatusBadGateway, err.StatusCode())
+
+				body, marshalErr := err.MarshalJSON()
+				require.NoError(t, marshalErr)
+				assert.JSONEq(t, expected[format], string(body))
+
+				// An error is not billed, and nothing was sent, so that the relay
+				// can retry the request.
+				assert.Zero(t, result.Usage.TotalTokens)
+				assert.Empty(t, w.Body.String())
+			})
+		}
 	}
 }

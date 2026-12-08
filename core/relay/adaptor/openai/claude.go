@@ -993,7 +993,7 @@ func ConvertResponsesToClaudeResponse(
 
 	// A response the upstream failed is reported as its error, so that the
 	// relay retries the request.
-	if responsesResp.Error != nil {
+	if responseFailed(&responsesResp) {
 		statusCode, e := responseError(&responsesResp)
 
 		return adaptor.DoResponseResult{}, ClaudeError(statusCode, e)
