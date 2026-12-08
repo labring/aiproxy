@@ -469,7 +469,16 @@ func ClaudeStreamHandler(
 			break
 		}
 
-		if statusCode, e, ok := chatStreamChunkError(data); ok {
+		// The chunk is read with the member that reports a failure.
+		var chunk chatStreamChunk
+
+		err := sonic.Unmarshal(data, &chunk)
+		if err != nil {
+			log.Error("error unmarshalling stream response: " + err.Error())
+			continue
+		}
+
+		if statusCode, e, ok := chatStreamChunkError(data, &chunk); ok {
 			chunkErr := ClaudeError(statusCode, e)
 
 			if !sentMessageStart {
@@ -481,14 +490,7 @@ func ClaudeStreamHandler(
 			break
 		}
 
-		// Parse OpenAI response
-		var openAIResponse relaymodel.ChatCompletionsStreamResponse
-
-		err := sonic.Unmarshal(data, &openAIResponse)
-		if err != nil {
-			log.Error("error unmarshalling stream response: " + err.Error())
-			continue
-		}
+		openAIResponse := &chunk.ChatCompletionsStreamResponse
 
 		// Handle usage update
 		if openAIResponse.Usage != nil {

@@ -235,20 +235,18 @@ func GeminiHandler(
 		)
 	}
 
-	// An error the upstream sends in the body of a response with HTTP 200 is
-	// reported as one, so that the relay retries the request.
-	if bytes.Contains(respBody, []byte(`"error"`)) {
-		if statusCode, e := errorInBody(respBody); e != nil {
-			return adaptor.DoResponseResult{}, GeminiError(statusCode, *e)
-		}
-	}
-
 	var claudeResp relaymodel.ClaudeResponse
 	if err := sonic.Unmarshal(respBody, &claudeResp); err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
 			err,
 			http.StatusInternalServerError,
 		)
+	}
+
+	// An error the upstream sends in the body of a response with HTTP 200 is
+	// reported as one, so that the relay retries the request.
+	if statusCode, e := responseError(respBody, &claudeResp); e != nil {
+		return adaptor.DoResponseResult{}, GeminiError(statusCode, *e)
 	}
 
 	// A response that reports no usage is billed from the request and its text.

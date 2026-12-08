@@ -1,7 +1,6 @@
 package anthropic
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"strconv"
@@ -540,11 +539,8 @@ func Response2OpenAI(
 		)
 	}
 
-	if claudeResponse.Type == "error" {
-		return nil, OpenAIErrorHandlerWithBody(
-			http.StatusBadRequest,
-			respData,
-		)
+	if statusCode, e := responseError(respData, &claudeResponse); e != nil {
+		return nil, OpenAIError(statusCode, *e)
 	}
 
 	var (
@@ -629,10 +625,8 @@ func ResponseUsage(
 		)
 	}
 
-	if response.Type == "error" || bytes.Contains(respBody, []byte(`"error"`)) {
-		if statusCode, e := errorInBody(respBody); e != nil {
-			return model.Usage{}, "", relaymodel.NewAnthropicError(statusCode, *e)
-		}
+	if statusCode, e := responseError(respBody, &response); e != nil {
+		return model.Usage{}, "", relaymodel.NewAnthropicError(statusCode, *e)
 	}
 
 	return responseUsage(meta, &response).ToModelUsage(), response.ID, nil
@@ -860,14 +854,6 @@ func OpenAIHandler(
 			"read_response_body_failed",
 			http.StatusInternalServerError,
 		)
-	}
-
-	// An error the upstream sends in the body of a response with HTTP 200 is
-	// reported as one, so that the relay retries the request.
-	if bytes.Contains(body, []byte(`"error"`)) {
-		if statusCode, e := errorInBody(body); e != nil {
-			return adaptor.DoResponseResult{}, OpenAIError(statusCode, *e)
-		}
 	}
 
 	fullTextResponse, adaptorErr := Response2OpenAI(meta, body)

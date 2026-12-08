@@ -252,6 +252,35 @@ func TestNonStreamHandlersReportUnparseableBody(t *testing.T) {
 	}
 }
 
+// An answer is told by its type: one that names an error in its content is
+// answered, without its body being read as the error of the upstream.
+func TestNonStreamHandlersAnswerMessageThatNamesAnError(t *testing.T) {
+	t.Parallel()
+
+	const body = `{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5",` +
+		`"content":[{"type":"tool_use","id":"toolu_1","name":"report","input":{"level":"error"}}],` +
+		`"stop_reason":"tool_use","usage":{"input_tokens":25,"output_tokens":40}}`
+
+	for format, handler := range claudeNonStreamHandlers {
+		t.Run(format+" format", func(t *testing.T) {
+			t.Parallel()
+
+			mt := &meta.Meta{
+				OriginModel:  "claude-sonnet-4-5",
+				ActualModel:  "claude-sonnet-4-5",
+				RequestUsage: model.Usage{InputTokens: 7},
+			}
+
+			w, result, err := serveResponse(t, handler, mt, http.StatusOK, body)
+
+			require.Nil(t, err)
+			assert.NotEmpty(t, w.Body.String())
+			assert.Equal(t, int64(25), int64(result.Usage.InputTokens))
+			assert.Equal(t, int64(40), int64(result.Usage.OutputTokens))
+		})
+	}
+}
+
 // An error the upstream sends as the first event of a stream is reported in
 // the format of the client before anything is sent.
 func TestStreamHandlerReportsErrorEventToClaudeClient(t *testing.T) {

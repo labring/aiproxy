@@ -112,9 +112,8 @@ func errorTypeStatus(typ string) int {
 // response with HTTP 200: an error of the API, {"type":"error","error":{...}},
 // or the error of a gateway in front of it, {"error":{...}}. An error of the
 // API is reported with the status its type calls for, and the error of a
-// gateway as the failure of the upstream. It returns nil for the body of a
-// message and for a body that is not JSON, which the handlers report as one
-// they cannot read.
+// gateway as the failure of the upstream. It returns nil for a body that
+// carries no error and for a body that is not JSON.
 func errorInBody(respBody []byte) (int, *relaymodel.AnthropicError) {
 	e, isJSON := parseError(respBody)
 	if !isJSON {
@@ -134,6 +133,21 @@ func errorInBody(respBody []byte) (int, *relaymodel.AnthropicError) {
 	statusCode, reported := reportedError(statusCode, e.Error)
 
 	return statusCode, &reported
+}
+
+// responseError reads the error the upstream sent in the body of a response
+// with HTTP 200, which was read into response. An answer is a message, so the
+// body of any other response is read as an error: looking for the error in the
+// text of an answer costs a scan of the whole body.
+func responseError(
+	respBody []byte,
+	response *relaymodel.ClaudeResponse,
+) (int, *relaymodel.AnthropicError) {
+	if response.Type == relaymodel.ClaudeTypeMessage {
+		return 0, nil
+	}
+
+	return errorInBody(respBody)
 }
 
 // StreamEventError reports an event of a stream that the proxy could not

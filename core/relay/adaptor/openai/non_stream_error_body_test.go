@@ -256,6 +256,69 @@ func TestEmbeddingsHandlerKeepsResponseWithBusinessCode(t *testing.T) {
 	assert.EqualValues(t, 7, result.Usage.InputTokens)
 }
 
+// outputKey is the key under which the answer of a handler holds its output.
+var outputKey = map[string]string{
+	"embeddings":  "data",
+	"moderations": "results",
+	"rerank":      "results",
+}
+
+// A failure that arrives with HTTP 200 carries none of the output of an
+// answer, and is reported the same when it comes beside an empty one.
+func TestNonStreamHandlersReportErrorBesideEmptyOutput(t *testing.T) {
+	t.Parallel()
+
+	outputs := map[string]string{
+		"empty array":         `[]`,
+		"empty array in text": `[ ]`,
+		"null":                `null`,
+	}
+
+	for name, key := range outputKey {
+		h := nonStreamHandlerNamed(t, name)
+
+		for outputName, output := range outputs {
+			for errName, errorBody := range errorBodies {
+				t.Run(name+" "+outputName+" "+errName, func(t *testing.T) {
+					t.Parallel()
+
+					body := `{"` + key + `":` + output + `,` + errorBody[1:]
+
+					w, result, err := forwardNonStream(t, h, body)
+					require.NotNil(t, err)
+					assert.Equal(t, http.StatusBadGateway, err.StatusCode())
+					assert.Contains(t, string(must(err.MarshalJSON())), "rate limited")
+					assert.Empty(t, w.Body.String())
+					assert.Zero(t, result.Usage.TotalTokens)
+				})
+			}
+		}
+	}
+}
+
+// An empty output that carries no error is the answer the upstream sent.
+func TestNonStreamHandlersKeepEmptyOutputWithoutError(t *testing.T) {
+	t.Parallel()
+
+	for name, key := range outputKey {
+		h := nonStreamHandlerNamed(t, name)
+
+		bodies := map[string]string{
+			"empty array":         `{"` + key + `":[]}`,
+			"empty array in text": "{ \"" + key + "\" : [ \t] }",
+		}
+
+		for bodyName, body := range bodies {
+			t.Run(name+" "+bodyName, func(t *testing.T) {
+				t.Parallel()
+
+				_, _, err := forwardNonStream(t, h, body)
+				assert.Nil(t, err)
+			})
+		}
+	}
+}
+
 func TestTranscriptionHandlerReportsErrorBodyOnlyForJSON(t *testing.T) {
 	t.Parallel()
 

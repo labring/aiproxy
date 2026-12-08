@@ -280,7 +280,13 @@ func GeminiStreamHandler(
 			break
 		}
 
-		if statusCode, e, ok := chatStreamChunkError(data); ok {
+		// The chunk is read with the member that reports a failure.
+		var chunk chatStreamChunk
+		if err := sonic.Unmarshal(data, &chunk); err != nil {
+			continue
+		}
+
+		if statusCode, e, ok := chatStreamChunkError(data, &chunk); ok {
 			chunkErr := GeminiError(statusCode, e)
 
 			if !writed {
@@ -293,10 +299,7 @@ func GeminiStreamHandler(
 			break
 		}
 
-		var openaiResp relaymodel.ChatCompletionsStreamResponse
-		if err := sonic.Unmarshal(data, &openaiResp); err != nil {
-			continue
-		}
+		openaiResp := &chunk.ChatCompletionsStreamResponse
 
 		if openaiResp.Usage != nil {
 			usage = openaiResp.Usage.ToModelUsage()
@@ -313,7 +316,7 @@ func GeminiStreamHandler(
 		}
 
 		// Convert to Gemini stream format
-		geminiResp := streamState.ConvertOpenAIStreamToGemini(meta, &openaiResp)
+		geminiResp := streamState.ConvertOpenAIStreamToGemini(meta, openaiResp)
 		if geminiResp != nil {
 			_ = render.GeminiObjectData(c, geminiResp)
 			writed = true
