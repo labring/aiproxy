@@ -176,6 +176,15 @@ func RerankHandler(
 		)
 	}
 
+	// Some channels report a failure with HTTP 200, as an error body in the
+	// place of the results.
+	if node, nodeErr := common.GetJSONNodeNoCopy(responseBody); nodeErr == nil &&
+		!hasArray(&node, "results") {
+		if upstreamErr := upstreamErrorFromNode(&node); upstreamErr != nil {
+			return adaptor.DoResponseResult{}, upstreamErr
+		}
+	}
+
 	c.Writer.Header().Set("Content-Type", "application/json")
 	c.Writer.Header().Set("Content-Length", strconv.Itoa(len(responseBody)))
 

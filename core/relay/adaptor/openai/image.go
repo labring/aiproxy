@@ -169,15 +169,32 @@ func ImagesHandler(
 
 	log := common.GetLogger(c)
 
-	var imageResponse relaymodel.ImageResponse
-
-	err := common.UnmarshalResponse(resp, &imageResponse)
+	responseBody, err := common.GetResponseBody(resp)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	var imageResponse relaymodel.ImageResponse
+
+	err = sonic.Unmarshal(responseBody, &imageResponse)
+	if err != nil {
+		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+			err,
+			"unmarshal_response_body_failed",
+			http.StatusInternalServerError,
+		)
+	}
+
+	// Some channels report a failure with HTTP 200, as an error body in the
+	// place of the images.
+	if len(imageResponse.Data) == 0 {
+		if upstreamErr := upstreamErrorFromBytes(responseBody); upstreamErr != nil {
+			return adaptor.DoResponseResult{}, upstreamErr
+		}
 	}
 
 	usage := model.Usage{}

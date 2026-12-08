@@ -191,6 +191,14 @@ func handleSTTNonStream(
 			}, responseErr
 		}
 
+		// Some channels report a failure with HTTP 200, as an error body in the
+		// place of the transcript.
+		if textNode := node.Get("text"); textNode == nil || !textNode.Exists() {
+			if upstreamErr := upstreamErrorFromNode(&node); upstreamErr != nil {
+				return adaptor.DoResponseResult{}, upstreamErr
+			}
+		}
+
 		usageNode := node.Get("usage")
 		if usageNode != nil && usageNode.Exists() {
 			usageStr, err := usageNode.Raw()

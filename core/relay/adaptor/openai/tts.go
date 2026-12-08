@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/bytedance/sonic"
 	"github.com/bytedance/sonic/ast"
@@ -84,6 +85,32 @@ func TTSHandler(
 	usage := relaymodel.TextToSpeechUsage{
 		InputTokens: int64(meta.RequestUsage.InputTokens),
 		TotalTokens: int64(meta.RequestUsage.InputTokens),
+	}
+
+	// Speech is answered as audio. Some channels report a failure with HTTP 200
+	// as a JSON body instead; a JSON body that carries no error is forwarded.
+	if strings.Contains(resp.Header.Get("Content-Type"), "json") {
+		responseBody, err := common.GetResponseBody(resp)
+		if err != nil {
+			return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+				err,
+				"read_response_body_failed",
+				http.StatusInternalServerError,
+			)
+		}
+
+		if upstreamErr := upstreamErrorFromBytes(responseBody); upstreamErr != nil {
+			return adaptor.DoResponseResult{}, upstreamErr
+		}
+
+		c.Writer.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+		c.Writer.Header().Set("Content-Length", strconv.Itoa(len(responseBody)))
+
+		if _, err := c.Writer.Write(responseBody); err != nil {
+			log.Warnf("write response body failed: %v", err)
+		}
+
+		return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
 	}
 
 	if sseFormat {

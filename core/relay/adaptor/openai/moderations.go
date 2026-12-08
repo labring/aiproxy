@@ -75,6 +75,14 @@ func ModerationsHandler(
 		)
 	}
 
+	// Some channels report a failure with HTTP 200, as an error body in the
+	// place of the results.
+	if !hasArray(&node, "results") {
+		if upstreamErr := upstreamErrorFromNode(&node); upstreamErr != nil {
+			return adaptor.DoResponseResult{}, upstreamErr
+		}
+	}
+
 	// The response already reports the requested model, so it can be forwarded
 	// as is instead of being re-serialized.
 	newData := respBody
