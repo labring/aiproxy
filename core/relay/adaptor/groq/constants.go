@@ -49,7 +49,6 @@ var ModelList = []model.ModelConfig{
 		Owner: model.ModelOwnerMeta,
 	},
 	{
-		Model: "llama-3.2-11b-vision-preview",
 		Type:  mode.ChatCompletions,
 		Owner: model.ModelOwnerMeta,
 	},

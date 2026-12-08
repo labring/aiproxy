@@ -73,7 +73,7 @@ func (a *Adaptor) GetRequestURL(
 	_ adaptor.Store,
 	_ *gin.Context,
 ) (adaptor.RequestURL, error) {
-	u := meta.Channel.BaseURL
+	u := strings.TrimRight(meta.Channel.BaseURL, "/")
 	isAIGateWay := isAIGateWay(u)
 
 	var urlPrefix string

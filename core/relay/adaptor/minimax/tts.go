@@ -452,6 +452,21 @@ func ttsStreamHandler(
 		c.Writer.Flush()
 	}
 
+	if err := scanner.Err(); err != nil && !failed {
+		// A read failure must not end the stream as a completed one.
+		log.Error("error reading tts stream: " + err.Error())
+
+		if !written {
+			return adaptor.DoResponseResult{}, readError(meta, http.StatusBadGateway, err)
+		}
+
+		if sseFormat {
+			_ = render.OpenaiObjectData(c, readError(meta, http.StatusBadGateway, err))
+		}
+
+		failed = true
+	}
+
 	usage := relaymodel.TextToSpeechUsage{
 		InputTokens: usageCharacters,
 		TotalTokens: usageCharacters,

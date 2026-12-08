@@ -115,3 +115,22 @@ func TestGeminiHandler_ReportsUnparseableResponseInTheClientFormat(t *testing.T)
 
 	assert.Empty(t, recorder.Body.String())
 }
+
+// An error the upstream sends in the body of a response with HTTP 200 is
+// reported as one, so that the relay retries the request.
+func TestGeminiHandlerReportsErrorBody(t *testing.T) {
+	t.Parallel()
+
+	m := geminiRequest(t, &bedrockruntime.InvokeModelOutput{Body: []byte(
+		`{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`,
+	)})
+
+	ctx, recorder := geminiContext(t)
+
+	result, err := awsa.GeminiHandler(m, ctx)
+
+	require.NotNil(t, err)
+	assert.Equal(t, http.StatusTooManyRequests, err.StatusCode())
+	assert.Empty(t, recorder.Body.String())
+	assert.Zero(t, result.Usage.TotalTokens)
+}

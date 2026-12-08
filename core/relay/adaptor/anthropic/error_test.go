@@ -340,3 +340,90 @@ func TestStreamEventErrorReportsEventThatCannotBeRead(t *testing.T) {
 	assert.NotEmpty(t, reported.Error.Message)
 	assert.NotContains(t, reported.Error.Message, "status code:")
 }
+
+// An error the upstream sends as an event of a stream is reported with the
+// status its type calls for, the same status the same error would get in the
+// body of a response, to an OpenAI client and to a Gemini client.
+func TestStreamHandlerReportsErrorEventWithTheStatusOfItsType(t *testing.T) {
+	t.Parallel()
+	gin.SetMode(gin.TestMode)
+
+	cases := []struct {
+		name   string
+		event  string
+		format string
+		path   string
+		status int
+	}{
+		{
+			name:   "overloaded to openai",
+			event:  `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`,
+			format: "openai",
+			path:   "/v1/chat/completions",
+			status: http.StatusTooManyRequests,
+		},
+		{
+			name:   "api error to openai",
+			event:  `{"type":"error","error":{"type":"api_error","message":"Internal"}}`,
+			format: "openai",
+			path:   "/v1/chat/completions",
+			status: http.StatusInternalServerError,
+		},
+		{
+			name:   "invalid request to openai",
+			event:  `{"type":"error","error":{"type":"invalid_request_error","message":"bad"}}`,
+			format: "openai",
+			path:   "/v1/chat/completions",
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "overloaded to gemini",
+			event:  `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`,
+			format: "gemini",
+			path:   "/v1beta/models/m:streamGenerateContent",
+			status: http.StatusTooManyRequests,
+		},
+		{
+			name:   "api error to gemini",
+			event:  `{"type":"error","error":{"type":"api_error","message":"Internal"}}`,
+			format: "gemini",
+			path:   "/v1beta/models/m:streamGenerateContent",
+			status: http.StatusInternalServerError,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			mt := &meta.Meta{
+				Mode:        mode.Anthropic,
+				OriginModel: "claude",
+				ActualModel: "claude",
+			}
+
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path, nil)
+
+			body := "data: " + tc.event + "\n\ndata: [DONE]\n\n"
+
+			var err adaptor.Error
+
+			if tc.format == "openai" {
+				_, err = anthropic.OpenAIStreamHandler(mt, c, &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(body)),
+				})
+			} else {
+				_, err = anthropic.GeminiStreamHandler(mt, c, &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(body)),
+				})
+			}
+
+			require.NotNil(t, err)
+			assert.Equal(t, tc.status, err.StatusCode())
+		})
+	}
+}
