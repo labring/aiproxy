@@ -796,7 +796,7 @@ func ClaudeHandler(
 		for _, toolCall := range choice.Message.ToolCalls {
 			var input map[string]any
 			if toolCall.Function.Arguments != "" {
-				_ = sonic.UnmarshalString(toolCall.Function.Arguments, &input)
+				_ = utils.UnmarshalToolArguments(toolCall.Function.Arguments, &input)
 			}
 
 			claudeResponse.Content = append(claudeResponse.Content, relaymodel.ClaudeContent{
@@ -1110,7 +1110,7 @@ func responsesFunctionCallToClaudeToolUse(item relaymodel.OutputItem) relaymodel
 
 	input := map[string]any{}
 	if args := item.Arguments.String(); args != "" {
-		_ = sonic.UnmarshalString(args, &input)
+		_ = utils.UnmarshalToolArguments(args, &input)
 		if input == nil {
 			input = map[string]any{}
 		}

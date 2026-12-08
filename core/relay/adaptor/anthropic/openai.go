@@ -304,7 +304,7 @@ func openAIConvertRequest(
 		for _, toolCall := range message.ToolCalls {
 			hasToolCalls = true
 			inputParam := make(map[string]any)
-			_ = sonic.UnmarshalString(toolCall.Function.Arguments, &inputParam)
+			_ = utils.UnmarshalToolArguments(toolCall.Function.Arguments, &inputParam)
 			claudeMessage.Content = append(claudeMessage.Content, relaymodel.ClaudeContent{
 				Type:  relaymodel.ClaudeContentTypeToolUse,
 				ID:    toolCall.ID,

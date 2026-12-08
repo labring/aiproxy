@@ -509,7 +509,7 @@ func (s *GeminiStreamState) ConvertClaudeStreamToGemini(
 
 			args := make(map[string]any)
 			if argsStr != "" {
-				_ = sonic.UnmarshalString(argsStr, &args)
+				_ = utils.UnmarshalToolArguments(argsStr, &args)
 			}
 
 			candidate.Content.Parts = append(candidate.Content.Parts, &relaymodel.GeminiPart{
