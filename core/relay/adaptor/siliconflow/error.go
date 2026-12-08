@@ -3,7 +3,7 @@ package siliconflow
 import (
 	"bytes"
 	"encoding/json"
-	"io"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,41 +15,38 @@ import (
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 )
 
+// errorResponse is the body of a failed response of the upstream: the message,
+// the code and the type of the error at the top level, or the object of the
+// OpenAI API.
 type errorResponse struct {
 	Message string          `json:"message"`
 	Code    any             `json:"code"`
+	Type    string          `json:"type"`
 	Error   json.RawMessage `json:"error"`
 }
 
+// ErrorHandler reports a response of the upstream that failed, with its status
+// and the error it sends.
 func ErrorHandler(resp *http.Response) adaptor.Error {
 	defer resp.Body.Close()
 
 	responseBody, err := common.GetResponseBody(resp)
 	if err != nil {
-		return relaymodel.WrapperOpenAIErrorWithMessage(
-			err.Error(),
-			"read_response_body_failed",
-			http.StatusInternalServerError,
-		)
+		return relaymodel.NewOpenAIError(resp.StatusCode, relaymodel.OpenAIError{
+			Message: err.Error(),
+			Type:    relaymodel.ErrorTypeUpstream,
+			Code:    relaymodel.ErrorCodeBadResponse,
+		})
 	}
 
-	message, code, parseErr := parseErrorResponse(responseBody)
-	if parseErr != nil {
-		return relaymodel.WrapperOpenAIErrorWithMessage(
-			parseErr.Error(),
-			"unmarshal_response_body_failed",
-			http.StatusInternalServerError,
-		)
-	}
-
+	message, code, typ := parseErrorResponse(resp.StatusCode, responseBody)
 	statusCode, code := normalizeError(resp.StatusCode, message, code)
 
-	return relaymodel.WrapperOpenAIErrorWithMessage(
-		message,
-		code,
-		statusCode,
-		relaymodel.ErrorTypeUpstream,
-	)
+	return relaymodel.NewOpenAIError(statusCode, relaymodel.OpenAIError{
+		Message: message,
+		Code:    code,
+		Type:    typ,
+	})
 }
 
 func OpenAIVideoErrorHandler(resp *http.Response) adaptor.Error {
@@ -66,21 +63,41 @@ func OpenAIVideoErrorHandler(resp *http.Response) adaptor.Error {
 }
 
 func OpenAIVideoErrorHandlerWithBody(statusCode int, responseBody []byte) adaptor.Error {
-	message, code, parseErr := parseErrorResponse(responseBody)
-	if parseErr != nil {
-		return relaymodel.NewOpenAIVideoError(
-			http.StatusInternalServerError,
-			relaymodel.OpenAIVideoError{
-				Detail: parseErr.Error(),
-			},
-		)
-	}
+	message, code, _ := parseErrorResponse(statusCode, responseBody)
 
 	statusCode, _ = normalizeError(statusCode, message, code)
 
 	return relaymodel.NewOpenAIVideoError(statusCode, relaymodel.OpenAIVideoError{
 		Detail: message,
 	})
+}
+
+// errorInBody reports the error the upstream sends in the body of a response
+// that succeeded, and false for the body of an answer.
+func errorInBody(responseBody []byte) (adaptor.Error, bool) {
+	var probe errorResponse
+
+	if sonic.Unmarshal(bytes.TrimSpace(responseBody), &probe) != nil {
+		return nil, false
+	}
+
+	if nestedMessage, _, _ := parseNestedError(
+		probe.Error,
+	); probe.Message == "" &&
+		nestedMessage == "" {
+		return nil, false
+	}
+
+	message, code, typ := parseErrorResponse(http.StatusOK, responseBody)
+	if code == nil {
+		code = relaymodel.ErrorCodeBadResponse
+	}
+
+	return relaymodel.NewOpenAIError(http.StatusBadGateway, relaymodel.OpenAIError{
+		Message: message,
+		Code:    code,
+		Type:    typ,
+	}), true
 }
 
 func convertRequestError(meta *meta.Meta, message string) adaptor.Error {
@@ -125,64 +142,80 @@ func isUnauthorizedMessage(message string) bool {
 		strings.Contains(lowerMessage, "unauthorized")
 }
 
-func parseErrorResponse(body []byte) (string, any, error) {
+// parseErrorResponse reads the error in the body of a response of the upstream
+// that answered with the status code. The upstream names the message and the
+// code of the error at the top level of the body, or in the object of the
+// OpenAI API. A body that names no error, such as the page of a gateway, is
+// the message of the failure.
+func parseErrorResponse(statusCode int, body []byte) (string, any, string) {
 	body = bytes.TrimSpace(body)
-	if len(body) == 0 {
-		return "", nil, io.EOF
-	}
+
+	var (
+		message, typ string
+		code         any
+	)
 
 	var er errorResponse
+
 	if err := sonic.Unmarshal(body, &er); err == nil {
-		if nestedMessage, nestedCode := parseNestedError(er.Error); nestedMessage != "" {
-			if er.Message == "" {
-				er.Message = nestedMessage
-			}
+		nestedMessage, nestedCode, nestedType := parseNestedError(er.Error)
 
-			if er.Code == nil {
-				er.Code = nestedCode
-			}
+		message = firstNonEmptyString(er.Message, nestedMessage)
+
+		code = er.Code
+		if code == nil {
+			code = nestedCode
 		}
 
-		if er.Message != "" {
-			return er.Message, normalizeErrorCode(er.Code), nil
+		typ = firstNonEmptyString(er.Type, nestedType)
+	} else {
+		var stringMessage string
+		if err := sonic.Unmarshal(body, &stringMessage); err == nil {
+			message = stringMessage
+		} else {
+			message = string(body)
 		}
 	}
 
-	var stringMessage string
-	if err := sonic.Unmarshal(body, &stringMessage); err == nil && stringMessage != "" {
-		return stringMessage, nil, nil
+	if message == "" {
+		message = fmt.Sprintf("bad response status code %d", statusCode)
 	}
 
-	return string(body), nil, nil
+	if typ == "" {
+		typ = relaymodel.ErrorTypeUpstream
+	}
+
+	return message, normalizeErrorCode(code), typ
 }
 
-func parseNestedError(raw json.RawMessage) (string, any) {
+func parseNestedError(raw json.RawMessage) (string, any, string) {
 	if len(raw) == 0 {
-		return "", nil
+		return "", nil, ""
 	}
 
 	var message string
 	if err := sonic.Unmarshal([]byte(raw), &message); err == nil {
-		return message, nil
+		return message, nil, ""
 	}
 
 	var nested struct {
 		Message string `json:"message"`
 		Code    any    `json:"code"`
+		Type    string `json:"type"`
 		Error   string `json:"error"`
 	}
 
 	if err := sonic.Unmarshal([]byte(raw), &nested); err == nil {
 		if nested.Message != "" {
-			return nested.Message, nested.Code
+			return nested.Message, nested.Code, nested.Type
 		}
 
 		if nested.Error != "" {
-			return nested.Error, nested.Code
+			return nested.Error, nested.Code, nested.Type
 		}
 	}
 
-	return "", nil
+	return "", nil, ""
 }
 
 func normalizeErrorCode(code any) any {

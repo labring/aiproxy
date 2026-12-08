@@ -21,6 +21,12 @@ type RerankResponse struct {
 	Usage     *RerankUsage `json:"usage"`
 	RequestID string       `json:"request_id"`
 	Output    RerankOutput `json:"output"`
+
+	// The error the upstream sends in the body of a response with HTTP 200: the
+	// code and the message of the error, or the object of the OpenAI API.
+	Error   *relaymodel.OpenAIError `json:"error"`
+	Code    string                  `json:"code"`
+	Message string                  `json:"message"`
 }
 type RerankOutput struct {
 	Results []*relaymodel.RerankResult `json:"results"`
@@ -315,6 +321,25 @@ func RerankHandler(
 			err,
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
+		)
+	}
+
+	// An error the upstream sends with HTTP 200 is reported as one, so that the
+	// relay retries the request.
+	switch {
+	case rerankResponse.Error != nil && rerankResponse.Error.Message != "":
+		return adaptor.DoResponseResult{}, relaymodel.NewOpenAIError(
+			http.StatusBadGateway,
+			*rerankResponse.Error,
+		)
+	case rerankResponse.Message != "" || rerankResponse.Code != "":
+		return adaptor.DoResponseResult{}, relaymodel.NewOpenAIError(
+			http.StatusBadGateway,
+			relaymodel.OpenAIError{
+				Message: firstNonEmpty(rerankResponse.Message, rerankResponse.Code),
+				Type:    relaymodel.ErrorTypeUpstream,
+				Code:    firstNonEmpty(rerankResponse.Code, relaymodel.ErrorCodeBadResponse),
+			},
 		)
 	}
 
