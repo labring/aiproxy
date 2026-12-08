@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/bytedance/sonic"
+	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/relay/adaptor"
@@ -15,6 +16,39 @@ import (
 type EmbeddingsResponse struct {
 	*Error
 	Usage relaymodel.ChatUsage `json:"usage"`
+}
+
+// errorOfNode reports the business error the body of a response carries at
+// its top level, in the fields of Error.
+func errorOfNode(node *ast.Node) *Error {
+	errorCode, err := node.Get("error_code").Int64()
+	if err != nil || errorCode == 0 {
+		return nil
+	}
+
+	errorMsg, _ := node.Get("error_msg").String()
+
+	return &Error{
+		ErrorMsg:  errorMsg,
+		ErrorCode: int(errorCode),
+	}
+}
+
+// usageOfNode reads the usage member the way the struct of the response does.
+func usageOfNode(node *ast.Node) (relaymodel.ChatUsage, error) {
+	var usage relaymodel.ChatUsage
+
+	usageNode := node.Get("usage")
+	if usageNode == nil || usageNode.TypeSafe() == ast.V_NULL {
+		return usage, nil
+	}
+
+	usageRaw, err := usageNode.Raw()
+	if err != nil {
+		return usage, err
+	}
+
+	return usage, sonic.UnmarshalString(usageRaw, &usage)
 }
 
 func EmbeddingsHandler(
@@ -35,9 +69,9 @@ func EmbeddingsHandler(
 		)
 	}
 
-	var baiduResponse EmbeddingsResponse
-
-	err = sonic.Unmarshal(body, &baiduResponse)
+	// One validated parse serves the error check, the usage and the rewrite:
+	// the members the body keeps are re-serialized as they were received.
+	node, err := common.GetValidatedJSONNode(body)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
 			err.Error(),
@@ -46,42 +80,31 @@ func EmbeddingsHandler(
 		)
 	}
 
-	if baiduResponse.Error != nil && baiduResponse.ErrorCode != 0 {
-		responseErr := ErrorHandler(baiduResponse.Error)
-		return adaptor.DoResponseResult{
-			Usage: baiduResponse.Usage.ToModelUsage(),
-		}, responseErr
+	if baiduError := errorOfNode(&node); baiduError != nil {
+		return adaptor.DoResponseResult{}, ErrorHandler(baiduError)
 	}
 
-	respMap := make(map[string]any)
-
-	err = sonic.Unmarshal(body, &respMap)
+	usage, err := usageOfNode(&node)
 	if err != nil {
-		responseErr := relaymodel.WrapperOpenAIErrorWithMessage(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
 			err.Error(),
 			nil,
 			http.StatusInternalServerError,
 		)
-
-		return adaptor.DoResponseResult{
-			Usage: baiduResponse.Usage.ToModelUsage(),
-		}, responseErr
 	}
 
-	respMap["model"] = meta.OriginModel
-	respMap["object"] = "list"
+	_, _ = node.Set("model", ast.NewString(meta.OriginModel))
+	_, _ = node.Set("object", ast.NewString("list"))
 
-	data, err := sonic.Marshal(respMap)
+	data, err := node.MarshalJSON()
 	if err != nil {
-		responseErr := relaymodel.WrapperOpenAIErrorWithMessage(
+		return adaptor.DoResponseResult{
+			Usage: usage.ToModelUsage(),
+		}, relaymodel.WrapperOpenAIErrorWithMessage(
 			err.Error(),
 			nil,
 			http.StatusInternalServerError,
 		)
-
-		return adaptor.DoResponseResult{
-			Usage: baiduResponse.Usage.ToModelUsage(),
-		}, responseErr
 	}
 
 	c.Writer.Header().Set("Content-Type", "application/json")
@@ -92,5 +115,5 @@ func EmbeddingsHandler(
 		log.Warnf("write response body failed: %v", err)
 	}
 
-	return adaptor.DoResponseResult{Usage: baiduResponse.Usage.ToModelUsage()}, nil
+	return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
 }
