@@ -294,6 +294,7 @@ func GeminiStreamHandler(
 	outputText := strings.Builder{}
 	upstreamID := ""
 	writed := false
+	finished := false
 
 	streamState := NewGeminiStreamState()
 
@@ -342,6 +343,12 @@ func GeminiStreamHandler(
 			_ = render.GeminiObjectData(c, geminiResp)
 			writed = true
 
+			for _, candidate := range geminiResp.Candidates {
+				if candidate.FinishReason != "" {
+					finished = true
+				}
+			}
+
 			if geminiResp.UsageMetadata != nil {
 				usage = geminiResp.UsageMetadata.ToModelUsage()
 			}
@@ -359,8 +366,24 @@ func GeminiStreamHandler(
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
+	// A read failure must not be reported to the client as a completed stream.
+	if err := scanner.Err(); err != nil && !finished {
 		log.Error("error reading stream: " + err.Error())
+
+		readErr := relaymodel.WrapperError(
+			meta.Mode,
+			http.StatusBadGateway,
+			err,
+			relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+		)
+		// before any output, return the error so the relay can retry
+		if !writed {
+			return adaptor.DoResponseResult{}, readErr
+		}
+
+		// the upstream failed mid-stream: pass the error on instead of ending
+		// the stream as a success
+		_ = render.GeminiObjectData(c, readErr)
 	}
 
 	usage = openai.CompleteStreamUsage(

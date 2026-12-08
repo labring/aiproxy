@@ -417,6 +417,7 @@ func StreamHandler(
 	var (
 		usage      *relaymodel.ChatUsage
 		writed     bool
+		finished   bool
 		upstreamID string
 	)
 
@@ -431,6 +432,12 @@ func StreamHandler(
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
 			break
+		}
+
+		// message_stop ends the message: a read failure after it leaves the
+		// answer complete.
+		if len(data) < 64 && bytes.Contains(data, []byte("message_stop")) {
+			finished = true
 		}
 
 		// The conversion only feeds the usage, the upstream ID and, for as long
@@ -452,25 +459,14 @@ func StreamHandler(
 			if writed {
 				log.Errorf("response error: %+v", err)
 			} else {
-				if usage == nil {
-					usage = &relaymodel.ChatUsage{}
-				}
-
-				if response != nil && response.Usage != nil {
-					usage = response.Usage
-				} else if usage.PromptTokens == 0 || usage.TotalTokens == 0 {
-					complateTokens := openai.CountTokenText(
+				return adaptor.DoResponseResult{
+					Usage: failedStreamUsage(
+						usage,
+						response,
 						responseText.String(),
-						m.OriginModel,
-					)
-					usage = &relaymodel.ChatUsage{
-						PromptTokens:     int64(m.RequestUsage.InputTokens),
-						CompletionTokens: complateTokens,
-						TotalTokens:      int64(m.RequestUsage.InputTokens) + complateTokens,
-					}
-				}
-
-				return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, err
+						m,
+					).ToModelUsage(),
+				}, err
 			}
 		}
 
@@ -505,8 +501,24 @@ func StreamHandler(
 		writed = true
 	}
 
-	if err := scanner.Err(); err != nil {
+	// A read failure must not be reported to the client as a completed stream.
+	if err := scanner.Err(); err != nil && !finished {
 		log.Error("error reading stream: " + err.Error())
+
+		readErr := relaymodel.WrapperError(
+			m.Mode,
+			http.StatusBadGateway,
+			err,
+			relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+		)
+		// before any output, return the error so the relay can retry
+		if !writed {
+			return adaptor.DoResponseResult{}, readErr
+		}
+
+		// the upstream failed mid-stream: pass the error on instead of ending
+		// the stream as a success
+		_ = render.ClaudeEventObjectData(c, "error", readErr)
 	}
 
 	if usage == nil || usage.PromptTokens == 0 || usage.TotalTokens == 0 {
@@ -525,6 +537,33 @@ func StreamHandler(
 		Usage:      usage.ToModelUsage(),
 		UpstreamID: upstreamID,
 	}, nil
+}
+
+// failedStreamUsage returns the usage of a stream that failed before any
+// output: the usage the upstream reported, or else the request and the output
+// received so far.
+func failedStreamUsage(
+	usage *relaymodel.ChatUsage,
+	response *relaymodel.ChatCompletionsStreamResponse,
+	responseText string,
+	m *meta.Meta,
+) *relaymodel.ChatUsage {
+	if usage == nil {
+		usage = &relaymodel.ChatUsage{}
+	}
+
+	if response != nil && response.Usage != nil {
+		usage = response.Usage
+	} else if usage.PromptTokens == 0 || usage.TotalTokens == 0 {
+		complateTokens := openai.CountTokenText(responseText, m.OriginModel)
+		usage = &relaymodel.ChatUsage{
+			PromptTokens:     int64(m.RequestUsage.InputTokens),
+			CompletionTokens: complateTokens,
+			TotalTokens:      int64(m.RequestUsage.InputTokens) + complateTokens,
+		}
+	}
+
+	return usage
 }
 
 // rewriteMessageModel replaces the model of a message_start event with the
