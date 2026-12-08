@@ -1056,15 +1056,13 @@ func ConvertResponsesToClaudeResponse(
 		// Handle different output types
 		switch outputItem.Type {
 		case "reasoning":
-			// Convert reasoning to thinking content
-			for _, content := range outputItem.Content {
-				if (content.Type == relaymodel.ClaudeContentTypeText || content.Type == "output_text") &&
-					content.Text != "" {
-					claudeResp.Content = append(claudeResp.Content, relaymodel.ClaudeContent{
-						Type:     relaymodel.ClaudeContentTypeThinking,
-						Thinking: content.Text,
-					})
-				}
+			// Convert the reasoning to thinking content: its reasoning text,
+			// or else its summary
+			for _, text := range reasoningThinking(outputItem) {
+				claudeResp.Content = append(claudeResp.Content, relaymodel.ClaudeContent{
+					Type:     relaymodel.ClaudeContentTypeThinking,
+					Thinking: text,
+				})
 			}
 		case relaymodel.InputItemTypeFunctionCall:
 			claudeResp.Content = append(
@@ -1121,6 +1119,27 @@ func ConvertResponsesToClaudeResponse(
 		UpstreamID: responsesResp.ID,
 		AsyncUsage: responseNeedsAsyncUsage(&responsesResp),
 	}, nil
+}
+
+// reasoningThinking returns the reasoning of a reasoning item of the Responses
+// API: the texts of its reasoning content, or else the texts of its summary.
+func reasoningThinking(item relaymodel.OutputItem) []string {
+	var texts []string
+
+	for _, content := range item.Content {
+		switch content.Type {
+		case relaymodel.ClaudeContentTypeText, "output_text", "reasoning_text":
+			if content.Text != "" {
+				texts = append(texts, content.Text)
+			}
+		}
+	}
+
+	if len(texts) > 0 {
+		return texts
+	}
+
+	return reasoningSummaryText(item.Summary)
 }
 
 // responsesFunctionCallToClaudeToolUse converts a Responses function_call output item to a Claude tool_use block.
@@ -1276,7 +1295,7 @@ func ConvertResponsesToClaudeStreamResponse(
 			state.handleOutputItemAdded(&event)
 		case relaymodel.EventContentPartAdded:
 			state.handleContentPartAdded(&event)
-		case relaymodel.EventReasoningTextDelta:
+		case relaymodel.EventReasoningTextDelta, relaymodel.EventReasoningSummaryTextDelta:
 			state.handleReasoningTextDelta(&event)
 		case relaymodel.EventOutputTextDelta, relaymodel.EventRefusalDelta:
 			state.handleOutputTextDelta(&event)
@@ -1323,6 +1342,7 @@ func claudeResponseStreamEventWrites(eventType string) bool {
 	case relaymodel.EventOutputItemAdded,
 		relaymodel.EventContentPartAdded,
 		relaymodel.EventReasoningTextDelta,
+		relaymodel.EventReasoningSummaryTextDelta,
 		relaymodel.EventOutputTextDelta,
 		relaymodel.EventRefusalDelta,
 		relaymodel.EventFunctionCallArgumentsDelta,
@@ -1479,7 +1499,8 @@ func (s *claudeStreamState) handleContentPartAdded(event *relaymodel.ResponseStr
 	})
 }
 
-// handleReasoningTextDelta handles response.reasoning_text.delta event for Claude
+// handleReasoningTextDelta handles response.reasoning_text.delta and
+// response.reasoning_summary_text.delta events for Claude
 func (s *claudeStreamState) handleReasoningTextDelta(event *relaymodel.ResponseStreamEvent) {
 	if event.Delta == "" || !s.sentMessageStart {
 		return

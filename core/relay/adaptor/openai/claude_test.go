@@ -943,6 +943,60 @@ func TestConvertResponsesToClaudeResponseFunctionCall(t *testing.T) {
 	assert.Equal(t, "tool_use", resp.StopReason)
 }
 
+func TestConvertResponsesToClaudeResponseReasoning(t *testing.T) {
+	tests := []struct {
+		name     string
+		item     string
+		thinking []string
+	}{
+		{
+			// the way the API reports the reasoning of most of its models
+			name:     "summary",
+			item:     `{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"The user greets."}]}`,
+			thinking: []string{"The user greets."},
+		},
+		{
+			name:     "reasoning text",
+			item:     `{"id":"rs_1","type":"reasoning","content":[{"type":"reasoning_text","text":"Raw reasoning."}]}`,
+			thinking: []string{"Raw reasoning."},
+		},
+		{
+			// the reasoning text is the reasoning itself, the summary only tells of it
+			name:     "reasoning text before the summary",
+			item:     `{"id":"rs_1","type":"reasoning","content":[{"type":"reasoning_text","text":"Raw reasoning."}],"summary":[{"type":"summary_text","text":"Summary."}]}`,
+			thinking: []string{"Raw reasoning."},
+		},
+		{
+			name:     "no summary and no reasoning text",
+			item:     `{"id":"rs_1","type":"reasoning","summary":[]}`,
+			thinking: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := runResponsesToClaude(
+				t,
+				`{"id":"resp_1","object":"response","status":"completed","model":"gpt-5","output":[`+tt.item+`]}`,
+			)
+
+			var resp relaymodel.ClaudeResponse
+
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+
+			var thinking []string
+
+			for _, content := range resp.Content {
+				if content.Type == relaymodel.ClaudeContentTypeThinking {
+					thinking = append(thinking, content.Thinking)
+				}
+			}
+
+			assert.Equal(t, tt.thinking, thinking)
+		})
+	}
+}
+
 func TestConvertResponsesToClaudeResponseIncompleteStopReason(t *testing.T) {
 	// A truncated response containing a function_call still reports max_tokens:
 	// a cut-off tool call must not look like a complete, executable invocation.

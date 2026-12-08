@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
 	"github.com/labring/aiproxy/core/relay/meta"
+	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -124,6 +125,24 @@ func TestConvertResponsesToClaudeStreamResponseKeepsBlocksValid(t *testing.T) {
 			`,"output_index":0,"item":{"id":"rs_1","type":"reasoning","status":"completed","summary":[]}`,
 		)
 
+		// the way the API reports the reasoning of most of its models
+		summaryAdded = responseEvent(
+			"response.output_item.added",
+			`,"output_index":0,"item":{"id":"rs_2","type":"reasoning","status":"in_progress","summary":[]}`,
+		)
+		summaryPart = responseEvent(
+			"response.reasoning_summary_part.added",
+			`,"item_id":"rs_2","output_index":0,"summary_index":0,"part":{"type":"summary_text","text":""}`,
+		)
+		summary = responseEvent(
+			"response.reasoning_summary_text.delta",
+			`,"item_id":"rs_2","output_index":0,"summary_index":0,"delta":"The user greets"`,
+		)
+		summaryDone = responseEvent(
+			"response.output_item.done",
+			`,"output_index":0,"item":{"id":"rs_2","type":"reasoning","status":"completed","summary":[{"type":"summary_text","text":"The user greets"}]}`,
+		)
+
 		searchAdded = responseEvent(
 			"response.output_item.added",
 			`,"output_index":0,"item":{"id":"ws_1","type":"web_search_call","status":"in_progress"}`,
@@ -147,6 +166,8 @@ func TestConvertResponsesToClaudeStreamResponseKeepsBlocksValid(t *testing.T) {
 		name   string
 		stream string
 		want   string
+		// thinking is the text the thinking blocks carry.
+		thinking string
 	}{
 		{
 			name:   "message",
@@ -171,6 +192,7 @@ func TestConvertResponsesToClaudeStreamResponseKeepsBlocksValid(t *testing.T) {
 				messageDone + completed,
 			want: "message_start start(0,thinking) delta(0,thinking_delta) stop(0) " +
 				"start(1,text) delta(1,text_delta) stop(1) message_delta message_stop",
+			thinking: "Let me think",
 		},
 		{
 			// a block stays open for as long as the output item does
@@ -188,6 +210,23 @@ func TestConvertResponsesToClaudeStreamResponseKeepsBlocksValid(t *testing.T) {
 			stream: created + reasoningAdded + thinking + messageAdded + partAdded + hello + completed,
 			want: "message_start start(0,thinking) delta(0,thinking_delta) stop(0) " +
 				"start(1,text) delta(1,text_delta) stop(1) message_delta message_stop",
+			thinking: "Let me think",
+		},
+		{
+			name: "reasoning summary then text",
+			stream: created + summaryAdded + summaryPart + summary + summaryDone + messageAdded + partAdded +
+				hello + messageDone + completed,
+			want: "message_start start(0,thinking) delta(0,thinking_delta) stop(0) " +
+				"start(1,text) delta(1,text_delta) stop(1) message_delta message_stop",
+			thinking: "The user greets",
+		},
+		{
+			// the summary is the first output, so it starts the message
+			name:   "reasoning summary delta without the events that introduce it",
+			stream: created + summary + summaryDone + messageAdded + partAdded + hello + messageDone + completed,
+			want: "message_start start(0,thinking) delta(0,thinking_delta) stop(0) " +
+				"start(1,text) delta(1,text_delta) stop(1) message_delta message_stop",
+			thinking: "The user greets",
 		},
 		{
 			name: "function call then text",
@@ -221,7 +260,29 @@ func TestConvertResponsesToClaudeStreamResponseKeepsBlocksValid(t *testing.T) {
 				},
 			)
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, claudeStreamTrace(t, recorder.Body.String()))
+
+			body := recorder.Body.String()
+			assert.Equal(t, tt.want, claudeStreamTrace(t, body))
+
+			var thinking strings.Builder
+
+			for line := range strings.SplitSeq(body, "\n") {
+				data, ok := strings.CutPrefix(line, "data: ")
+				if !ok {
+					continue
+				}
+
+				var event relaymodel.ClaudeStreamResponse
+
+				require.NoError(t, json.Unmarshal([]byte(data), &event))
+
+				if event.Delta != nil &&
+					event.Delta.Type == relaymodel.ClaudeDeltaTypeThinkingDelta {
+					thinking.WriteString(event.Delta.Thinking)
+				}
+			}
+
+			assert.Equal(t, tt.thinking, thinking.String())
 		})
 	}
 }
