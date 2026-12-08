@@ -698,11 +698,24 @@ func Handler(
 	log := common.GetLogger(c)
 
 	// Set model to OriginModel in response body, unless the upstream already
-	// reports it and the body can be forwarded as is.
+	// reports it and the body can be forwarded as is. The member is located
+	// first: the body is parsed for editing only when the model differs.
+	modelNode, nodeErr := common.GetJSONNodeNoCopy(respBody, "model")
+	if nodeErr == nil && modelIs(&modelNode, meta.OriginModel) {
+		c.Writer.Header().Set("Content-Type", "application/json")
+		c.Writer.Header().Set("Content-Length", strconv.Itoa(len(respBody)))
+		_, _ = c.Writer.Write(respBody)
+
+		return adaptor.DoResponseResult{
+			Usage:      usage,
+			UpstreamID: upstreamID,
+		}, nil
+	}
+
 	node, err := common.GetJSONNodeNoCopy(respBody)
 	if err != nil {
 		log.Error("error unmarshalling stream response: " + err.Error())
-	} else if !modelIs(node.Get("model"), meta.OriginModel) {
+	} else {
 		_, err = node.Set("model", ast.NewString(meta.OriginModel))
 		if err != nil {
 			log.Error("error set response model: " + err.Error())

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic"
+	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/common/conv"
@@ -317,16 +318,18 @@ func buildGenerationConfig(
 	req *relaymodel.GeneralOpenAIRequest,
 	textRequest *relaymodel.GeneralOpenAIRequest,
 ) *relaymodel.GeminiChatGenerationConfig {
-	// First unmarshal generationConfig from request body if present
-	var reqWithConfig struct {
-		GenerationConfig *relaymodel.GeminiChatGenerationConfig `json:"generationConfig,omitempty"`
-	}
-
-	_ = common.UnmarshalRequestReusable(httpReq, &reqWithConfig)
-
+	// Only generationConfig is read here, and it is located instead of
+	// decoded: the body of the request was already decoded once for the
+	// request itself.
 	var config relaymodel.GeminiChatGenerationConfig
-	if reqWithConfig.GenerationConfig != nil {
-		config = *reqWithConfig.GenerationConfig
+
+	if requestBody, bodyErr := common.GetRequestBodyReusable(httpReq); bodyErr == nil {
+		if member, memberErr := sonic.Get(requestBody, "generationConfig"); memberErr == nil &&
+			member.TypeSafe() == ast.V_OBJECT {
+			if raw, rawErr := member.Raw(); rawErr == nil {
+				_ = sonic.UnmarshalString(raw, &config)
+			}
+		}
 	}
 
 	// Override with OpenAI-style parameters if provided. Gemini 3 and later
