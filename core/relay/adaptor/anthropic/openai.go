@@ -543,9 +543,12 @@ func Response2OpenAI(
 		return nil, OpenAIError(statusCode, *e)
 	}
 
+	// A message can carry several text and thinking blocks, around tool calls
+	// and built-in tool results: they are answered as one text, the way the
+	// stream of the same message reads when its deltas are concatenated.
 	var (
-		content   string
-		thinking  string
+		content   strings.Builder
+		thinking  strings.Builder
 		signature string
 	)
 
@@ -553,9 +556,9 @@ func Response2OpenAI(
 	for _, v := range claudeResponse.Content {
 		switch v.Type {
 		case relaymodel.ClaudeContentTypeText:
-			content = v.Text
+			content.WriteString(v.Text)
 		case relaymodel.ClaudeContentTypeThinking:
-			thinking = v.Thinking
+			thinking.WriteString(v.Thinking)
 			signature = v.Signature
 		case relaymodel.ClaudeContentTypeToolUse:
 			args, _ := sonic.MarshalString(v.Input)
@@ -578,8 +581,8 @@ func Response2OpenAI(
 		Index: 0,
 		Message: relaymodel.Message{
 			Role:             relaymodel.RoleAssistant,
-			Content:          content,
-			ReasoningContent: thinking,
+			Content:          content.String(),
+			ReasoningContent: thinking.String(),
 			Signature:        signature,
 			Name:             nil,
 			ToolCalls:        tools,
