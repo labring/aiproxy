@@ -67,7 +67,10 @@ func TestStreamHandlerForwardsReadErrorAfterOutput(t *testing.T) {
 }
 
 func TestStreamHandlerIgnoresReadErrorAfterFinalChunk(t *testing.T) {
-	recorder, err := runBrokenStream(t, `{"event_type":"stream-end","response":{"finish_reason":"COMPLETE"}}`+"\n")
+	recorder, err := runBrokenStream(
+		t,
+		`{"event_type":"stream-end","response":{"finish_reason":"COMPLETE"}}`+"\n",
+	)
 
 	require.Nil(t, err)
 
