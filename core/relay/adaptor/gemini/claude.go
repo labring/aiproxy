@@ -109,7 +109,7 @@ func ClaudeHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHandler(resp)
+		return adaptor.DoResponseResult{}, ClaudeErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -123,6 +123,14 @@ func ClaudeHandler(
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	// An error the upstream sends with HTTP 200 is reported as one, so that the
+	// relay retries the request.
+	if geminiResponse.Error != nil {
+		statusCode, e := errorWithoutStatus(*geminiResponse.Error)
+
+		return adaptor.DoResponseResult{}, ClaudeError(statusCode, e)
 	}
 
 	// Convert Gemini response to Claude response
@@ -162,7 +170,7 @@ func ClaudeStreamHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHandler(resp)
+		return adaptor.DoResponseResult{}, ClaudeErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -231,7 +239,8 @@ func ClaudeStreamHandler(
 		}
 
 		if geminiResponse.Error != nil {
-			streamErr := streamError(meta, geminiResponse.Error)
+			statusCode, e := errorWithoutStatus(*geminiResponse.Error)
+			streamErr := ClaudeError(statusCode, e)
 			// before any output, return the error so the relay can retry
 			if !sentMessageStart {
 				return adaptor.DoResponseResult{}, streamErr

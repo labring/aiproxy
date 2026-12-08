@@ -124,13 +124,13 @@ func decodeField(t *testing.T, object, name string, v any) error {
 	return sonic.Unmarshal(fields[name], v)
 }
 
-// A response without output, such as an error an upstream sends with HTTP
-// 200, is not billed.
+// A response without output, such as the rejection of a prompt the upstream
+// sends with HTTP 200, is not billed. An error the upstream sends with HTTP
+// 200 is reported as one instead, see error_test.go.
 func TestNonStreamHandlersLeaveResponseWithoutOutputUnbilled(t *testing.T) {
 	t.Parallel()
 
 	for name, body := range map[string]string{
-		"error body":     `{"error": {"code": 400, "message": "bad", "status": "INVALID_ARGUMENT"}}`,
 		"no candidates":  `{"candidates": []}`,
 		"empty object":   `{}`,
 		"blocked prompt": `{"promptFeedback": {"blockReason": "SAFETY"}}`,
