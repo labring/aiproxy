@@ -153,3 +153,53 @@ func TestResponsesStreamHandlersEndStreamWithoutResponse(t *testing.T) {
 		})
 	}
 }
+
+// streamsWithoutType holds the data events of a stream that name no type.
+var streamsWithoutType = []streamBody{
+	{name: "object without type", body: "data: {\"delta\":\"x\"}\n\n"},
+	{name: "empty object", body: "data: {}\n\n"},
+	{name: "null type", body: "data: {\"type\":null,\"x\":1}\n\n"},
+	{name: "not JSON", body: "data: ping\n\n"},
+}
+
+func TestResponsesStreamHandlerLeavesOutEventWithoutType(t *testing.T) {
+	// The handler of a Responses API stream forwards the events as it receives
+	// them, with the event name taken from their type.
+	native := responsesStreamHandlers[0]
+
+	for _, tc := range streamsWithoutType {
+		t.Run(tc.name, func(t *testing.T) {
+			// Writing the event as it is would fail and end the stream: it is
+			// left out, and the events after it still reach the client.
+			w, _, err := runResponsesStream(
+				t,
+				native.handler,
+				native.mode,
+				native.path,
+				responsesStreamPartial+tc.body+responsesStreamCompletedEvent,
+				nil,
+				0,
+			)
+			require.Nil(t, err)
+
+			body := w.Body.String()
+
+			assert.Equal(t, 4, strings.Count(body, "event: "))
+			assert.Contains(t, body, "event: response.completed")
+
+			// A stream made of such events alone is a stream without event.
+			w, _, err = runResponsesStream(
+				t,
+				native.handler,
+				native.mode,
+				native.path,
+				tc.body+tc.body,
+				nil,
+				0,
+			)
+			require.NotNil(t, err)
+			assert.Equal(t, http.StatusBadGateway, err.StatusCode())
+			assert.Empty(t, w.Body.String())
+		})
+	}
+}

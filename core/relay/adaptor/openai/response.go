@@ -447,8 +447,7 @@ readLoop:
 			break
 		}
 
-		if item.parseErr != nil {
-			log.Error("error unmarshalling response stream: " + item.parseErr.Error())
+		if responseStreamEventLeftOut(item, log) {
 			continue
 		}
 
@@ -563,6 +562,23 @@ type responseStreamEventItem struct {
 	event    relaymodel.ResponseStreamEvent
 	parseErr error
 	scanErr  error
+}
+
+// responseStreamEventLeftOut reports an event of a Responses API stream that
+// cannot be forwarded: one that failed to parse, or one without a type.
+// An event without a type has no meaning for a client, and writing it as it is
+// would fail and end the stream.
+func responseStreamEventLeftOut(item responseStreamEventItem, log *logrus.Entry) bool {
+	switch {
+	case item.parseErr != nil:
+		log.Error("error unmarshalling response stream: " + item.parseErr.Error())
+	case item.event.Type == "":
+		log.Error("response stream event without a type is left out")
+	default:
+		return false
+	}
+
+	return true
 }
 
 func scanResponseStreamEvents(
