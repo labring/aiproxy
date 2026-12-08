@@ -421,7 +421,7 @@ func multipartVideoImageDataURL(
 	}
 
 	if len(fileHeaders) > 1 {
-		return "", convertRequestError(meta, "video image supports at most 1 file")
+		return "", relayutils.ConvertRequestError(meta, "video image supports at most 1 file")
 	}
 
 	return multipartImageDataURL(meta, fileHeaders[0])
@@ -440,7 +440,7 @@ func multipartImageDataURL(meta *meta.Meta, fileHeader *multipart.FileHeader) (s
 	}
 
 	if int64(len(data)) > config.MaxImageSize {
-		return "", convertRequestError(
+		return "", relayutils.ConvertRequestError(
 			meta,
 			fmt.Sprintf("image too large: max: %d", config.MaxImageSize),
 		)
@@ -460,7 +460,7 @@ func multipartImageDataURL(meta *meta.Meta, fileHeader *multipart.FileHeader) (s
 	}
 
 	if !image.IsImageURL(contentType) {
-		return "", convertRequestError(meta, "image file is not an image")
+		return "", relayutils.ConvertRequestError(meta, "image file is not an image")
 	}
 
 	contentType = image.TrimImageContentType(contentType)

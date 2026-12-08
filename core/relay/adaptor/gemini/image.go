@@ -48,7 +48,7 @@ func ConvertImageRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertRes
 	}
 
 	if imageRequest.Prompt == "" {
-		return adaptor.ConvertResult{}, convertRequestError(meta, "prompt is required")
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, "prompt is required")
 	}
 
 	geminiRequest := relaymodel.GeminiChatRequest{
@@ -82,7 +82,7 @@ func ConvertImageEditRequest(meta *meta.Meta, req *http.Request) (adaptor.Conver
 
 	prompt := strings.TrimSpace(req.PostFormValue("prompt"))
 	if prompt == "" {
-		return adaptor.ConvertResult{}, convertRequestError(meta, "prompt is required")
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, "prompt is required")
 	}
 
 	if meta != nil {
@@ -165,7 +165,7 @@ func geminiImageEditParts(
 	disableAutoImageURLToBase64 bool,
 ) ([]*relaymodel.GeminiPart, error) {
 	if form == nil {
-		return nil, convertRequestError(meta, "image is required")
+		return nil, utils.ConvertRequestError(meta, "image is required")
 	}
 
 	parts := []*relaymodel.GeminiPart{}
@@ -189,7 +189,7 @@ func geminiImageEditParts(
 	parts = append(parts, fileParts...)
 
 	if len(parts) == 0 {
-		return nil, convertRequestError(meta, "image is required")
+		return nil, utils.ConvertRequestError(meta, "image is required")
 	}
 
 	return parts, nil
@@ -261,7 +261,7 @@ func geminiImagePartFromString(
 		}, nil
 	}
 
-	return nil, convertRequestError(meta, "unsupported image value: "+value)
+	return nil, utils.ConvertRequestError(meta, "unsupported image value: "+value)
 }
 
 func geminiImagePartsFromFiles(
@@ -302,7 +302,7 @@ func geminiImagePartFromFile(
 	}
 
 	if int64(len(data)) > config.MaxImageSize {
-		return nil, convertRequestError(
+		return nil, utils.ConvertRequestError(
 			meta,
 			fmt.Sprintf("image too large: max: %d", config.MaxImageSize),
 		)
@@ -322,7 +322,7 @@ func geminiImagePartFromFile(
 	}
 
 	if !strings.HasPrefix(mimeType, "image/") {
-		return nil, convertRequestError(
+		return nil, utils.ConvertRequestError(
 			meta,
 			"unsupported image content type: "+mimeType,
 		)

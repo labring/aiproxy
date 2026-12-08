@@ -82,7 +82,7 @@ func (a *Adaptor) ConvertRequest(
 ) (adaptor.ConvertResult, error) {
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(
 			meta,
 			"invalid request body: "+err.Error(),
 		)
@@ -90,12 +90,15 @@ func (a *Adaptor) ConvertRequest(
 
 	stateNode := node.Get("state")
 	if !stateNode.Exists() || stateNode.TypeSafe() == ast.V_NULL {
-		return adaptor.ConvertResult{}, convertRequestError(meta, "missing required field: state")
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(
+			meta,
+			"missing required field: state",
+		)
 	}
 
 	questionsNode := node.Get("questions")
 	if !questionsNode.Exists() || questionsNode.TypeSafe() != ast.V_OBJECT {
-		return adaptor.ConvertResult{}, convertRequestError(
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(
 			meta,
 			"missing required field: questions",
 		)
@@ -110,7 +113,7 @@ func (a *Adaptor) ConvertRequest(
 	})
 
 	if questionCount == 0 {
-		return adaptor.ConvertResult{}, convertRequestError(
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(
 			meta,
 			"missing required field: questions",
 		)

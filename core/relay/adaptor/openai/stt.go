@@ -29,7 +29,7 @@ func ConvertSTTRequest(
 	request *http.Request,
 ) (adaptor.ConvertResult, error) {
 	if err := common.ParseMultipartFormWithLimit(request); err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(
 			meta,
 			fmt.Sprintf("parse multipart form: %s", err),
 		)

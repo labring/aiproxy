@@ -11,7 +11,6 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/relay/adaptor"
-	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 )
 
@@ -98,23 +97,6 @@ func errorInBody(responseBody []byte) (adaptor.Error, bool) {
 		Code:    code,
 		Type:    typ,
 	}), true
-}
-
-func convertRequestError(meta *meta.Meta, message string) adaptor.Error {
-	if meta == nil {
-		return relaymodel.WrapperOpenAIErrorWithMessage(
-			message,
-			"invalid_request_error",
-			http.StatusBadRequest,
-		)
-	}
-
-	return relaymodel.WrapperErrorWithMessage(
-		meta.Mode,
-		http.StatusBadRequest,
-		message,
-		relaymodel.WithCode("invalid_request_error"),
-	)
 }
 
 func normalizeError(statusCode int, message string, code any) (int, any) {

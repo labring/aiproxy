@@ -14,6 +14,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
+	"github.com/labring/aiproxy/core/relay/utils"
 )
 
 // ConvertParsePdfRequest converts a multipart form request for PDF parsing,
@@ -25,7 +26,7 @@ func ConvertParsePdfRequest(
 	request *http.Request,
 ) (adaptor.ConvertResult, error) {
 	if err := common.ParseMultipartFormWithLimit(request); err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(
 			meta,
 			fmt.Sprintf("parse multipart form: %s", err),
 		)

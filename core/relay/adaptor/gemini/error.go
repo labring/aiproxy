@@ -169,23 +169,6 @@ func errorWithoutStatus(e relaymodel.GeminiError) (int, relaymodel.GeminiError) 
 	return e.Code, e
 }
 
-func convertRequestError(meta *meta.Meta, message string) adaptor.Error {
-	if meta == nil {
-		return relaymodel.WrapperOpenAIErrorWithMessage(
-			message,
-			"invalid_request_error",
-			http.StatusBadRequest,
-		)
-	}
-
-	return relaymodel.WrapperErrorWithMessage(
-		meta.Mode,
-		http.StatusBadRequest,
-		message,
-		relaymodel.WithCode("invalid_request_error"),
-	)
-}
-
 // parseGeminiError reads the body of a response of the upstream as the error
 // it carries. A body that carries none, such as the page a gateway answers
 // with, is the message of an error the upstream is reported to have failed
