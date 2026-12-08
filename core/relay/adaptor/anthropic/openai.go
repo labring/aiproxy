@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/common/image"
+	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
 	"github.com/labring/aiproxy/core/relay/meta"
@@ -603,17 +605,50 @@ func Response2OpenAI(
 		Choices: []*relaymodel.TextResponseChoice{&choice},
 	}
 
-	// A usage the upstream leaves out is taken from the request and the response
-	usage := claudeResponse.Usage.ToOpenAIUsage()
-
-	fullTextResponse.Usage = *openai.CompleteUsage(
-		&usage,
-		int64(meta.RequestUsage.InputTokens),
-		responseText(&claudeResponse),
-		meta.ActualModel,
-	)
+	fullTextResponse.Usage = responseUsage(meta, &claudeResponse)
 
 	return &fullTextResponse, nil
+}
+
+// ResponseUsage returns the usage to bill and the ID of a response of the
+// Claude API, in the body of its response. The usage a response leaves out is
+// taken from the request and the response. An error the upstream sends in the
+// body of a response with HTTP 200 is reported in the format of a Claude
+// client, so that the relay retries the request.
+func ResponseUsage(
+	meta *meta.Meta,
+	respBody []byte,
+) (model.Usage, string, adaptor.Error) {
+	var response relaymodel.ClaudeResponse
+
+	if err := sonic.Unmarshal(respBody, &response); err != nil {
+		return model.Usage{}, "", relaymodel.WrapperAnthropicError(
+			err,
+			"unmarshal_response_body_failed",
+			http.StatusInternalServerError,
+		)
+	}
+
+	if response.Type == "error" || bytes.Contains(respBody, []byte(`"error"`)) {
+		if statusCode, e := errorInBody(respBody); e != nil {
+			return model.Usage{}, "", relaymodel.NewAnthropicError(statusCode, *e)
+		}
+	}
+
+	return responseUsage(meta, &response).ToModelUsage(), response.ID, nil
+}
+
+// responseUsage returns the usage of a response. A usage the upstream leaves
+// out is taken from the request and the response.
+func responseUsage(meta *meta.Meta, response *relaymodel.ClaudeResponse) relaymodel.ChatUsage {
+	usage := response.Usage.ToOpenAIUsage()
+
+	return *openai.CompleteUsage(
+		&usage,
+		int64(meta.RequestUsage.InputTokens),
+		responseText(response),
+		meta.ActualModel,
+	)
 }
 
 // responseText returns the text of a response: the text and the thinking of
@@ -825,6 +860,14 @@ func OpenAIHandler(
 			"read_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	// An error the upstream sends in the body of a response with HTTP 200 is
+	// reported as one, so that the relay retries the request.
+	if bytes.Contains(body, []byte(`"error"`)) {
+		if statusCode, e := errorInBody(body); e != nil {
+			return adaptor.DoResponseResult{}, OpenAIError(statusCode, *e)
+		}
 	}
 
 	fullTextResponse, adaptorErr := Response2OpenAI(meta, body)

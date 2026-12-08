@@ -384,6 +384,6 @@ data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}
 	output := recorder.Body.String()
 	assert.Contains(t, output, `"text":"Hel"`)
 	assert.Contains(t, output, `"message":"Overloaded"`)
-	assert.Contains(t, output, `"status":"overloaded_error"`)
+	assert.Contains(t, output, `"status":"UNAVAILABLE"`)
 	assert.Equal(t, "msg_1", result.UpstreamID)
 }

@@ -222,23 +222,37 @@ func GeminiHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHandler(resp)
+		return adaptor.DoResponseResult{}, GeminiErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
 
-	var claudeResp relaymodel.ClaudeResponse
-	if err := sonic.ConfigDefault.NewDecoder(resp.Body).Decode(&claudeResp); err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicError(
+	respBody, err := common.GetResponseBody(resp)
+	if err != nil {
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
 			err,
-			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
 	}
 
-	// A response that is not an error and reports no usage is billed from the
-	// request and its text.
-	if claudeResp.Type != "error" && claudeResp.Usage == (relaymodel.ClaudeUsage{}) {
+	// An error the upstream sends in the body of a response with HTTP 200 is
+	// reported as one, so that the relay retries the request.
+	if bytes.Contains(respBody, []byte(`"error"`)) {
+		if statusCode, e := errorInBody(respBody); e != nil {
+			return adaptor.DoResponseResult{}, GeminiError(statusCode, *e)
+		}
+	}
+
+	var claudeResp relaymodel.ClaudeResponse
+	if err := sonic.Unmarshal(respBody, &claudeResp); err != nil {
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
+			err,
+			http.StatusInternalServerError,
+		)
+	}
+
+	// A response that reports no usage is billed from the request and its text.
+	if claudeResp.Usage == (relaymodel.ClaudeUsage{}) {
 		claudeResp.Usage.FromModelUsage(
 			openai.ResponseText2Usage(
 				responseText(&claudeResp),
@@ -252,11 +266,7 @@ func GeminiHandler(
 
 	jsonResponse, err := sonic.Marshal(geminiResp)
 	if err != nil {
-		responseErr := relaymodel.WrapperAnthropicError(
-			err,
-			"marshal_response_body_failed",
-			http.StatusInternalServerError,
-		)
+		responseErr := relaymodel.WrapperGeminiError(err, http.StatusInternalServerError)
 
 		return adaptor.DoResponseResult{
 			Usage: claudeResp.Usage.ToOpenAIUsage().ToModelUsage(),
@@ -281,7 +291,7 @@ func GeminiStreamHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHandler(resp)
+		return adaptor.DoResponseResult{}, GeminiErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
