@@ -213,16 +213,14 @@ export const channelApi = {
             }
 
             const decoder = new TextDecoder()
+            let buffer = ''
 
             const readChunk = () => {
                 reader.read().then(({ done, value }) => {
-                    if (done) {
-                        onComplete()
-                        return
-                    }
-
-                    const chunk = decoder.decode(value, { stream: true })
-                    const lines = chunk.split('\n')
+                    // 一次读取不一定按行对齐，保留未结束的行等下一个分块
+                    buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true })
+                    const lines = buffer.split('\n')
+                    buffer = lines.pop() ?? ''
 
                     for (const line of lines) {
                         if (line.startsWith('data: ')) {
@@ -238,6 +236,11 @@ export const channelApi = {
                                 console.error('Failed to parse SSE data:', e)
                             }
                         }
+                    }
+
+                    if (done) {
+                        onComplete()
+                        return
                     }
 
                     readChunk()
