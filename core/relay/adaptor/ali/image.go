@@ -170,7 +170,7 @@ func ConvertMultimodalImageGenerationRequest(
 
 	imageRequest, err := buildMultimodalImageRequest(meta, request.Prompt, request)
 	if err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 	}
 
 	data, err := sonic.Marshal(&imageRequest)
@@ -213,28 +213,28 @@ func ConvertAliImageEditRequest(
 	}
 
 	if err := parseAliImageFormFields(req, imageRequest); err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 	}
 
 	meta.Set(MetaResponseFormat, imageRequest.ResponseFormat)
 
 	qwenRequest, err := buildMultimodalImageRequest(meta, imageRequest.Prompt, imageRequest)
 	if err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 	}
 
 	userMessage := &qwenRequest.Input.Messages[0]
 
 	fileHeaders := qwenImageEditFileHeaders(req.MultipartForm.File)
 	if len(fileHeaders) == 0 {
-		return adaptor.ConvertResult{}, convertRequestError(meta, "image is required")
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, "image is required")
 	}
 
 	if maxImages := multimodalImageEditMaxImages(
 		meta,
 	); maxImages > 0 &&
 		len(fileHeaders) > maxImages {
-		return adaptor.ConvertResult{}, convertRequestError(
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(
 			meta,
 			fmt.Sprintf("image supports at most %d files", maxImages),
 		)
@@ -287,7 +287,7 @@ func ConvertQwenMTImageRequest(
 	}
 
 	if err := parseAliImageFormFields(req, imageRequest); err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 	}
 
 	if imageRequest.ImageURL == "" {
@@ -297,7 +297,7 @@ func ConvertQwenMTImageRequest(
 	if imageRequest.ImageURL == "" {
 		fileHeaders := qwenImageEditFileHeaders(req.MultipartForm.File)
 		if len(fileHeaders) > 1 {
-			return adaptor.ConvertResult{}, convertRequestError(
+			return adaptor.ConvertResult{}, utils.ConvertRequestError(
 				meta,
 				"qwen-mt-image supports at most 1 image",
 			)
@@ -312,21 +312,21 @@ func ConvertQwenMTImageRequest(
 	}
 
 	if imageRequest.ImageURL == "" {
-		return adaptor.ConvertResult{}, convertRequestError(
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(
 			meta,
 			"image_url is required for qwen-mt-image",
 		)
 	}
 
 	if imageRequest.SourceLang == "" {
-		return adaptor.ConvertResult{}, convertRequestError(
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(
 			meta,
 			"source_lang is required for qwen-mt-image",
 		)
 	}
 
 	if imageRequest.TargetLang == "" {
-		return adaptor.ConvertResult{}, convertRequestError(
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(
 			meta,
 			"target_lang is required for qwen-mt-image",
 		)
@@ -346,7 +346,7 @@ func ConvertQwenMTImageRequest(
 	if imageRequest.Ext != nil {
 		var ext any
 		if err := sonic.Unmarshal(imageRequest.Ext, &ext); err != nil {
-			return adaptor.ConvertResult{}, convertRequestError(
+			return adaptor.ConvertResult{}, utils.ConvertRequestError(
 				meta,
 				fmt.Sprintf("invalid ext: %s", err),
 			)

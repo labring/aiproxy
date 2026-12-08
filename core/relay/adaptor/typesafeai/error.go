@@ -8,7 +8,6 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/relay/adaptor"
-	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 )
 
@@ -71,12 +70,4 @@ func ErrorHanlder(resp *http.Response) adaptor.Error {
 	return relaymodel.NewSystemOneError(resp.StatusCode, relaymodel.SystemOneError{
 		Detail: message,
 	})
-}
-
-func convertRequestError(meta *meta.Meta, message string) adaptor.Error {
-	return relaymodel.WrapperErrorWithMessage(
-		meta.Mode,
-		http.StatusBadRequest,
-		message,
-	)
 }

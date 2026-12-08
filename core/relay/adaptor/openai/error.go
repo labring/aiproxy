@@ -294,23 +294,6 @@ func VideoErrorHandlerWithBody(statusCode int, respBody []byte) adaptor.Error {
 	return relaymodel.NewOpenAIVideoError(statusCode, openAIError)
 }
 
-func convertRequestError(meta *meta.Meta, message string) adaptor.Error {
-	if meta == nil {
-		return relaymodel.WrapperOpenAIErrorWithMessage(
-			message,
-			"invalid_request_error",
-			http.StatusBadRequest,
-		)
-	}
-
-	return relaymodel.WrapperErrorWithMessage(
-		meta.Mode,
-		http.StatusBadRequest,
-		message,
-		relaymodel.WithCode("invalid_request_error"),
-	)
-}
-
 func streamReadError(mt *meta.Meta, err error) adaptor.Error {
 	return relaymodel.WrapperErrorWithMessage(
 		mt.Mode,

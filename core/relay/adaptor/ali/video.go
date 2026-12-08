@@ -207,11 +207,11 @@ func ConvertAliVideoGenerationJobRequest(
 ) (adaptor.ConvertResult, error) {
 	parsed, err := parseAliVideoGenerationJobRequest(req)
 	if err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, relayutils.ConvertRequestError(meta, err.Error())
 	}
 
 	if parsed.request.NVariants > 1 {
-		return adaptor.ConvertResult{}, convertRequestError(
+		return adaptor.ConvertResult{}, relayutils.ConvertRequestError(
 			meta,
 			"n_variants must be 1 for Ali video models",
 		)
@@ -223,7 +223,7 @@ func ConvertAliVideoGenerationJobRequest(
 func ConvertAliVideosRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, error) {
 	parsed, err := parseAliVideosRequest(req)
 	if err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, relayutils.ConvertRequestError(meta, err.Error())
 	}
 
 	return convertAliVideoRequest(meta, req, parsed)
@@ -235,7 +235,7 @@ func ConvertAliVideosRemixRequest(
 ) (adaptor.ConvertResult, error) {
 	parsed, err := parseAliVideosRemixRequest(req)
 	if err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, relayutils.ConvertRequestError(meta, err.Error())
 	}
 
 	return convertAliVideoRequest(meta, req, parsed)
@@ -247,7 +247,7 @@ func ConvertAliVideosEditRequest(
 ) (adaptor.ConvertResult, error) {
 	parsed, err := parseAliVideosEditRequest(req)
 	if err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, relayutils.ConvertRequestError(meta, err.Error())
 	}
 
 	return convertAliVideoRequest(meta, req, parsed)
@@ -259,7 +259,7 @@ func ConvertAliVideosExtensionRequest(
 ) (adaptor.ConvertResult, error) {
 	parsed, err := parseAliVideosExtensionRequest(req)
 	if err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, relayutils.ConvertRequestError(meta, err.Error())
 	}
 
 	return convertAliVideoRequest(meta, req, parsed)
@@ -438,7 +438,7 @@ func hydrateAliVideoRemixReference(
 	}
 
 	if meta.VideoID == "" {
-		return convertRequestError(meta, "video_id is required")
+		return relayutils.ConvertRequestError(meta, "video_id is required")
 	}
 
 	channel := &coremodel.Channel{

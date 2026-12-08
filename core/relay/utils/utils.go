@@ -10,6 +10,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/bytedance/sonic/ast"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 )
@@ -259,4 +260,24 @@ func NewScanner(r io.Reader) *bufio.Scanner {
 // IsGeminiStreamRequest checks if the request path ends with :streamGenerateContent
 func IsGeminiStreamRequest(path string) bool {
 	return strings.HasSuffix(path, ":streamGenerateContent")
+}
+
+// ConvertRequestError reports a failure of the conversion of a request: the
+// client asked for something the request cannot carry. Without a meta the
+// format of the request is unknown, and the error is an OpenAI one.
+func ConvertRequestError(m *meta.Meta, message string) adaptor.Error {
+	if m == nil {
+		return relaymodel.WrapperOpenAIErrorWithMessage(
+			message,
+			"invalid_request_error",
+			http.StatusBadRequest,
+		)
+	}
+
+	return relaymodel.WrapperErrorWithMessage(
+		m.Mode,
+		http.StatusBadRequest,
+		message,
+		relaymodel.WithCode("invalid_request_error"),
+	)
 }

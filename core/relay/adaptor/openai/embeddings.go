@@ -13,6 +13,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
+	"github.com/labring/aiproxy/core/relay/utils"
 )
 
 func ConvertEmbeddingsRequest(
@@ -23,7 +24,7 @@ func ConvertEmbeddingsRequest(
 ) (adaptor.ConvertResult, error) {
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 	}
 
 	for _, callback := range callback {

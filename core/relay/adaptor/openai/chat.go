@@ -448,7 +448,7 @@ func ConvertCompletionsRequest(
 ) (adaptor.ConvertResult, error) {
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 	}
 
 	for _, callback := range callback {
@@ -488,7 +488,7 @@ func ConvertChatCompletionsRequest(
 ) (adaptor.ConvertResult, error) {
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
-		return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 	}
 
 	// Clean tool parameters (remove null/empty required fields)
@@ -503,13 +503,13 @@ func ConvertChatCompletionsRequest(
 		}
 
 		if err := callback(&node); err != nil {
-			return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+			return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 		}
 	}
 
 	if !doNotPatchStreamOptionsIncludeUsage {
 		if err := patchStreamOptions(&node); err != nil {
-			return adaptor.ConvertResult{}, convertRequestError(meta, err.Error())
+			return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 		}
 	}
 
@@ -1574,7 +1574,7 @@ func ConvertChatCompletionToResponsesRequest(
 	}
 
 	if chatReq.N > 1 {
-		return adaptor.ConvertResult{}, convertRequestError(
+		return adaptor.ConvertResult{}, utils.ConvertRequestError(
 			meta,
 			"n must be 1 when converting Chat Completions requests to the Responses API",
 		)
