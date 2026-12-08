@@ -37,11 +37,14 @@ const responsesStreamOutput = "event: response.output_item.added\n" +
 // responsesStreamPartial holds a Responses API stream up to its first piece of output.
 const responsesStreamPartial = responsesStreamLifecycle + responsesStreamOutput
 
-// responsesStreamCompleted holds a Responses API stream that ends normally.
-const responsesStreamCompleted = responsesStreamPartial +
-	"event: response.completed\n" +
+// responsesStreamCompletedEvent holds the event that ends a Responses API
+// stream normally.
+const responsesStreamCompletedEvent = "event: response.completed\n" +
 	`data: {"type":"response.completed","response":{"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"gpt-5.1","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"partial"}]}],"store":false,"usage":{"input_tokens":7,"output_tokens":2,"total_tokens":9}}}` +
 	"\n\n"
+
+// responsesStreamCompleted holds a Responses API stream that ends normally.
+const responsesStreamCompleted = responsesStreamPartial + responsesStreamCompletedEvent
 
 // responsesStreamFailed holds a Responses API stream that fails after its first
 // piece of output without reporting usage.

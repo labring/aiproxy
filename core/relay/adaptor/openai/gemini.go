@@ -329,6 +329,12 @@ func GeminiStreamHandler(
 		_ = render.GeminiObjectData(c, readErr)
 	}
 
+	// A stream without a single event is not an answer: report it as a failure
+	// instead of ending an empty stream as a success.
+	if !writed {
+		return adaptor.DoResponseResult{Usage: usage}, EmptyStreamError(meta)
+	}
+
 	usage = CompleteStreamUsage(
 		usage,
 		int64(meta.RequestUsage.InputTokens),
@@ -1431,6 +1437,12 @@ func ConvertResponsesToGeminiStreamResponse(
 
 	if errorState.pendingFailure != nil && !wroteStream {
 		return errorState.result(), responseStreamError(errorState.pendingFailure)
+	}
+
+	// A stream without a single event is not an answer: report it as a failure
+	// instead of ending an empty stream as a success.
+	if !wroteStream {
+		return errorState.result(), EmptyStreamError(meta)
 	}
 
 	return errorState.result(), nil
