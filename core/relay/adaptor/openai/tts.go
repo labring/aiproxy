@@ -151,6 +151,11 @@ func ttsStreamHandler(
 
 	var totalUsage *relaymodel.TextToSpeechUsage
 
+	// sent tells whether an event reached the stream, finished whether the
+	// done event of the upstream arrived, and doneSent whether the done event
+	// was sent to the client.
+	sent, finished, doneSent := false, false, false
+
 	for scanner.Scan() {
 		data := scanner.Bytes()
 		if !render.IsValidSSEData(data) {
@@ -175,27 +180,54 @@ func ttsStreamHandler(
 			// Stream audio data
 			if sseResponse.Audio != "" {
 				render.OpenaiAudioData(c, sseResponse.Audio)
+
+				sent = true
 			}
 		case relaymodel.TextToSpeechSSEResponseTypeDone:
-			// Final response with usage
+			// The answer is complete
+			sent = true
+			finished = true
+
 			if sseResponse.Usage != nil {
 				normalized := sseResponse.Usage.Normalized()
 				totalUsage = &normalized
 				render.OpenaiAudioDone(c, normalized)
+
+				doneSent = true
 			}
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
-		log.Error("error reading TTS stream: " + err.Error())
+	// A stream that sent nothing to the client is reported as failed, so the
+	// relay can retry the request: it could not be read, or the upstream ended
+	// it without a single event.
+	if !sent {
+		return adaptor.DoResponseResult{}, relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())
 	}
 
-	// If no usage was provided, fall back to input character count before [DONE].
+	// A stream that reports no usage is counted from the request.
 	if totalUsage == nil {
 		totalUsage = &relaymodel.TextToSpeechUsage{
 			InputTokens: int64(meta.RequestUsage.InputTokens),
 			TotalTokens: int64(meta.RequestUsage.InputTokens),
 		}
+	}
+
+	// A read failure must not be reported to the client as a completed stream.
+	// A stream whose done event arrived is complete.
+	if err := scanner.Err(); err != nil && !finished {
+		log.Error("error reading TTS stream: " + err.Error())
+
+		// the upstream failed mid-stream: pass the error on instead of ending
+		// the stream as a success
+		_ = render.OpenaiObjectData(c, streamReadError(meta, err))
+
+		return adaptor.DoResponseResult{Usage: totalUsage.ToModelUsage()}, nil
+	}
+
+	// A stream that reports no usage ends with the count, the way OpenAI
+	// reports it.
+	if !doneSent {
 		render.OpenaiAudioDone(c, *totalUsage)
 	}
 
