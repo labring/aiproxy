@@ -469,7 +469,9 @@ func ClaudeStreamHandler(
 			break
 		}
 
-		if chunkErr, ok := chatStreamChunkError(meta, data); ok {
+		if statusCode, e, ok := chatStreamChunkError(data); ok {
+			chunkErr := ClaudeError(statusCode, e)
+
 			if !sentMessageStart {
 				return adaptor.DoResponseResult{}, chunkErr
 			}
@@ -716,7 +718,7 @@ func ClaudeHandler(
 	// Read OpenAI response
 	body, err := common.GetResponseBody(resp)
 	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicError(
 			err,
 			"read_response_body_failed",
 			http.StatusInternalServerError,
@@ -728,7 +730,7 @@ func ClaudeHandler(
 
 	err = sonic.Unmarshal(body, &openAIResponse)
 	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicError(
 			err,
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
@@ -739,14 +741,10 @@ func ClaudeHandler(
 		openAIResponse.Usage.TotalTokens == 0 &&
 		openAIResponse.Usage.PromptTokens == 0 &&
 		openAIResponse.Usage.CompletionTokens == 0 {
-		if openAIErr := upstreamOpenAIErrorFromBytes(body); openAIErr != nil {
-			return adaptor.DoResponseResult{}, relaymodel.NewAnthropicError(
-				http.StatusBadGateway,
-				relaymodel.AnthropicError{
-					Type:    convertOpenAIErrorTypeToClaude(openAIErr.Type),
-					Message: openAIErr.Message,
-				},
-			)
+		// An error the upstream sends with HTTP 200 is reported as one, so that
+		// the relay retries the request.
+		if openAIErr, ok := errorInBody(http.StatusOK, body); ok {
+			return adaptor.DoResponseResult{}, ClaudeError(http.StatusBadGateway, openAIErr)
 		}
 	}
 
@@ -845,7 +843,7 @@ func ClaudeHandler(
 	// Marshal Claude response
 	claudeResponseData, err := sonic.Marshal(claudeResponse)
 	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicError(
 			err,
 			"marshal_response_body_failed",
 			http.StatusInternalServerError,
@@ -881,55 +879,6 @@ func convertFinishReasonToClaude(finishReason string) *string {
 		return &v
 	default:
 		return &finishReason
-	}
-}
-
-// ClaudeErrorHandler converts OpenAI errors to Claude error format
-func ClaudeErrorHandler(resp *http.Response) adaptor.Error {
-	defer resp.Body.Close()
-
-	respBody, err := common.GetResponseBody(resp)
-	if err != nil {
-		return relaymodel.WrapperAnthropicError(
-			err,
-			"read_response_failed",
-			http.StatusInternalServerError,
-		)
-	}
-
-	// Try to parse as OpenAI error
-	statusCode, openAIError := GetErrorWithBody(resp.StatusCode, respBody)
-
-	// Convert to Claude error
-	claudeError := relaymodel.AnthropicError{
-		Type:    convertOpenAIErrorTypeToClaude(openAIError.Type),
-		Message: openAIError.Message,
-	}
-
-	return relaymodel.NewAnthropicError(statusCode, claudeError)
-}
-
-// convertOpenAIErrorTypeToClaude converts OpenAI error type to Claude error type
-func convertOpenAIErrorTypeToClaude(openAIType string) string {
-	switch openAIType {
-	case "invalid_request_error":
-		return "invalid_request_error"
-	case "authentication_error":
-		return "authentication_error"
-	case "permission_error":
-		return "permission_error"
-	case "not_found_error":
-		return "not_found_error"
-	case "request_too_large":
-		return "request_too_large"
-	case "rate_limit_error":
-		return "rate_limit_error"
-	case "api_error":
-		return "api_error"
-	case "overloaded_error":
-		return "overloaded_error"
-	default:
-		return openAIType
 	}
 }
 
@@ -1017,14 +966,14 @@ func ConvertResponsesToClaudeResponse(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ClaudeErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
 
 	responseBody, err := common.GetResponseBody(resp)
 	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicError(
 			err,
 			"read_response_body_failed",
 			http.StatusInternalServerError,
@@ -1035,11 +984,19 @@ func ConvertResponsesToClaudeResponse(
 
 	err = sonic.Unmarshal(responseBody, &responsesResp)
 	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicError(
 			err,
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	// A response the upstream failed is reported as its error, so that the
+	// relay retries the request.
+	if responsesResp.Error != nil {
+		statusCode, e := responseError(&responsesResp)
+
+		return adaptor.DoResponseResult{}, ClaudeError(statusCode, e)
 	}
 
 	// Convert to Claude format
@@ -1103,7 +1060,7 @@ func ConvertResponsesToClaudeResponse(
 	// Marshal and return
 	claudeRespData, err := sonic.Marshal(claudeResp)
 	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicError(
 			err,
 			"marshal_response_body_failed",
 			http.StatusInternalServerError,
@@ -1198,7 +1155,7 @@ func ConvertResponsesToClaudeStreamResponse(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ClaudeErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -1207,7 +1164,7 @@ func ConvertResponsesToClaudeStreamResponse(
 
 	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
-	errorState := newResponsesStreamErrorState(meta)
+	errorState := newResponsesStreamErrorState(meta, ClaudeError)
 
 	var (
 		pendingCreated *relaymodel.ResponseStreamEvent
@@ -1225,7 +1182,7 @@ func ConvertResponsesToClaudeStreamResponse(
 			"response stream failed after data was sent: " + responseStreamErrorMessage(event),
 		)
 
-		_ = render.ClaudeEventObjectData(c, "error", responseClientStreamError(meta, event))
+		_ = render.ClaudeEventObjectData(c, "error", errorState.error(event))
 	}
 
 	for scanner.Scan() {
@@ -1320,7 +1277,7 @@ func ConvertResponsesToClaudeStreamResponse(
 	// be read, or the upstream ended it without a single event.
 	if !wroteStream {
 		if errorState.pendingFailure != nil {
-			return errorState.result(), responseStreamError(errorState.pendingFailure)
+			return errorState.result(), errorState.error(errorState.pendingFailure)
 		}
 
 		return errorState.result(), relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())

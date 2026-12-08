@@ -39,7 +39,7 @@ func TestErrorHandlerParsesAliTopLevelError(t *testing.T) {
 		)),
 	}
 
-	err := ErrorHanlder(resp)
+	err := ErrorHandler(resp)
 	if err.StatusCode() != http.StatusBadRequest {
 		t.Fatalf("expected status %d, got %d", http.StatusBadRequest, err.StatusCode())
 	}

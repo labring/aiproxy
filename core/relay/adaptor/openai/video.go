@@ -161,7 +161,7 @@ func VideoHandler(
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK &&
 		resp.StatusCode != http.StatusCreated {
-		return adaptor.DoResponseResult{}, VideoErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, VideoErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -266,7 +266,7 @@ func videosHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return adaptor.DoResponseResult{}, VideoErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, VideoErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -342,7 +342,7 @@ func VideoGetJobsHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, VideoErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, VideoErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -432,7 +432,7 @@ func VideoGetJobsContentHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, VideoErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, VideoErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -466,7 +466,7 @@ func videoObjectHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, VideoErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, VideoErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -502,7 +502,7 @@ func videoContentHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, VideoErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, VideoErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -530,7 +530,7 @@ func VideoDeleteHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return adaptor.DoResponseResult{}, VideoErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, VideoErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()

@@ -898,7 +898,7 @@ func TestConvertResponsesToClaudeStreamResponseForwardsErrorAfterDownstreamWrite
 	var streamErr relaymodel.AnthropicErrorResponse
 	require.NoError(t, json.Unmarshal([]byte(lastStreamDataFrame(t, body)), &streamErr))
 	assert.Equal(t, "error", streamErr.Type)
-	assert.Equal(t, relaymodel.ErrorTypeUpstream, streamErr.Error.Type)
+	assert.Equal(t, "api_error", streamErr.Error.Type)
 	assert.Equal(t, "stream failed", streamErr.Error.Message)
 }
 

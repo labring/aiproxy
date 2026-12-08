@@ -132,7 +132,7 @@ func AlphaSearchHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if !adaptor.IsSuccessfulResponseStatus(mode.AlphaSearch, resp.StatusCode) {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	responseBody, err := common.GetResponseBody(resp)
@@ -184,7 +184,7 @@ func CompactResponseHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if !adaptor.IsSuccessfulResponseStatus(mode.ResponsesCompact, resp.StatusCode) {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -277,7 +277,7 @@ func ResponseHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if !adaptor.IsSuccessfulResponseStatus(mode.Responses, resp.StatusCode) {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -375,7 +375,7 @@ func responseStreamHandler(
 	firstEventTimeout time.Duration,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if !adaptor.IsSuccessfulResponseStatus(mode.Responses, resp.StatusCode) {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -387,7 +387,7 @@ func responseStreamHandler(
 
 	events := scanResponseStreamEvents(resp.Body, done, meta.OriginModel, meta.ActualModel)
 
-	errorState := newResponsesStreamErrorState(meta)
+	errorState := newResponsesStreamErrorState(meta, OpenAIError)
 
 	var (
 		pendingEvents [][]byte
@@ -522,7 +522,7 @@ readLoop:
 	}
 
 	if errorState.pendingFailure != nil && !wroteStream {
-		return errorState.result(), responseStreamError(errorState.pendingFailure)
+		return errorState.result(), errorState.error(errorState.pendingFailure)
 	}
 
 	flushDelayedResponseStreamEvents(c, &pendingEvents, &wroteStream)
@@ -824,7 +824,7 @@ func GetResponseHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -846,7 +846,7 @@ func DeleteResponseHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if !adaptor.IsSuccessfulResponseStatus(mode.ResponsesDelete, resp.StatusCode) {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -866,7 +866,7 @@ func CancelResponseHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -890,7 +890,7 @@ func GetInputItemsHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()

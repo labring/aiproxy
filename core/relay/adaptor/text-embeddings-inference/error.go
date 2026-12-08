@@ -13,7 +13,7 @@ type RerankErrorResponse struct {
 	ErrorType string `json:"error_type"`
 }
 
-func RerankErrorHanlder(resp *http.Response) adaptor.Error {
+func RerankErrorHandler(resp *http.Response) adaptor.Error {
 	defer resp.Body.Close()
 
 	errResp := RerankErrorResponse{}
@@ -39,7 +39,7 @@ type EmbeddingsErrorResponse struct {
 	Message string `json:"message"`
 }
 
-func EmbeddingsErrorHanlder(resp *http.Response) adaptor.Error {
+func EmbeddingsErrorHandler(resp *http.Response) adaptor.Error {
 	defer resp.Body.Close()
 
 	errResp := EmbeddingsErrorResponse{}
