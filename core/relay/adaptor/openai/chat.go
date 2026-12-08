@@ -1707,6 +1707,32 @@ func ConvertChatCompletionToResponsesRequest(
 	}, nil
 }
 
+// responsesFailure returns the error of a non-stream Responses body that reports
+// a failure with a successful HTTP status: a response with status "failed", or
+// an error body in the place of the response. It returns nil otherwise.
+func responsesFailure(
+	mt *meta.Meta,
+	response *relaymodel.Response,
+	body []byte,
+) adaptor.Error {
+	event := &relaymodel.ResponseStreamEvent{Response: response}
+
+	switch {
+	case response.Status == relaymodel.ResponseStatusFailed:
+		if response.Error == nil {
+			event.Error = &relaymodel.OpenAIError{Message: "upstream response failed"}
+		}
+	case response.ID == "":
+		if event.Error = upstreamOpenAIErrorFromBytes(body); event.Error == nil {
+			return nil
+		}
+	default:
+		return nil
+	}
+
+	return responseClientStreamError(mt, event)
+}
+
 // ConvertResponsesToChatCompletionResponse converts Responses API response to ChatCompletion format
 func ConvertResponsesToChatCompletionResponse(
 	meta *meta.Meta,
@@ -1737,6 +1763,13 @@ func ConvertResponsesToChatCompletionResponse(
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	if failure := responsesFailure(meta, &responsesResp, responseBody); failure != nil {
+		return adaptor.DoResponseResult{
+			Usage:      responsesResp.ToModelUsage(),
+			UpstreamID: responsesResp.ID,
+		}, failure
 	}
 
 	// Convert to ChatCompletion format

@@ -1207,6 +1207,13 @@ func ConvertResponsesToGeminiResponse(
 		)
 	}
 
+	if failure := responsesFailure(meta, &responsesResp, responseBody); failure != nil {
+		return adaptor.DoResponseResult{
+			Usage:      responsesResp.ToModelUsage(),
+			UpstreamID: responsesResp.ID,
+		}, failure
+	}
+
 	// Convert to Gemini format
 	geminiResp := relaymodel.GeminiChatResponse{
 		ModelVersion: responseModelName(meta),
