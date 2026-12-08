@@ -42,9 +42,8 @@ func GeminiHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 	// Get the response output from meta
 	resp, ok := meta.Get(ResponseOutput)
 	if !ok {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicErrorWithMessage(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiErrorWithMessage(
 			"response output not found in meta",
-			"response_output_not_found",
 			http.StatusInternalServerError,
 		)
 	}
@@ -52,9 +51,8 @@ func GeminiHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 	// Cast to AWS response type
 	awsResp, ok := resp.(*bedrockruntime.InvokeModelOutput)
 	if !ok {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicErrorWithMessage(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiErrorWithMessage(
 			"unknown response type",
-			"unknown_response_type",
 			http.StatusInternalServerError,
 		)
 	}
@@ -62,9 +60,8 @@ func GeminiHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 	// Parse Claude response
 	var claudeResp relaymodel.ClaudeResponse
 	if err := sonic.Unmarshal(awsResp.Body, &claudeResp); err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
 			err,
-			"unmarshal_response_failed",
 			http.StatusInternalServerError,
 		)
 	}
@@ -75,9 +72,8 @@ func GeminiHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 	// Marshal and send
 	data, err := sonic.Marshal(geminiResp)
 	if err != nil {
-		responseErr := relaymodel.WrapperAnthropicError(
+		responseErr := relaymodel.WrapperGeminiError(
 			err,
-			"marshal_response_failed",
 			http.StatusInternalServerError,
 		)
 
@@ -102,9 +98,8 @@ func GeminiStreamHandler(
 	// Get the response output from meta
 	resp, ok := meta.Get(ResponseOutput)
 	if !ok {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicErrorWithMessage(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiErrorWithMessage(
 			"response output not found in meta",
-			"response_output_not_found",
 			http.StatusInternalServerError,
 		)
 	}
@@ -112,9 +107,8 @@ func GeminiStreamHandler(
 	// Cast to AWS streaming response type
 	awsResp, ok := resp.(*bedrockruntime.InvokeModelWithResponseStreamOutput)
 	if !ok {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicErrorWithMessage(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiErrorWithMessage(
 			"unknown response type",
-			"unknown_response_type",
 			http.StatusInternalServerError,
 		)
 	}

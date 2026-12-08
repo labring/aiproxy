@@ -149,7 +149,7 @@ func (a *Adaptor) DoResponse(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if !adaptor.IsSuccessfulResponseStatus(meta.Mode, resp.StatusCode) {
-		return adaptor.DoResponseResult{}, ErrorHandler(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(meta, resp)
 	}
 
 	return a.Adaptor.DoResponse(meta, store, c, resp)

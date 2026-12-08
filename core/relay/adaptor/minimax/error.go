@@ -10,6 +10,7 @@ import (
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
+	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 )
 
@@ -22,7 +23,9 @@ type ErrorResponse struct {
 	BaseResp *BaseResp `json:"base_resp"`
 }
 
-func baseRespError(baseResp *BaseResp) adaptor.Error {
+// errorOfBaseResp reports the error the upstream names in base_resp, in the
+// format of the request. It returns nil when base_resp carries none.
+func errorOfBaseResp(mt *meta.Meta, baseResp *BaseResp) adaptor.Error {
 	if baseResp == nil || baseResp.StatusCode == 0 {
 		return nil
 	}
@@ -43,64 +46,76 @@ func baseRespError(baseResp *BaseResp) adaptor.Error {
 		statusCode = http.StatusInternalServerError
 	}
 
-	return relaymodel.WrapperOpenAIErrorWithMessage(
-		baseResp.StatusMsg,
-		strconv.Itoa(baseResp.StatusCode),
+	return relaymodel.WrapperErrorWithMessage(
+		mt.Mode,
 		statusCode,
-		relaymodel.ErrorTypeUpstream,
+		baseResp.StatusMsg,
+		relaymodel.WithCode(strconv.Itoa(baseResp.StatusCode)),
+		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
 	)
 }
 
-func statusErrorHandler(resp *http.Response) adaptor.Error {
+// statusErrorHandler reports a response of the upstream that failed: the error
+// it names in base_resp, or else the one the handler of the OpenAI API reads.
+func statusErrorHandler(mt *meta.Meta, resp *http.Response) adaptor.Error {
 	respBody, err := common.GetResponseBody(resp)
 
 	_ = resp.Body.Close()
 	if err != nil {
-		return relaymodel.NewOpenAIError(resp.StatusCode, relaymodel.OpenAIError{
-			Message: err.Error(),
-			Type:    relaymodel.ErrorTypeUpstream,
-			Code:    relaymodel.ErrorCodeBadResponse,
-		})
+		return readError(mt, resp.StatusCode, err)
 	}
 
 	var result ErrorResponse
 	if err := sonic.Unmarshal(respBody, &result); err == nil {
-		if apiErr := baseRespError(result.BaseResp); apiErr != nil {
+		if apiErr := errorOfBaseResp(mt, result.BaseResp); apiErr != nil {
 			return apiErr
 		}
 	}
 
 	resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
-	return openai.ErrorHandler(resp)
+	statusCode, openAIError := openai.GetError(resp)
+
+	return openai.ErrorToClient(mt, statusCode, openAIError)
 }
 
-func TryErrorHanlder(resp *http.Response) adaptor.Error {
+// TryErrorHandler reports the error the upstream sends with HTTP 200 in place
+// of the answer, which it names in base_resp. It returns nil, with the body
+// back on the response, when the body carries none, so the handler of the
+// request reads it. A body that is not JSON is left to that handler as well.
+func TryErrorHandler(mt *meta.Meta, resp *http.Response) adaptor.Error {
 	respBody, err := common.GetResponseBody(resp)
 
 	_ = resp.Body.Close()
 	if err != nil {
-		return relaymodel.NewOpenAIError(resp.StatusCode, relaymodel.OpenAIError{
-			Message: err.Error(),
-			Type:    relaymodel.ErrorTypeUpstream,
-			Code:    relaymodel.ErrorCodeBadResponse,
-		})
+		return readError(mt, resp.StatusCode, err)
 	}
 
 	var result ErrorResponse
-	if err := sonic.Unmarshal(respBody, &result); err != nil {
-		return relaymodel.WrapperOpenAIError(
-			err,
-			"unmarshal_response_body_failed",
-			http.StatusInternalServerError,
-		)
-	}
-
-	if apiErr := baseRespError(result.BaseResp); apiErr != nil {
-		return apiErr
+	if err := sonic.Unmarshal(respBody, &result); err == nil {
+		if apiErr := errorOfBaseResp(mt, result.BaseResp); apiErr != nil {
+			return apiErr
+		}
 	}
 
 	resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
 	return nil
+}
+
+// readError reports a body of the upstream that could not be read. A response
+// that succeeded is reported as the failure of the upstream, so that the relay
+// retries the request.
+func readError(mt *meta.Meta, statusCode int, err error) adaptor.Error {
+	if statusCode < http.StatusBadRequest {
+		statusCode = http.StatusBadGateway
+	}
+
+	return relaymodel.WrapperErrorWithMessage(
+		mt.Mode,
+		statusCode,
+		err.Error(),
+		relaymodel.WithCode(relaymodel.ErrorCodeBadResponse),
+		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+	)
 }

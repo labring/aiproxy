@@ -22,6 +22,7 @@ type EmbeddingResponse struct {
 	Object     string               `json:"object"`
 	Embeddings []EmbeddingData      `json:"data"`
 	Usage      model.EmbeddingUsage `json:"usage"`
+	Error      *model.OpenAIError   `json:"error"`
 }
 
 type EmbeddingData struct {

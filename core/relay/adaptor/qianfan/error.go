@@ -5,15 +5,17 @@ import (
 
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
-	relaymodel "github.com/labring/aiproxy/core/relay/model"
+	"github.com/labring/aiproxy/core/relay/meta"
 )
 
-func ErrorHandler(resp *http.Response) adaptor.Error {
+// ErrorHandler reports a response of the upstream that failed in the format of
+// the request.
+func ErrorHandler(mt *meta.Meta, resp *http.Response) adaptor.Error {
 	statusCode, openAIError := openai.GetError(resp)
 	if openAIError.Code == "system_unsafe" ||
 		openAIError.Type == "unsafe_request" {
 		statusCode = http.StatusBadRequest
 	}
 
-	return relaymodel.NewOpenAIError(statusCode, openAIError)
+	return openai.ErrorToClient(mt, statusCode, openAIError)
 }

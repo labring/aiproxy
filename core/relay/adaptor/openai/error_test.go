@@ -13,6 +13,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/labring/aiproxy/core/relay/mode"
+	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -140,6 +141,14 @@ func TestNonStreamHandlersReportUpstreamError(t *testing.T) {
 			gemini:     `{"error":{"code":502,"message":"<html><body>502 Bad Gateway</body></html>","status":"upstream_error"}}`,
 		},
 		{
+			name:       "no body",
+			statusCode: http.StatusServiceUnavailable,
+			reported:   http.StatusServiceUnavailable,
+			openai:     `{"error":{"code":"bad_response","message":"bad response status code 503","type":"upstream_error","param":"503"}}`,
+			claude:     `{"type":"error","error":{"type":"upstream_error","message":"bad response status code 503"}}`,
+			gemini:     `{"error":{"code":503,"message":"bad response status code 503","status":"upstream_error"}}`,
+		},
+		{
 			name:       "error of the API in a response with HTTP 200",
 			statusCode: http.StatusOK,
 			body:       `{"error":{"message":"bad","type":"invalid_request_error"}}`,
@@ -174,6 +183,48 @@ func TestNonStreamHandlersReportUpstreamError(t *testing.T) {
 				assert.Empty(t, w.Body.String())
 			})
 		}
+	}
+}
+
+// An adaptor that reads the errors of its upstream with GetError reports them
+// in the format of the request.
+func TestErrorToClient(t *testing.T) {
+	t.Parallel()
+
+	e := relaymodel.OpenAIError{
+		Message: "slow down",
+		Type:    "rate_limit_error",
+		Code:    "rate_limit_exceeded",
+	}
+
+	for format, tc := range map[string]struct {
+		mode mode.Mode
+		want string
+	}{
+		"openai": {
+			mode: mode.ChatCompletions,
+			want: `{"error":{"code":"rate_limit_exceeded","message":"slow down","type":"rate_limit_error"}}`,
+		},
+		"claude": {
+			mode: mode.Anthropic,
+			want: `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`,
+		},
+		"gemini": {
+			mode: mode.Gemini,
+			want: `{"error":{"code":429,"message":"slow down","status":"RESOURCE_EXHAUSTED"}}`,
+		},
+	} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+
+			reported, err := openai.ErrorToClient(
+				&meta.Meta{Mode: tc.mode},
+				http.StatusTooManyRequests,
+				e,
+			).MarshalJSON()
+			require.NoError(t, err)
+			assert.JSONEq(t, tc.want, string(reported))
+		})
 	}
 }
 
