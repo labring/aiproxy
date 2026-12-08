@@ -135,7 +135,7 @@ func (a *Adaptor) DoResponse(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHandler(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(meta, resp)
 	}
 
 	switch meta.Mode {
@@ -150,7 +150,7 @@ func (a *Adaptor) DoResponse(
 		}
 		return openai.GeminiHandler(meta, c, resp)
 	case mode.Embeddings:
-		return EmbeddingsHandler(c, resp)
+		return EmbeddingsHandler(meta, c, resp)
 	case mode.ChatCompletions,
 		mode.Completions,
 		mode.AudioTranscription,

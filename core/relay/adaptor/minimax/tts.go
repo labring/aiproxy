@@ -280,14 +280,14 @@ func TTSHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, statusErrorHandler(resp)
+		return adaptor.DoResponseResult{}, statusErrorHandler(meta, resp)
 	}
 
 	if utils.IsStreamResponse(resp) {
 		return ttsStreamHandler(meta, c, resp)
 	}
 
-	if err := TryErrorHanlder(resp); err != nil {
+	if err := TryErrorHandler(meta, resp); err != nil {
 		return adaptor.DoResponseResult{}, err
 	}
 
@@ -393,7 +393,7 @@ func ttsStreamHandler(
 			continue
 		}
 
-		if streamErr := baseRespError(result.BaseResp); streamErr != nil {
+		if streamErr := errorOfBaseResp(meta, result.BaseResp); streamErr != nil {
 			if !written {
 				return adaptor.DoResponseResult{}, streamErr
 			}

@@ -130,8 +130,8 @@ func (a *Adaptor) DoResponse(
 	c *gin.Context,
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
-	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, zhipu.ErrorHandler(resp)
+	if !adaptor.IsSuccessfulResponseStatus(meta.Mode, resp.StatusCode) {
+		return adaptor.DoResponseResult{}, zhipu.ErrorHandler(meta, resp)
 	}
 
 	switch meta.Mode {

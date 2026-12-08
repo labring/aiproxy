@@ -1,20 +1,27 @@
 package streamlake
 
 import (
-	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
-	relaymodel "github.com/labring/aiproxy/core/relay/model"
+	"github.com/labring/aiproxy/core/relay/meta"
 )
 
-func ErrorHandler(resp *http.Response) adaptor.Error {
+// ErrorHandler reports a response of the upstream that failed in the format of
+// the request. The upstream answers a request that comes too soon with HTTP
+// 400, which is a rate limit.
+func ErrorHandler(mt *meta.Meta, resp *http.Response) adaptor.Error {
 	statusCode, openAIError := openai.GetError(resp)
-	if fmt.Sprint(openAIError.Code) == "system_unsafe" ||
-		openAIError.Type == "unsafe_request" {
+
+	switch {
+	case strings.Contains(openAIError.Message, "Request rate increased too quickl"):
+		statusCode = http.StatusTooManyRequests
+		openAIError.Type = "rate_limit_error"
+	case openAIError.Code == "system_unsafe" || openAIError.Type == "unsafe_request":
 		statusCode = http.StatusBadRequest
 	}
 
-	return relaymodel.NewOpenAIError(statusCode, openAIError)
+	return openai.ErrorToClient(mt, statusCode, openAIError)
 }

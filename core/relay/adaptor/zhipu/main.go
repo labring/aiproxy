@@ -7,6 +7,8 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/relay/adaptor"
+	"github.com/labring/aiproxy/core/relay/adaptor/openai"
+	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 )
 
@@ -16,11 +18,12 @@ import (
 // https://open.bigmodel.cn/api/paas/v3/model-api/chatglm_std/sse-invoke
 
 func EmbeddingsHandler(
+	meta *meta.Meta,
 	c *gin.Context,
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHandler(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(meta, resp)
 	}
 
 	defer resp.Body.Close()
@@ -34,6 +37,15 @@ func EmbeddingsHandler(
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	// An error the upstream sends with HTTP 200 is reported as one, so that the
+	// relay retries the request.
+	if zhipuResponse.Error != nil &&
+		(zhipuResponse.Error.Message != "" || zhipuResponse.Error.Code != nil) {
+		statusCode, openAIError := normalizeError(http.StatusBadGateway, *zhipuResponse.Error)
+
+		return adaptor.DoResponseResult{}, openai.OpenAIError(statusCode, openAIError)
 	}
 
 	fullTextResponse := embeddingResponseZhipu2OpenAI(&zhipuResponse)

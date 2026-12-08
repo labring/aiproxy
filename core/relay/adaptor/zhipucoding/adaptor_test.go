@@ -225,6 +225,49 @@ func TestAdaptorDoResponseResponses(t *testing.T) {
 	}
 }
 
+// A response the upstream accepts to run in the background is created, which
+// is a success of the Responses API.
+func TestAdaptorDoResponseAcceptsCreatedResponse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	adaptor := &Adaptor{}
+	m := meta.NewMeta(nil, mode.Responses, "glm-5.3", coremodel.ModelConfig{})
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/responses",
+		strings.NewReader(`{"model":"glm-5.3","input":"hi","background":true}`),
+	)
+	resp := &http.Response{
+		StatusCode: http.StatusCreated,
+		Header: http.Header{
+			"Content-Type": {"application/json"},
+		},
+		Body: io.NopCloser(strings.NewReader(`{
+			"id":"resp_123",
+			"object":"response",
+			"status":"queued",
+			"model":"glm-5.3",
+			"output":[]
+		}`)),
+	}
+
+	result, relayErr := adaptor.DoResponse(m, nil, ctx, resp)
+	if relayErr != nil {
+		t.Fatalf("DoResponse returned error: %v", relayErr)
+	}
+
+	if result.UpstreamID != "resp_123" {
+		t.Fatalf("expected upstream response ID resp_123, got %s", result.UpstreamID)
+	}
+
+	if !strings.Contains(recorder.Body.String(), `"status":"queued"`) {
+		t.Fatalf("expected the response of the upstream, got %q", recorder.Body.String())
+	}
+}
+
 func TestAdaptorDoResponseResponsesStream(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

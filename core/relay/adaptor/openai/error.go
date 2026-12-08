@@ -12,6 +12,7 @@ import (
 	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
+	"github.com/labring/aiproxy/core/relay/mode"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 )
 
@@ -54,13 +55,13 @@ func GetErrorWithBody(statusCode int, respBody []byte) (int, relaymodel.OpenAIEr
 	var errResponse errorResponse
 
 	err := sonic.Unmarshal(respBody, &errResponse)
-	if err != nil {
+
+	switch {
+	case err != nil:
+		// A body that is not JSON, such as the page of a gateway, is the
+		// message of the failure.
 		openAIError.Message = conv.BytesToString(respBody)
-
-		return statusCode, openAIError
-	}
-
-	if errResponse.Error.Message != "" {
+	case errResponse.Error.Message != "":
 		// OpenAI format error, so we override the default one
 		openAIError = errResponse.Error
 	}
@@ -164,6 +165,18 @@ func ErrorHandlerWithBody(statusCode int, respBody []byte) adaptor.Error {
 // OpenAIError reports an error of the upstream to an OpenAI client.
 func OpenAIError(statusCode int, e relaymodel.OpenAIError) adaptor.Error {
 	return relaymodel.NewOpenAIError(statusCode, e)
+}
+
+// ErrorToClient reports an error of the upstream in the format of the request.
+func ErrorToClient(mt *meta.Meta, statusCode int, e relaymodel.OpenAIError) adaptor.Error {
+	switch mt.Mode {
+	case mode.Anthropic:
+		return ClaudeError(statusCode, e)
+	case mode.Gemini:
+		return GeminiError(statusCode, e)
+	default:
+		return OpenAIError(statusCode, e)
+	}
 }
 
 // ClaudeErrorHandler reports a response of the upstream that failed to a

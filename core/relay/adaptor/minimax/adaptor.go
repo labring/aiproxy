@@ -223,7 +223,7 @@ func (a *Adaptor) DoResponse(
 		return TTSHandler(meta, c, resp)
 	default:
 		if !utils.IsStreamResponse(resp) {
-			if err := TryErrorHanlder(resp); err != nil {
+			if err := TryErrorHandler(meta, resp); err != nil {
 				return adaptor.DoResponseResult{}, err
 			}
 		}
