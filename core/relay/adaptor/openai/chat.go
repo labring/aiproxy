@@ -1233,6 +1233,7 @@ func ConvertToolsToResponseTools(tools []relaymodel.Tool) []relaymodel.ResponseT
 		if strict == nil {
 			strict = tool.Function.Strict
 		}
+
 		if strict == nil && tool.Type == relaymodel.ToolChoiceTypeFunction {
 			strict = new(false)
 		}

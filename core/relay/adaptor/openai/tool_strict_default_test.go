@@ -57,6 +57,7 @@ func TestConvertToolsToResponseTools_StrictDefault(t *testing.T) {
 
 	raw0, err := json.Marshal(got[0])
 	require.NoError(t, err)
+
 	var m0 map[string]any
 	require.NoError(t, json.Unmarshal(raw0, &m0))
 	strictVal, hasStrict := m0["strict"]
@@ -75,6 +76,7 @@ func TestConvertToolsToResponseTools_StrictDefault(t *testing.T) {
 	assert.Nil(t, got[3].Strict)
 	raw3, err := json.Marshal(got[3])
 	require.NoError(t, err)
+
 	var m3 map[string]any
 	require.NoError(t, json.Unmarshal(raw3, &m3))
 	_, hasStrict3 := m3["strict"]
@@ -105,7 +107,9 @@ func TestConvertChatToResponsesRequest_LegacyFunctionsStrictDefault(t *testing.T
 	reqBytes, err := json.Marshal(body)
 	require.NoError(t, err)
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBytes))
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBytes),
+	)
 	req.Header.Set("Content-Type", "application/json")
 
 	m := &meta.Meta{ActualModel: "gpt-4o"}
@@ -151,7 +155,12 @@ func TestConvertClaudeToResponsesRequest_ToolsStrictDefault(t *testing.T) {
 	reqBytes, err := json.Marshal(body)
 	require.NoError(t, err)
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", bytes.NewReader(reqBytes))
+	req := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/messages",
+		bytes.NewReader(reqBytes),
+	)
 	req.Header.Set("Content-Type", "application/json")
 
 	m := &meta.Meta{ActualModel: "claude-sonnet-4-5"}
@@ -204,7 +213,12 @@ func TestConvertGeminiToResponsesRequest_ToolsStrictDefault(t *testing.T) {
 	reqBytes, err := json.Marshal(body)
 	require.NoError(t, err)
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", bytes.NewReader(reqBytes))
+	req := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1beta/models/gemini-2.5-pro:generateContent",
+		bytes.NewReader(reqBytes),
+	)
 	req.Header.Set("Content-Type", "application/json")
 
 	m := &meta.Meta{ActualModel: "gemini-2.5-pro"}
