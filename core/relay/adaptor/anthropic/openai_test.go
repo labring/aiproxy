@@ -141,6 +141,31 @@ func TestResponse2OpenAI(t *testing.T) {
 			OriginModel: "claude-3-7-sonnet-20250219",
 		}
 
+		convey.Convey("should keep every text block of a message that also calls tools", func() {
+			data := []byte(`{
+				"id": "msg_123",
+				"type": "message",
+				"role": "assistant",
+				"model": "claude-3-7-sonnet-20250219",
+				"content": [
+					{"type": "text", "text": "Looking it up."},
+					{"type": "tool_use", "id": "toolu_1", "name": "get", "input": {"id": 7}},
+					{"type": "text", "text": "It is 42."}
+				],
+				"stop_reason": "tool_use",
+				"usage": {"input_tokens": 10, "output_tokens": 20}
+			}`)
+
+			resp, err := anthropic.Response2OpenAI(m, data)
+			convey.So(err, convey.ShouldBeNil)
+			convey.So(
+				resp.Choices[0].Message.Content,
+				convey.ShouldEqual,
+				"Looking it up.It is 42.",
+			)
+			convey.So(resp.Choices[0].Message.ToolCalls, convey.ShouldHaveLength, 1)
+		})
+
 		convey.Convey("should handle thinking and signature in content", func() {
 			data := []byte(`{
 				"id": "msg_123",
