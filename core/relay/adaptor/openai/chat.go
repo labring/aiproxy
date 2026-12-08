@@ -1396,6 +1396,31 @@ func appendMessageContentToResponseInput(
 	}
 }
 
+// functionCallOutput converts tool message content to a function_call_output
+// output. Content with images is sent as input content parts, so the model gets
+// the image instead of its JSON encoding.
+func functionCallOutput(content any) any {
+	if text, ok := content.(string); ok {
+		return text
+	}
+
+	var item relaymodel.InputItem
+	appendMessageContentToResponseInput(&item, relaymodel.InputContentTypeInputText, content)
+
+	if slices.ContainsFunc(item.Content, func(part relaymodel.InputContent) bool {
+		return part.Type == "input_image"
+	}) {
+		return item.Content
+	}
+
+	data, err := sonic.MarshalString(content)
+	if err != nil {
+		return ""
+	}
+
+	return data
+}
+
 // ConvertMessagesToInputItems converts Message array to InputItem array for Responses API
 func ConvertMessagesToInputItems(messages []relaymodel.Message) []relaymodel.InputItem {
 	inputItems := make([]relaymodel.InputItem, 0, len(messages))
@@ -1403,23 +1428,11 @@ func ConvertMessagesToInputItems(messages []relaymodel.Message) []relaymodel.Inp
 	for _, msg := range messages {
 		// Handle tool responses (function results from tool role)
 		if msg.Role == relaymodel.RoleTool && msg.ToolCallID != "" {
-			// Extract the actual content from the tool message
-			var output string
-			switch content := msg.Content.(type) {
-			case string:
-				output = content
-			default:
-				// Try to marshal non-string content
-				if data, err := sonic.MarshalString(content); err == nil {
-					output = data
-				}
-			}
-
 			// Create separate InputItem for function call output
 			inputItems = append(inputItems, relaymodel.InputItem{
 				Type:   relaymodel.InputItemTypeFunctionCallOutput,
 				CallID: msg.ToolCallID,
-				Output: output,
+				Output: functionCallOutput(msg.Content),
 			})
 
 			continue

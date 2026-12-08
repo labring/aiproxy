@@ -262,7 +262,7 @@ type InputItem struct {
 	Arguments string `json:"arguments,omitempty"`
 	// Fields for function_result type
 	CallID string `json:"call_id,omitempty"`
-	Output string `json:"output,omitempty"`
+	Output any    `json:"output,omitempty"` // string or []InputContent
 }
 
 // ResponseUsageDetails represents detailed token usage information
