@@ -1960,6 +1960,13 @@ func (s *responsesStreamErrorState) result() adaptor.DoResponseResult {
 		asyncUsage = false
 	}
 
+	// A stream the upstream failed before its end reports no usage. When none
+	// is fetched for it later either, count it the way a finished response
+	// without usage is counted: from the request and the output received.
+	if !asyncUsage && !s.responseEnded && s.usage.TotalTokens == 0 && s.outputText.Len() > 0 {
+		s.usage = s.estimatedUsage().ToModelUsage()
+	}
+
 	return adaptor.DoResponseResult{
 		Usage:      s.usage,
 		UpstreamID: s.responseID,
@@ -2030,9 +2037,6 @@ func ConvertResponsesToChatCompletionStreamResponse(
 	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
 	var (
-		usage               model.Usage
-		responseID          string
-		lastResponse        *relaymodel.Response
 		pendingInitialChunk *relaymodel.ChatCompletionsStreamResponse
 		wroteStream         bool
 		failed              bool
@@ -2103,7 +2107,6 @@ func ConvertResponsesToChatCompletionStreamResponse(
 		}
 
 		errorState.update(&event)
-		usage, responseID, lastResponse = errorState.usage, errorState.responseID, errorState.lastResponse
 
 		if err := errorState.errorBeforeEvent(&event); err != nil {
 			return errorState.result(), err
@@ -2174,11 +2177,7 @@ func ConvertResponsesToChatCompletionStreamResponse(
 		render.OpenaiDone(c)
 	}
 
-	return adaptor.DoResponseResult{
-		Usage:      usage,
-		UpstreamID: responseID,
-		AsyncUsage: responseNeedsAsyncUsage(lastResponse),
-	}, nil
+	return errorState.result(), nil
 }
 
 func responseStreamError(event *relaymodel.ResponseStreamEvent) adaptor.Error {
