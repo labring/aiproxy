@@ -1193,6 +1193,10 @@ func ConvertToolsToResponseTools(tools []relaymodel.Tool) []relaymodel.ResponseT
 			strict = tool.Function.Strict
 		}
 
+		if strict == nil && tool.Type == relaymodel.ToolChoiceTypeFunction {
+			strict = new(false)
+		}
+
 		responseTool := relaymodel.ResponseTool{
 			Type:         tool.Type,
 			Name:         name,
@@ -1233,6 +1237,7 @@ func convertLegacyFunctionsToResponseTools(functions any) []relaymodel.ResponseT
 			Name:        name,
 			Description: description,
 			Parameters:  CleanToolParameters(functionMap["parameters"]),
+			Strict:      new(false),
 		})
 	}
 

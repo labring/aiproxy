@@ -1149,6 +1149,7 @@ func ConvertGeminiToResponsesRequest(
 							Name:        name,
 							Description: description,
 							Parameters:  parameters,
+							Strict:      new(false),
 						})
 					}
 				}
