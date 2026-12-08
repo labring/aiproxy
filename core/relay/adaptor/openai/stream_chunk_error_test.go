@@ -117,6 +117,63 @@ func TestClaudeStreamHandlerReportsErrorBesideAChoice(t *testing.T) {
 	assert.Contains(t, string(must(err.MarshalJSON())), "upstream overloaded")
 }
 
+// The native OpenAI stream reports a failure a chunk carries the same way the
+// conversions of the stream do: the relay can retry before anything was sent,
+// and a stream that already sent output is not ended as a success.
+func TestNativeStreamHandlerReportsErrorChunk(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	run := func(t *testing.T, lines ...string) (*httptest.ResponseRecorder, adaptor.Error) {
+		t.Helper()
+
+		body := strings.Join(append(lines, "", "data: [DONE]", ""), "\n\n")
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}
+
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/chat/completions",
+			nil,
+		)
+
+		mt := &meta.Meta{Mode: mode.ChatCompletions, OriginModel: "gpt-4o", ActualModel: "gpt-4o"}
+
+		_, err := openai.StreamHandler(mt, c, resp, nil)
+
+		return w, err
+	}
+
+	// An error object that arrives before any output is returned to the relay,
+	// which can retry the request on another channel.
+	w, err := run(t, streamErrorChunk)
+	require.NotNil(t, err)
+	assert.Equal(t, http.StatusBadGateway, err.StatusCode())
+	assert.Empty(t, w.Body.String())
+
+	// An error that arrives after output is passed on in the chunk it arrived
+	// in, and the stream does not end as if it had completed.
+	w, err = run(t, streamPartialChunk, streamErrorChunk)
+	require.Nil(t, err)
+
+	out := w.Body.String()
+	assert.Contains(t, out, "partial")
+	assert.Contains(t, out, "upstream overloaded")
+	assert.NotContains(t, out, "[DONE]")
+
+	// A stream that ends with an error finish reason passes the chunk on, and
+	// does not grow the end of a completed stream.
+	w, err = run(t, streamPartialChunk, streamErrorFinish)
+	require.Nil(t, err)
+	assert.Contains(t, w.Body.String(), "finish_reason\":\"error")
+	assert.NotContains(t, w.Body.String(), "[DONE]")
+}
+
 // A chunk that carries its usage and no choice is the one a stream reports
 // last when the client asks for the usage: it is read for an error, carries
 // none, and its usage reaches the client.
