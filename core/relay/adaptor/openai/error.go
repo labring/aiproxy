@@ -109,6 +109,15 @@ func convertRequestError(meta *meta.Meta, message string) adaptor.Error {
 	)
 }
 
+func streamReadError(mt *meta.Meta, err error) adaptor.Error {
+	return relaymodel.WrapperErrorWithMessage(
+		mt.Mode,
+		http.StatusBadGateway,
+		err.Error(),
+		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
+	)
+}
+
 func GetVideoErrorWithBody(statusCode int, respBody []byte) (int, relaymodel.OpenAIVideoError) {
 	openAIError := relaymodel.OpenAIVideoError{}
 

@@ -633,6 +633,7 @@ func StreamHandler(
 	var (
 		usage      relaymodel.ChatUsage
 		upstreamID string
+		writed     bool
 	)
 
 	for scanner.Scan() {
@@ -710,6 +711,8 @@ func StreamHandler(
 		if !rewrite {
 			render.OpenaiBytesData(c, data)
 
+			writed = true
+
 			continue
 		}
 
@@ -719,10 +722,27 @@ func StreamHandler(
 		}
 
 		_ = render.OpenaiObjectData(c, &node)
+		writed = true
 	}
 
+	// A read failure must not be reported to the client as a completed stream.
+	failed := false
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
+
+		readErr := streamReadError(meta, err)
+		// before any output, return the error so the relay can retry
+		if !writed {
+			return adaptor.DoResponseResult{
+				Usage:      usage.ToModelUsage(),
+				UpstreamID: upstreamID,
+			}, readErr
+		}
+
+		// the upstream failed mid-stream: pass the error on instead of ending
+		// the stream as a success
+		_ = render.OpenaiObjectData(c, readErr)
+		failed = true
 	}
 
 	if usage.TotalTokens == 0 && responseText.Len() > 0 {
@@ -731,20 +751,25 @@ func StreamHandler(
 			meta.ActualModel,
 			int64(meta.RequestUsage.InputTokens),
 		)
-		_ = render.OpenaiObjectData(c, &relaymodel.ChatCompletionsStreamResponse{
-			ID:      ChatCompletionID(),
-			Model:   meta.OriginModel,
-			Object:  relaymodel.ChatCompletionChunkObject,
-			Created: time.Now().Unix(),
-			Choices: []*relaymodel.ChatCompletionsStreamResponseChoice{},
-			Usage:   &usage,
-		})
+
+		if !failed {
+			_ = render.OpenaiObjectData(c, &relaymodel.ChatCompletionsStreamResponse{
+				ID:      ChatCompletionID(),
+				Model:   meta.OriginModel,
+				Object:  relaymodel.ChatCompletionChunkObject,
+				Created: time.Now().Unix(),
+				Choices: []*relaymodel.ChatCompletionsStreamResponseChoice{},
+				Usage:   &usage,
+			})
+		}
 	} else if usage.PromptTokens != 0 || usage.CompletionTokens != 0 || usage.TotalTokens != 0 {
 		// some channels leave parts of the usage out
 		usage = *completeUsage(&usage, int64(meta.RequestUsage.InputTokens), 0)
 	}
 
-	render.OpenaiDone(c)
+	if !failed {
+		render.OpenaiDone(c)
+	}
 
 	return adaptor.DoResponseResult{
 		Usage:      usage.ToModelUsage(),

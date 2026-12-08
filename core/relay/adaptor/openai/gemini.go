@@ -318,6 +318,17 @@ func GeminiStreamHandler(
 		}
 	}
 
+	if err := scanner.Err(); err != nil {
+		common.GetLogger(c).Error("error reading stream: " + err.Error())
+
+		readErr := streamReadError(meta, err)
+		if !writed {
+			return adaptor.DoResponseResult{Usage: usage}, readErr
+		}
+
+		_ = render.GeminiObjectData(c, readErr)
+	}
+
 	usage = CompleteStreamUsage(
 		usage,
 		int64(meta.RequestUsage.InputTokens),
