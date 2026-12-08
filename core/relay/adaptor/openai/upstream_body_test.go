@@ -47,6 +47,19 @@ func forwardStream(
 ) (*httptest.ResponseRecorder, adaptor.DoResponseResult) {
 	t.Helper()
 
+	return forwardStreamWithPreHandler(t, mt, nil, chunks...)
+}
+
+// forwardStreamWithPreHandler runs the stream handler, with a pre-handler,
+// against upstream chunks.
+func forwardStreamWithPreHandler(
+	t *testing.T,
+	mt *meta.Meta,
+	preHandler PreHandler,
+	chunks ...string,
+) (*httptest.ResponseRecorder, adaptor.DoResponseResult) {
+	t.Helper()
+
 	body := strings.Join(append(chunks, "", "data: [DONE]", ""), "\n\n")
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -55,7 +68,7 @@ func forwardStream(
 	result, err := StreamHandler(mt, c, &http.Response{
 		StatusCode: http.StatusOK,
 		Body:       io.NopCloser(strings.NewReader(body)),
-	}, nil)
+	}, preHandler)
 	require.Nil(t, err)
 
 	return w, result
@@ -160,6 +173,37 @@ func TestStreamHandlerSkipsMalformedChunk(t *testing.T) {
 	assert.Contains(t, w.Body.String(), `"model":"gpt-4o"`)
 
 	// The usage of the skipped chunk is not taken over, the output is counted instead.
+	assert.EqualValues(t, 7, result.Usage.InputTokens)
+	assert.EqualValues(t, CountTokenText("hi", "upstream-model"), result.Usage.OutputTokens)
+}
+
+// A pre-handler edits a chunk, so a syntax error behind the fields it reads
+// first has to be found before the pre-handler runs.
+func TestStreamHandlerSkipsMalformedChunkBeforePreHandler(t *testing.T) {
+	t.Parallel()
+
+	const (
+		malformed = `data: {"id": "chatcmpl-1", "model": "upstream-model", "choices": [{"index": 0, "delta": {"reasoning": "hidden",, "content": "c"}}]}`
+		content   = `data: {"id": "chatcmpl-1", "model": "upstream-model", "choices": [{"index": 0, "delta": {"reasoning": "r", "content": "hi"}, "finish_reason": "stop"}]}`
+	)
+
+	mt := &meta.Meta{
+		OriginModel:  "upstream-model",
+		ActualModel:  "upstream-model",
+		RequestUsage: model.Usage{InputTokens: 7},
+	}
+
+	w, result := forwardStreamWithPreHandler(
+		t,
+		mt,
+		StreamReasoningToReasoningContentPreHandler,
+		malformed,
+		content,
+	)
+
+	assert.NotContains(t, w.Body.String(), "hidden")
+	assert.Contains(t, w.Body.String(), `"reasoning_content"`)
+	assert.Contains(t, w.Body.String(), "hi")
 	assert.EqualValues(t, 7, result.Usage.InputTokens)
 	assert.EqualValues(t, CountTokenText("hi", "upstream-model"), result.Usage.OutputTokens)
 }

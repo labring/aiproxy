@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/bytedance/sonic"
 	"github.com/gin-gonic/gin"
@@ -173,6 +174,7 @@ func ClaudeStreamHandler(
 	var (
 		messageID           = "msg_" + common.ShortUUID()
 		usage               model.Usage
+		outputText          strings.Builder
 		webSearchQueries    = map[string]struct{}{}
 		webSearchGrounded   bool
 		webSearchGemini3    = isGemini3Meta(meta)
@@ -272,10 +274,7 @@ func ClaudeStreamHandler(
 			_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{Type: "ping"})
 		}
 
-		// Update usage if available
-		if geminiResponse.UsageMetadata != nil {
-			usage = geminiResponse.UsageMetadata.ToModelUsage()
-		}
+		trackStreamUsage(&usage, &outputText, &geminiResponse)
 
 		trackGeminiWebSearch(
 			&geminiResponse,
@@ -412,6 +411,13 @@ func ClaudeStreamHandler(
 
 	usage.WebSearchCount = model.ZeroNullInt64(
 		geminiWebSearchCount(webSearchQueries, webSearchGrounded, webSearchGemini3),
+	)
+
+	usage = openai.CompleteStreamUsage(
+		usage,
+		int64(meta.RequestUsage.InputTokens),
+		outputText.String(),
+		meta.ActualModel,
 	)
 
 	if failed {

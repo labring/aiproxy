@@ -653,6 +653,17 @@ func StreamHandler(
 			continue
 		}
 
+		// The chunk is read lazily, so a syntax error behind the fields read so
+		// far only shows up when the chunk is edited, which would crash. A
+		// pre-handler edits it right away; the handler edits it only to rewrite
+		// the model.
+		modelDiffers := !hasModel(&node, meta.OriginModel)
+		if (preHandler != nil || modelDiffers) && !sonic.Valid(data) {
+			log.Error("error unmarshalling stream response: invalid json")
+
+			continue
+		}
+
 		modified := false
 		if preHandler != nil {
 			modified, err = preHandler(meta, &node)
@@ -668,14 +679,7 @@ func StreamHandler(
 			continue
 		}
 
-		// The chunk is read lazily, so a syntax error behind the fields read so
-		// far only shows up when the chunk is rewritten, which would crash.
-		rewrite := modified || !hasModel(&node, meta.OriginModel)
-		if rewrite && !sonic.Valid(data) {
-			log.Error("error unmarshalling stream response: invalid json")
-
-			continue
-		}
+		rewrite := modified || modelDiffers
 
 		if u != nil {
 			usage = *u
@@ -685,11 +689,7 @@ func StreamHandler(
 
 		// Extract upstream ID from response if available
 		if upstreamID == "" {
-			if idNode := node.Get("id"); idNode.Exists() && idNode.TypeSafe() != ast.V_NULL {
-				if id, err := idNode.String(); err == nil && id != "" {
-					upstreamID = id
-				}
-			}
+			upstreamID = chunkID(&node)
 		}
 
 		for _, choice := range ch {
@@ -778,6 +778,22 @@ func StreamHandler(
 		Usage:      usage.ToModelUsage(),
 		UpstreamID: upstreamID,
 	}, nil
+}
+
+// chunkID returns the id a chunk reports. A chunk without one, or with an id
+// of another type than a string, reports nothing.
+func chunkID(node *ast.Node) string {
+	idNode := node.Get("id")
+	if !idNode.Exists() || idNode.TypeSafe() == ast.V_NULL {
+		return ""
+	}
+
+	id, err := idNode.String()
+	if err != nil || id == "" {
+		return ""
+	}
+
+	return id
 }
 
 func GetUsageOrChoicesResponseFromNode(
@@ -907,21 +923,16 @@ func completeUsage(
 	return &completed
 }
 
-// upstreamErrorFromNode detects error bodies that some OpenAI-compatible
+// upstreamOpenAIErrorFromBytes detects error bodies that some OpenAI-compatible
 // channels return with HTTP 200, either as {"error":{...}} or as a flat
 // {"code":N,"message":"..."}. It returns nil when the body carries no error.
-func upstreamErrorFromNode(node *ast.Node) adaptor.Error {
-	raw, err := node.Raw()
-	if err != nil {
-		return nil
-	}
-
+func upstreamOpenAIErrorFromBytes(raw []byte) *relaymodel.OpenAIError {
 	var body struct {
 		Error   *relaymodel.OpenAIError `json:"error"`
 		Code    any                     `json:"code"`
 		Message string                  `json:"message"`
 	}
-	if sonic.UnmarshalString(raw, &body) != nil {
+	if sonic.Unmarshal(raw, &body) != nil {
 		return nil
 	}
 
@@ -944,7 +955,28 @@ func upstreamErrorFromNode(node *ast.Node) adaptor.Error {
 		return nil
 	}
 
-	return relaymodel.NewOpenAIError(http.StatusBadGateway, openAIError)
+	return &openAIError
+}
+
+func upstreamErrorFromBytes(raw []byte) adaptor.Error {
+	openAIError := upstreamOpenAIErrorFromBytes(raw)
+	if openAIError == nil {
+		return nil
+	}
+
+	return relaymodel.NewOpenAIError(http.StatusBadGateway, *openAIError)
+}
+
+// upstreamErrorFromNode detects error bodies that some OpenAI-compatible
+// channels return with HTTP 200, either as {"error":{...}} or as a flat
+// {"code":N,"message":"..."}. It returns nil when the body carries no error.
+func upstreamErrorFromNode(node *ast.Node) adaptor.Error {
+	raw, err := node.Raw()
+	if err != nil {
+		return nil
+	}
+
+	return upstreamErrorFromBytes([]byte(raw))
 }
 
 func Handler(

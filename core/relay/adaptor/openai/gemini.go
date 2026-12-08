@@ -265,6 +265,7 @@ func GeminiStreamHandler(
 	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
 	usage := model.Usage{}
+	outputText := strings.Builder{}
 	streamState := NewGeminiStreamState()
 	writed := false
 
@@ -299,6 +300,16 @@ func GeminiStreamHandler(
 			usage = openaiResp.Usage.ToModelUsage()
 		}
 
+		// The output is counted for as long as the stream reports no usage
+		// with a total, so that a stream that reports none is still counted.
+		if usage.TotalTokens == 0 {
+			for _, choice := range openaiResp.Choices {
+				if choice != nil {
+					outputText.WriteString(choice.Delta.StringContent())
+				}
+			}
+		}
+
 		// Convert to Gemini stream format
 		geminiResp := streamState.ConvertOpenAIStreamToGemini(meta, &openaiResp)
 		if geminiResp != nil {
@@ -317,6 +328,13 @@ func GeminiStreamHandler(
 
 		_ = render.GeminiObjectData(c, readErr)
 	}
+
+	usage = CompleteStreamUsage(
+		usage,
+		int64(meta.RequestUsage.InputTokens),
+		outputText.String(),
+		meta.ActualModel,
+	)
 
 	return adaptor.DoResponseResult{Usage: usage}, nil
 }
@@ -492,13 +510,31 @@ func GeminiHandler(
 
 	defer resp.Body.Close()
 
+	body, err := common.GetResponseBody(resp)
+	if err != nil {
+		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+			err,
+			"read_response_body_failed",
+			http.StatusInternalServerError,
+		)
+	}
+
 	var openaiResp relaymodel.TextResponse
-	if err := sonic.ConfigDefault.NewDecoder(resp.Body).Decode(&openaiResp); err != nil {
+	if err := sonic.Unmarshal(body, &openaiResp); err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	if len(openaiResp.Choices) == 0 &&
+		openaiResp.Usage.TotalTokens == 0 &&
+		openaiResp.Usage.PromptTokens == 0 &&
+		openaiResp.Usage.CompletionTokens == 0 {
+		if upstreamErr := upstreamErrorFromBytes(body); upstreamErr != nil {
+			return adaptor.DoResponseResult{}, upstreamErr
+		}
 	}
 
 	// A usage the upstream leaves out of a response with output is completed
