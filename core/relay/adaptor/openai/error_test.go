@@ -128,7 +128,7 @@ func TestNonStreamHandlersReportUpstreamError(t *testing.T) {
 			reported:   http.StatusBadRequest,
 			openai:     `{"error":{"code":"x","message":"bad","type":"upstream_error"}}`,
 			claude:     `{"type":"error","error":{"type":"upstream_error","message":"bad"}}`,
-			gemini:     `{"error":{"code":400,"message":"bad","status":"INVALID_ARGUMENT"}}`,
+			gemini:     `{"error":{"code":400,"message":"bad","status":"upstream_error"}}`,
 		},
 		{
 			name:       "a page of a gateway, which carries no error",
@@ -137,7 +137,7 @@ func TestNonStreamHandlersReportUpstreamError(t *testing.T) {
 			reported:   http.StatusBadGateway,
 			openai:     `{"error":{"code":"bad_response","message":"<html><body>502 Bad Gateway</body></html>","type":"upstream_error","param":"502"}}`,
 			claude:     `{"type":"error","error":{"type":"upstream_error","message":"<html><body>502 Bad Gateway</body></html>"}}`,
-			gemini:     `{"error":{"code":502,"message":"<html><body>502 Bad Gateway</body></html>","status":"UNAVAILABLE"}}`,
+			gemini:     `{"error":{"code":502,"message":"<html><body>502 Bad Gateway</body></html>","status":"upstream_error"}}`,
 		},
 		{
 			name:       "error of the API in a response with HTTP 200",
@@ -223,7 +223,7 @@ func TestNonStreamHandlersReportFailedResponse(t *testing.T) {
 			case "gemini":
 				assert.JSONEq(
 					t,
-					`{"error":{"code":502,"message":"boom","status":"UNAVAILABLE"}}`,
+					`{"error":{"code":502,"message":"boom","status":"upstream_error"}}`,
 					string(body),
 				)
 			}

@@ -162,7 +162,7 @@ func TestNonStreamHandlersReportUpstreamError(t *testing.T) {
 			reported:   http.StatusBadGateway,
 			claude:     `{"type":"error","error":{"type":"upstream_error","message":"bad"}}`,
 			openai:     `{"error":{"code":"upstream_error","message":"bad","type":"upstream_error"}}`,
-			gemini:     `{"error":{"code":502,"message":"bad","status":"UNAVAILABLE"}}`,
+			gemini:     `{"error":{"code":502,"message":"bad","status":"upstream_error"}}`,
 		},
 		{
 			name:       "a page of a gateway, which carries no error",
@@ -171,7 +171,7 @@ func TestNonStreamHandlersReportUpstreamError(t *testing.T) {
 			reported:   http.StatusBadGateway,
 			claude:     `{"type":"error","error":{"type":"upstream_error","message":"<html><body>502 Bad Gateway</body></html>"}}`,
 			openai:     `{"error":{"code":"upstream_error","message":"<html><body>502 Bad Gateway</body></html>","type":"upstream_error"}}`,
-			gemini:     `{"error":{"code":502,"message":"<html><body>502 Bad Gateway</body></html>","status":"UNAVAILABLE"}}`,
+			gemini:     `{"error":{"code":502,"message":"<html><body>502 Bad Gateway</body></html>","status":"upstream_error"}}`,
 		},
 		{
 			name:       "an empty body",
@@ -180,7 +180,7 @@ func TestNonStreamHandlersReportUpstreamError(t *testing.T) {
 			reported:   http.StatusInternalServerError,
 			claude:     `{"type":"error","error":{"type":"upstream_error","message":"bad response status code 500"}}`,
 			openai:     `{"error":{"code":"upstream_error","message":"bad response status code 500","type":"upstream_error"}}`,
-			gemini:     `{"error":{"code":500,"message":"bad response status code 500","status":"INTERNAL"}}`,
+			gemini:     `{"error":{"code":500,"message":"bad response status code 500","status":"upstream_error"}}`,
 		},
 	}
 

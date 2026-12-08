@@ -217,8 +217,13 @@ func GeminiError(statusCode int, e relaymodel.AnthropicError) adaptor.Error {
 
 // geminiStatus returns the status of the Gemini API for an error of the Claude
 // API: the one its type names, or else the one of the status it is reported
-// with.
+// with. An error the upstream sent without a type is the failure of the
+// upstream, as it is for every client format.
 func geminiStatus(statusCode int, typ string) string {
+	if typ == relaymodel.ErrorTypeUpstream {
+		return typ
+	}
+
 	switch typ {
 	case "invalid_request_error", "request_too_large":
 		return "INVALID_ARGUMENT"
