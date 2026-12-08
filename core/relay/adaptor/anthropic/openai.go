@@ -432,8 +432,11 @@ func (s *StreamState) StreamResponse2OpenAI(
 
 	switch claudeResponse.Type {
 	case "error":
+		// The event arrived in the body of a response with HTTP 200, so the
+		// status the type calls for is derived the same way as the one of a
+		// non-stream error body.
 		return nil, OpenAIErrorHandlerWithBody(
-			http.StatusBadRequest,
+			http.StatusOK,
 			respData,
 		)
 	case "ping", "message_stop", "content_block_stop":
@@ -539,7 +542,7 @@ func Response2OpenAI(
 		)
 	}
 
-	if statusCode, e := responseError(respData, &claudeResponse); e != nil {
+	if statusCode, e := ResponseError(respData, &claudeResponse); e != nil {
 		return nil, OpenAIError(statusCode, *e)
 	}
 
@@ -628,7 +631,7 @@ func ResponseUsage(
 		)
 	}
 
-	if statusCode, e := responseError(respBody, &response); e != nil {
+	if statusCode, e := ResponseError(respBody, &response); e != nil {
 		return model.Usage{}, "", relaymodel.NewAnthropicError(statusCode, *e)
 	}
 

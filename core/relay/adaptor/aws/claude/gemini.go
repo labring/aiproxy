@@ -66,6 +66,12 @@ func GeminiHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 		)
 	}
 
+	// An error the upstream sends in the body of a response with HTTP 200 is
+	// reported as one, so that the relay retries the request.
+	if statusCode, e := anthropic.ResponseError(awsResp.Body, &claudeResp); e != nil {
+		return adaptor.DoResponseResult{}, anthropic.GeminiError(statusCode, *e)
+	}
+
 	// Convert to Gemini format
 	geminiResp := anthropic.ConvertClaudeToGeminiResponse(meta, &claudeResp)
 

@@ -679,6 +679,17 @@ func imageStreamHandler(
 
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading gemini image stream: " + err.Error())
+
+		// The stream stopped before any image arrived: what the client would
+		// get is a failed generation, not an empty answer.
+		if imageIndex == 0 && upstreamError == nil {
+			return adaptor.DoResponseResult{Usage: usage},
+				relaymodel.WrapperOpenAIErrorWithMessage(
+					err.Error(),
+					relaymodel.ErrorTypeUpstream,
+					http.StatusBadGateway,
+				)
+		}
 	}
 
 	if imageIndex == 0 {

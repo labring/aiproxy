@@ -245,7 +245,7 @@ func GeminiHandler(
 
 	// An error the upstream sends in the body of a response with HTTP 200 is
 	// reported as one, so that the relay retries the request.
-	if statusCode, e := responseError(respBody, &claudeResp); e != nil {
+	if statusCode, e := ResponseError(respBody, &claudeResp); e != nil {
 		return adaptor.DoResponseResult{}, GeminiError(statusCode, *e)
 	}
 
@@ -324,7 +324,10 @@ func GeminiStreamHandler(
 		}
 
 		if claudeResp.Type == "error" {
-			streamErr := GeminiErrorHandlerWithBody(http.StatusBadRequest, data)
+			// The event arrived in the body of a response with HTTP 200, so
+			// the status the type calls for is derived the same way as the
+			// one of a non-stream error body.
+			streamErr := GeminiErrorHandlerWithBody(http.StatusOK, data)
 			if !writed {
 				return adaptor.DoResponseResult{
 					Usage:      usage,

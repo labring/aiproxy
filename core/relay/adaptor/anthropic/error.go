@@ -135,11 +135,11 @@ func errorInBody(respBody []byte) (int, *relaymodel.AnthropicError) {
 	return statusCode, &reported
 }
 
-// responseError reads the error the upstream sent in the body of a response
+// ResponseError reads the error the upstream sent in the body of a response
 // with HTTP 200, which was read into response. An answer is a message, so the
 // body of any other response is read as an error: looking for the error in the
 // text of an answer costs a scan of the whole body.
-func responseError(
+func ResponseError(
 	respBody []byte,
 	response *relaymodel.ClaudeResponse,
 ) (int, *relaymodel.AnthropicError) {

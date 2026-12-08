@@ -233,12 +233,16 @@ func TTSDoRequest(meta *meta.Meta, req *http.Request) (*http.Response, error) {
 
 	writer, err := conn.NextWriter(websocket.BinaryMessage)
 	if err != nil {
+		_ = conn.Close()
+
 		return nil, err
 	}
 	defer writer.Close()
 
 	_, err = io.Copy(writer, req.Body)
 	if err != nil {
+		_ = conn.Close()
+
 		return nil, err
 	}
 
