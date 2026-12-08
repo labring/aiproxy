@@ -638,19 +638,7 @@ func ClaudeStreamHandler(
 	// Close the last open content block
 	closeCurrentBlock()
 
-	// Calculate final usage if not provided
-	if usage.TotalTokens == 0 && (contentText.Len() > 0 || thinkingText.Len() > 0) {
-		totalText := contentText.String()
-		if thinkingText.Len() > 0 {
-			totalText = thinkingText.String() + "\n" + totalText
-		}
-
-		usage = ResponseText2Usage(
-			totalText,
-			meta.ActualModel,
-			int64(meta.RequestUsage.InputTokens),
-		)
-	}
+	usage = streamUsage(usage, contentText.String(), thinkingText.String(), meta)
 
 	if streamErr != nil {
 		log.Errorf("response error: %+v", streamErr)
@@ -683,7 +671,29 @@ func ClaudeStreamHandler(
 	return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
 }
 
-// ClaudeHandler handles OpenAI non-streaming responses and converts them to Claude format
+// streamUsage returns the usage of a stream. A stream that reports none is
+// counted from its text, the thinking first.
+func streamUsage(
+	usage relaymodel.ChatUsage,
+	contentText, thinkingText string,
+	mt *meta.Meta,
+) relaymodel.ChatUsage {
+	if usage.TotalTokens != 0 || (contentText == "" && thinkingText == "") {
+		return usage
+	}
+
+	if thinkingText != "" {
+		thinkingText += "\n"
+	}
+
+	return ResponseText2Usage(
+		thinkingText+contentText,
+		mt.ActualModel,
+		int64(mt.RequestUsage.InputTokens),
+	)
+}
+
+// ClaudeHandler handles OpenAI non-streaming responses and converts to Claude format
 func ClaudeHandler(
 	meta *meta.Meta,
 	c *gin.Context,
