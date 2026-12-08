@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/labring/aiproxy/core/common"
+	coremodel "github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/model"
 )
 
@@ -51,6 +52,38 @@ func CompleteUsage(
 	}
 
 	return completeUsage(usage, requestTokens, completionTokens)
+}
+
+// CompleteStreamUsage returns the usage of a stream with the parts the upstream
+// left out filled in, the same way as CompleteUsage does for a response. The
+// completion tokens are counted from the output text collected while the
+// stream reported no usage. A stream without output and usage is left as it is.
+func CompleteStreamUsage(
+	usage coremodel.Usage,
+	requestTokens int64,
+	outputText, modelName string,
+) coremodel.Usage {
+	if usage.InputTokens == 0 && usage.OutputTokens == 0 &&
+		usage.TotalTokens == 0 && outputText == "" {
+		return usage
+	}
+
+	completed := CompleteUsage(
+		&model.ChatUsage{
+			PromptTokens:     int64(usage.InputTokens),
+			CompletionTokens: int64(usage.OutputTokens),
+			TotalTokens:      int64(usage.TotalTokens),
+		},
+		requestTokens,
+		outputText,
+		modelName,
+	)
+
+	usage.InputTokens = coremodel.ZeroNullInt64(completed.PromptTokens)
+	usage.OutputTokens = coremodel.ZeroNullInt64(completed.CompletionTokens)
+	usage.TotalTokens = coremodel.ZeroNullInt64(completed.TotalTokens)
+
+	return usage
 }
 
 func ChatCompletionID() string {

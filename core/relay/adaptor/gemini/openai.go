@@ -1725,6 +1725,7 @@ func StreamHandler(
 	scanner := utils.NewStreamScanner(resp.Body, meta.ActualModel)
 
 	usage := model.Usage{}
+	outputText := strings.Builder{}
 	webSearchQueries := map[string]struct{}{}
 	webSearchGrounded := false
 	webSearchGemini3 := isGemini3Meta(meta)
@@ -1782,9 +1783,7 @@ func StreamHandler(
 			}
 		}
 
-		if response.Usage != nil {
-			usage = geminiResponse.UsageMetadata.ToModelUsage()
-		}
+		trackStreamUsage(&usage, &outputText, &geminiResponse)
 
 		trackGeminiWebSearch(
 			&geminiResponse,
@@ -1812,13 +1811,39 @@ func StreamHandler(
 		failed = true
 	}
 
-	if !failed {
-		render.OpenaiDone(c)
-	}
-
 	usage.WebSearchCount = model.ZeroNullInt64(
 		geminiWebSearchCount(webSearchQueries, webSearchGrounded, webSearchGemini3),
 	)
+
+	// A stream that reports no usage is counted from the request and its
+	// output, and the count is sent as the last chunk the way OpenAI reports it.
+	counted := usage.TotalTokens == 0 && outputText.Len() > 0
+
+	usage = openai.CompleteStreamUsage(
+		usage,
+		int64(meta.RequestUsage.InputTokens),
+		outputText.String(),
+		meta.ActualModel,
+	)
+
+	if counted && !failed {
+		_ = render.OpenaiObjectData(c, &relaymodel.ChatCompletionsStreamResponse{
+			ID:      openai.ChatCompletionID(),
+			Model:   meta.OriginModel,
+			Object:  relaymodel.ChatCompletionChunkObject,
+			Created: time.Now().Unix(),
+			Choices: []*relaymodel.ChatCompletionsStreamResponseChoice{},
+			Usage: &relaymodel.ChatUsage{
+				PromptTokens:     int64(usage.InputTokens),
+				CompletionTokens: int64(usage.OutputTokens),
+				TotalTokens:      int64(usage.TotalTokens),
+			},
+		})
+	}
+
+	if !failed {
+		render.OpenaiDone(c)
+	}
 
 	return adaptor.DoResponseResult{Usage: usage}, nil
 }

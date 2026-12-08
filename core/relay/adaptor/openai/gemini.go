@@ -265,6 +265,7 @@ func GeminiStreamHandler(
 	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
 	usage := model.Usage{}
+	outputText := strings.Builder{}
 	streamState := NewGeminiStreamState()
 	writed := false
 
@@ -299,6 +300,16 @@ func GeminiStreamHandler(
 			usage = openaiResp.Usage.ToModelUsage()
 		}
 
+		// The output is counted for as long as the stream reports no usage
+		// with a total, so that a stream that reports none is still counted.
+		if usage.TotalTokens == 0 {
+			for _, choice := range openaiResp.Choices {
+				if choice != nil {
+					outputText.WriteString(choice.Delta.StringContent())
+				}
+			}
+		}
+
 		// Convert to Gemini stream format
 		geminiResp := streamState.ConvertOpenAIStreamToGemini(meta, &openaiResp)
 		if geminiResp != nil {
@@ -306,6 +317,13 @@ func GeminiStreamHandler(
 			writed = true
 		}
 	}
+
+	usage = CompleteStreamUsage(
+		usage,
+		int64(meta.RequestUsage.InputTokens),
+		outputText.String(),
+		meta.ActualModel,
+	)
 
 	return adaptor.DoResponseResult{Usage: usage}, nil
 }
