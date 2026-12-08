@@ -135,6 +135,8 @@ func AlphaSearchHandler(
 		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
+	defer resp.Body.Close()
+
 	responseBody, err := common.GetResponseBody(resp)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(

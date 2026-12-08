@@ -358,14 +358,26 @@ type synResp struct {
 
 //nolint:gosec
 func parseResponse(res []byte) (resp synResp, err error) {
+	// The frame comes from the upstream, and any field of it is read by
+	// position: a frame that is too short for its type is refused instead of
+	// being read past its end.
+	if len(res) < 4 {
+		return resp, errors.New("message too short")
+	}
+
 	// protoVersion := res[0] >> 4
-	headSize := res[0] & 0x0f
+	headSize := int(res[0] & 0x0f)
 	messageType := res[1] >> 4
 	messageTypeSpecificFlags := res[1] & 0x0f
 	// serializationMethod := res[2] >> 4
 	messageCompression := res[2] & 0x0f
 	// reserve := res[3]
 	// headerExtensions := res[4 : headSize*4]
+
+	if headSize*4 > len(res) {
+		return resp, errors.New("message header exceeds its length")
+	}
+
 	payload := res[headSize*4:]
 
 	// audio-only server response
@@ -373,6 +385,10 @@ func parseResponse(res []byte) (resp synResp, err error) {
 	case 0xb:
 		// no sequence number as ACK
 		if messageTypeSpecificFlags != 0 {
+			if len(payload) < 8 {
+				return resp, errors.New("audio message too short")
+			}
+
 			sequenceNumber := int32(binary.BigEndian.Uint32(payload[0:4]))
 			// payloadSize := int32(binary.BigEndian.Uint32(payload[4:8]))
 			payload = payload[8:]
@@ -386,6 +402,10 @@ func parseResponse(res []byte) (resp synResp, err error) {
 		return resp, err
 	case 0xf:
 		// code := int32(binary.BigEndian.Uint32(payload[0:4]))
+		if len(payload) < 8 {
+			return resp, errors.New("error message too short")
+		}
+
 		errMsg := payload[8:]
 		if messageCompression == 1 {
 			errMsg, err = gzipDecompress(errMsg)

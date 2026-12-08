@@ -199,15 +199,12 @@ loop:
 	}
 
 	if usage == nil {
+		completionTokens := openai.CountTokenText(responseText.String(), meta.OriginModel)
+		promptTokens := int64(meta.RequestUsage.InputTokens)
 		usage = &relaymodel.ChatUsage{
-			PromptTokens:     int64(meta.RequestUsage.InputTokens),
-			CompletionTokens: openai.CountTokenText(responseText.String(), meta.OriginModel),
-			TotalTokens: int64(
-				meta.RequestUsage.InputTokens,
-			) + openai.CountTokenText(
-				responseText.String(),
-				meta.OriginModel,
-			),
+			PromptTokens:     promptTokens,
+			CompletionTokens: completionTokens,
+			TotalTokens:      promptTokens + completionTokens,
 		}
 
 		if !failed {
