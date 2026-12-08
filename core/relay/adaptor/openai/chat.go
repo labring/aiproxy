@@ -895,21 +895,16 @@ func completeUsage(
 	return &completed
 }
 
-// upstreamErrorFromNode detects error bodies that some OpenAI-compatible
+// upstreamOpenAIErrorFromBytes detects error bodies that some OpenAI-compatible
 // channels return with HTTP 200, either as {"error":{...}} or as a flat
 // {"code":N,"message":"..."}. It returns nil when the body carries no error.
-func upstreamErrorFromNode(node *ast.Node) adaptor.Error {
-	raw, err := node.Raw()
-	if err != nil {
-		return nil
-	}
-
+func upstreamOpenAIErrorFromBytes(raw []byte) *relaymodel.OpenAIError {
 	var body struct {
 		Error   *relaymodel.OpenAIError `json:"error"`
 		Code    any                     `json:"code"`
 		Message string                  `json:"message"`
 	}
-	if sonic.UnmarshalString(raw, &body) != nil {
+	if sonic.Unmarshal(raw, &body) != nil {
 		return nil
 	}
 
@@ -932,7 +927,28 @@ func upstreamErrorFromNode(node *ast.Node) adaptor.Error {
 		return nil
 	}
 
-	return relaymodel.NewOpenAIError(http.StatusBadGateway, openAIError)
+	return &openAIError
+}
+
+func upstreamErrorFromBytes(raw []byte) adaptor.Error {
+	openAIError := upstreamOpenAIErrorFromBytes(raw)
+	if openAIError == nil {
+		return nil
+	}
+
+	return relaymodel.NewOpenAIError(http.StatusBadGateway, *openAIError)
+}
+
+// upstreamErrorFromNode detects error bodies that some OpenAI-compatible
+// channels return with HTTP 200, either as {"error":{...}} or as a flat
+// {"code":N,"message":"..."}. It returns nil when the body carries no error.
+func upstreamErrorFromNode(node *ast.Node) adaptor.Error {
+	raw, err := node.Raw()
+	if err != nil {
+		return nil
+	}
+
+	return upstreamErrorFromBytes([]byte(raw))
 }
 
 func Handler(

@@ -499,13 +499,31 @@ func GeminiHandler(
 
 	defer resp.Body.Close()
 
+	body, err := common.GetResponseBody(resp)
+	if err != nil {
+		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+			err,
+			"read_response_body_failed",
+			http.StatusInternalServerError,
+		)
+	}
+
 	var openaiResp relaymodel.TextResponse
-	if err := sonic.ConfigDefault.NewDecoder(resp.Body).Decode(&openaiResp); err != nil {
+	if err := sonic.Unmarshal(body, &openaiResp); err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	if len(openaiResp.Choices) == 0 &&
+		openaiResp.Usage.TotalTokens == 0 &&
+		openaiResp.Usage.PromptTokens == 0 &&
+		openaiResp.Usage.CompletionTokens == 0 {
+		if upstreamErr := upstreamErrorFromBytes(body); upstreamErr != nil {
+			return adaptor.DoResponseResult{}, upstreamErr
+		}
 	}
 
 	// A usage the upstream leaves out of a response with output is completed
