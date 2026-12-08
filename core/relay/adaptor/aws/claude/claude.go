@@ -21,23 +21,23 @@ import (
 func Handler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, adaptor.Error) {
 	resp, ok := meta.Get(ResponseOutput)
 	if !ok {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicErrorWithMessage(
 			"missing response",
-			nil,
+			relaymodel.ErrorTypeAIPROXY,
 			http.StatusInternalServerError,
 		)
 	}
 
 	awsResp, ok := resp.(*bedrockruntime.InvokeModelOutput)
 	if !ok {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
-			"unknow response type",
-			nil,
+		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicErrorWithMessage(
+			"unknown response type",
+			relaymodel.ErrorTypeAIPROXY,
 			http.StatusInternalServerError,
 		)
 	}
 
-	openaiResp, adaptorErr := anthropic.Response2OpenAI(meta, awsResp.Body)
+	usage, upstreamID, adaptorErr := anthropic.ResponseUsage(meta, awsResp.Body)
 	if adaptorErr != nil {
 		return adaptor.DoResponseResult{}, adaptorErr
 	}
@@ -47,26 +47,26 @@ func Handler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, adaptor
 	_, _ = c.Writer.Write(awsResp.Body)
 
 	return adaptor.DoResponseResult{
-		Usage:      openaiResp.Usage.ToModelUsage(),
-		UpstreamID: openaiResp.ID,
+		Usage:      usage,
+		UpstreamID: upstreamID,
 	}, nil
 }
 
 func StreamHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, adaptor.Error) {
 	resp, ok := meta.Get(ResponseOutput)
 	if !ok {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicErrorWithMessage(
 			"missing response",
-			nil,
+			relaymodel.ErrorTypeAIPROXY,
 			http.StatusInternalServerError,
 		)
 	}
 
 	awsResp, ok := resp.(*bedrockruntime.InvokeModelWithResponseStreamOutput)
 	if !ok {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
-			"unknow response type",
-			nil,
+		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicErrorWithMessage(
+			"unknown response type",
+			relaymodel.ErrorTypeAIPROXY,
 			http.StatusInternalServerError,
 		)
 	}
@@ -114,7 +114,9 @@ func StreamHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 						}
 					}
 
-					return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, err
+					return adaptor.DoResponseResult{
+						Usage: usage.ToModelUsage(),
+					}, anthropic.StreamEventError(data)
 				}
 			}
 

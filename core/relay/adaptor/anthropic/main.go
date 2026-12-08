@@ -475,7 +475,7 @@ func StreamHandler(
 						responseText.String(),
 						m,
 					).ToModelUsage(),
-				}, err
+				}, StreamEventError(data)
 			}
 		}
 
@@ -690,7 +690,7 @@ func Handler(
 		)
 	}
 
-	fullTextResponse, adaptorErr := Response2OpenAI(meta, respBody)
+	usage, upstreamID, adaptorErr := ResponseUsage(meta, respBody)
 	if adaptorErr != nil {
 		return adaptor.DoResponseResult{}, adaptorErr
 	}
@@ -721,7 +721,7 @@ func Handler(
 	_, _ = c.Writer.Write(respBody)
 
 	return adaptor.DoResponseResult{
-		Usage:      fullTextResponse.Usage.ToModelUsage(),
-		UpstreamID: fullTextResponse.ID,
+		Usage:      usage,
+		UpstreamID: upstreamID,
 	}, nil
 }

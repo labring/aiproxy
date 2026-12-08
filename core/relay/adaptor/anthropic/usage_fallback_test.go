@@ -187,10 +187,8 @@ func TestNonStreamHandlersLeaveResponseWithoutOutputUnbilled(t *testing.T) {
 
 				_, result, err := forwardResponse(t, handler, mt, body)
 
-				// The native and the OpenAI format report the error.
-				if format != "gemini" {
-					require.NotNil(t, err)
-				}
+				// Every client format reports the error.
+				require.NotNil(t, err)
 
 				assert.Equal(t, model.Usage{}, result.Usage)
 			})

@@ -241,7 +241,7 @@ func TestGeminiStreamHandler_ErrorChunkAfterOutput(t *testing.T) {
 	require.Nil(t, err)
 	assert.Contains(t, output, `"text":"Hel"`)
 	assert.Contains(t, output, `"message":"Overloaded"`)
-	assert.Contains(t, output, `"status":"overloaded_error"`)
+	assert.Contains(t, output, `"status":"UNAVAILABLE"`)
 }
 
 func TestOpenaiStreamHandler_ErrorChunkAfterOutput(t *testing.T) {
