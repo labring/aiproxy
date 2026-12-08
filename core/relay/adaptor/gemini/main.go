@@ -205,20 +205,26 @@ func NativeHandler(
 
 	respBody, err := common.GetResponseBody(resp)
 	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
 			err,
-			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
 	}
 
 	var geminiResponse relaymodel.GeminiChatResponse
 	if err := sonic.Unmarshal(respBody, &geminiResponse); err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
 			err,
-			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	// An error the upstream sends with HTTP 200 is reported as one, so that the
+	// relay retries the request.
+	if geminiResponse.Error != nil {
+		statusCode, e := errorWithoutStatus(*geminiResponse.Error)
+
+		return adaptor.DoResponseResult{}, GeminiError(statusCode, e)
 	}
 
 	// Calculate usage
@@ -318,6 +324,7 @@ func NativeStreamHandler(
 	webSearchGemini3 := isGemini3Meta(meta)
 	writed := false
 	finished := false
+	failed := false
 
 	for scanner.Scan() {
 		data := scanner.Bytes()
@@ -330,6 +337,19 @@ func NativeStreamHandler(
 		// Parse to extract usage metadata and web search count
 		var geminiResp relaymodel.GeminiChatResponse
 		if err := sonic.Unmarshal(data, &geminiResp); err == nil {
+			// An error the upstream sends before any output is reported as one,
+			// so that the relay can retry the request. Further on it is passed
+			// on as it is, in the format of the client, and ends the answer.
+			if geminiResp.Error != nil {
+				if !writed {
+					statusCode, e := errorWithoutStatus(*geminiResp.Error)
+
+					return adaptor.DoResponseResult{}, GeminiError(statusCode, e)
+				}
+
+				failed = true
+			}
+
 			trackStreamUsage(&usage, &outputText, &geminiResp)
 
 			if streamFinished(&geminiResp) {
@@ -351,7 +371,8 @@ func NativeStreamHandler(
 	}
 
 	// A read failure must not be reported to the client as a completed stream.
-	if err := scanner.Err(); err != nil && !finished {
+	// A stream that already failed or ended has nothing to report.
+	if err := scanner.Err(); err != nil && !finished && !failed {
 		log.Error("error reading stream: " + err.Error())
 
 		streamErr := readError(meta, err)

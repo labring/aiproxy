@@ -22,4 +22,6 @@ type EmbeddingData struct {
 
 type EmbeddingResponse struct {
 	Embeddings []EmbeddingData `json:"embeddings"`
+	// Error is set when the upstream sends an error in a response with HTTP 200.
+	Error *relaymodel.GeminiError `json:"error,omitempty"`
 }

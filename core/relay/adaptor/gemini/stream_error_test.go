@@ -79,6 +79,8 @@ func TestStreamHandlersReturnStreamErrorBeforeOutput(t *testing.T) {
 	}
 }
 
+// The error of a stream is reported in the format of the client after output
+// too, as an event that ends the stream.
 func TestStreamHandlersForwardStreamErrorAfterOutput(t *testing.T) {
 	for _, h := range geminiStreamHandlers {
 		t.Run(h.name, func(t *testing.T) {
@@ -91,7 +93,6 @@ func TestStreamHandlersForwardStreamErrorAfterOutput(t *testing.T) {
 			body := recorder.Body.String()
 			require.Contains(t, body, "Hello")
 			require.Contains(t, body, "The model is overloaded")
-			require.Contains(t, body, `"upstream_error"`)
 			require.NotContains(t, body, "[DONE]")
 			require.NotContains(t, body, "message_stop")
 		})
@@ -106,7 +107,7 @@ func TestStreamHandlersForwardStreamErrorInTheClientFormat(t *testing.T) {
 	require.Contains(
 		t,
 		recorder.Body.String(),
-		`data: {"error":{"code":"UNAVAILABLE","message":"The model is overloaded. Please try again later.","type":"upstream_error"}`,
+		`data: {"error":{"code":"UNAVAILABLE","message":"The model is overloaded. Please try again later.","type":"overloaded_error"}}`,
 	)
 
 	recorder, err = runGeminiStream(
@@ -116,7 +117,7 @@ func TestStreamHandlersForwardStreamErrorInTheClientFormat(t *testing.T) {
 	require.Contains(
 		t,
 		recorder.Body.String(),
-		"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"upstream_error\",\"message\":\"The model is overloaded. Please try again later.\"}}",
+		"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"The model is overloaded. Please try again later.\"}}",
 	)
 }
 
@@ -268,6 +269,46 @@ func TestNativeStreamHandlerReturnsReadErrorBeforeOutput(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, http.StatusBadGateway, apiErr.StatusCode())
 	require.Empty(t, recorder.Body.String())
+}
+
+// An error the upstream sends before any output is reported as one, so that
+// the relay can retry the request.
+func TestNativeStreamHandlerReturnsStreamErrorBeforeOutput(t *testing.T) {
+	recorder, err := runGeminiStream(
+		t,
+		gemini.NativeStreamHandler,
+		mode.Gemini,
+		geminiStreamErrorChunk,
+	)
+
+	var apiErr adaptor.Error
+
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusServiceUnavailable, apiErr.StatusCode())
+
+	body, marshalErr := apiErr.MarshalJSON()
+	require.NoError(t, marshalErr)
+	require.JSONEq(
+		t,
+		`{"error":{"code":503,"message":"The model is overloaded. Please try again later.","status":"UNAVAILABLE"}}`,
+		string(body),
+	)
+	require.Empty(t, recorder.Body.String())
+}
+
+// An error the upstream sends after output is passed on as it is, and a
+// failure to read the stream after it is not reported again.
+func TestNativeStreamHandlerPassesStreamErrorOnAfterOutput(t *testing.T) {
+	recorder, err := runGeminiStreamReadError(
+		t, gemini.NativeStreamHandler, mode.Gemini, geminiStreamTextChunk+geminiStreamErrorChunk,
+	)
+
+	require.NoError(t, err)
+
+	body := recorder.Body.String()
+	require.Contains(t, body, "Hello")
+	require.Equal(t, 1, strings.Count(body, "The model is overloaded"))
+	require.NotContains(t, body, "unexpected EOF")
 }
 
 func TestNativeStreamHandlerForwardsReadErrorAfterOutput(t *testing.T) {

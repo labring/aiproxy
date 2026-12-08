@@ -442,7 +442,7 @@ func ImageHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHandler(resp)
+		return adaptor.DoResponseResult{}, OpenAIErrorHandler(resp)
 	}
 
 	if utils.IsStreamResponse(resp) {
@@ -458,6 +458,14 @@ func ImageHandler(
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	// An error the upstream sends with HTTP 200 is reported as one, so that the
+	// relay retries the request.
+	if geminiResponse.Error != nil {
+		statusCode, e := errorWithoutStatus(*geminiResponse.Error)
+
+		return adaptor.DoResponseResult{}, OpenAIError(statusCode, e)
 	}
 
 	imageResponse, usage := geminiImageResponseToOpenAI(meta, &geminiResponse)
@@ -602,6 +610,7 @@ func imageStreamHandler(
 	var (
 		completedB64JSON        string
 		emptyResponseCandidates []*relaymodel.GeminiChatCandidate
+		upstreamError           *relaymodel.GeminiError
 	)
 
 	for scanner.Scan() {
@@ -619,6 +628,10 @@ func imageStreamHandler(
 		if err := sonic.Unmarshal(data, &geminiResponse); err != nil {
 			log.Error("error unmarshalling gemini image stream response: " + err.Error())
 			continue
+		}
+
+		if geminiResponse.Error != nil && upstreamError == nil {
+			upstreamError = geminiResponse.Error
 		}
 
 		if geminiResponse.UsageMetadata != nil {
@@ -669,6 +682,14 @@ func imageStreamHandler(
 	}
 
 	if imageIndex == 0 {
+		// An error the upstream sent is reported in place of the absence of an
+		// image.
+		if upstreamError != nil {
+			statusCode, e := errorWithoutStatus(*upstreamError)
+
+			return adaptor.DoResponseResult{Usage: usage}, OpenAIError(statusCode, e)
+		}
+
 		return adaptor.DoResponseResult{Usage: usage}, geminiImageEmptyResponseError(
 			emptyResponseCandidates,
 		)

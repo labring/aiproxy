@@ -64,7 +64,7 @@ func EmbeddingHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHandler(resp)
+		return adaptor.DoResponseResult{}, OpenAIErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -78,6 +78,14 @@ func EmbeddingHandler(
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	// An error the upstream sends with HTTP 200 is reported as one, so that the
+	// relay retries the request.
+	if geminiEmbeddingResponse.Error != nil {
+		statusCode, e := errorWithoutStatus(*geminiEmbeddingResponse.Error)
+
+		return adaptor.DoResponseResult{}, OpenAIError(statusCode, e)
 	}
 
 	fullTextResponse := embeddingResponse2OpenAI(meta, &geminiEmbeddingResponse)
