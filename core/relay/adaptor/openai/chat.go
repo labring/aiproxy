@@ -634,6 +634,7 @@ func StreamHandler(
 		usage      relaymodel.ChatUsage
 		upstreamID string
 		writed     bool
+		failed     bool
 	)
 
 	for scanner.Scan() {
@@ -692,6 +693,24 @@ func StreamHandler(
 			upstreamID = chunkID(&node)
 		}
 
+		// A failure the stream reports in a chunk is answered as one, so that
+		// the relay can retry the request before anything was sent, and a
+		// stream that already sent output is not ended as a success.
+		if statusCode, e, ok := chatStreamNodeError(&node, ch); ok {
+			if !writed {
+				return adaptor.DoResponseResult{
+					Usage:      usage.ToModelUsage(),
+					UpstreamID: upstreamID,
+				}, OpenAIError(statusCode, e)
+			}
+
+			render.OpenaiBytesData(c, data)
+
+			failed = true
+
+			break
+		}
+
 		for _, choice := range ch {
 			if choice == nil {
 				continue
@@ -738,7 +757,6 @@ func StreamHandler(
 	// A read failure must not be reported to the client as a completed stream:
 	// the upstream failed mid-stream, so the error is passed on instead of
 	// ending the stream as a success.
-	failed := false
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
 
@@ -746,6 +764,29 @@ func StreamHandler(
 		failed = true
 	}
 
+	usage = chatStreamUsage(usage, &responseText, meta, c, failed)
+
+	if !failed {
+		render.OpenaiDone(c)
+	}
+
+	return adaptor.DoResponseResult{
+		Usage:      usage.ToModelUsage(),
+		UpstreamID: upstreamID,
+	}, nil
+}
+
+// chatStreamUsage finishes the usage of a native stream: a stream whose
+// upstream reported no usage is counted from its text, and the usage of a
+// stream that reports only part of it is completed. A stream that was counted
+// from its text sends the usage as a final chunk, unless it failed.
+func chatStreamUsage(
+	usage relaymodel.ChatUsage,
+	responseText *strings.Builder,
+	meta *meta.Meta,
+	c *gin.Context,
+	failed bool,
+) relaymodel.ChatUsage {
 	if usage.TotalTokens == 0 && responseText.Len() > 0 {
 		usage = ResponseText2Usage(
 			responseText.String(),
@@ -768,14 +809,7 @@ func StreamHandler(
 		usage = *completeUsage(&usage, int64(meta.RequestUsage.InputTokens), 0)
 	}
 
-	if !failed {
-		render.OpenaiDone(c)
-	}
-
-	return adaptor.DoResponseResult{
-		Usage:      usage.ToModelUsage(),
-		UpstreamID: upstreamID,
-	}, nil
+	return usage
 }
 
 // chunkID returns the id a chunk reports. A chunk without one, or with an id
@@ -2362,12 +2396,6 @@ func chatStreamChunkError(
 ) (int, relaymodel.OpenAIError, bool) {
 	const finishedWithError = "upstream stream finished with an error"
 
-	openAIError := relaymodel.OpenAIError{
-		Message: finishedWithError,
-		Type:    relaymodel.ErrorTypeUpstream,
-		Code:    relaymodel.ErrorCodeBadResponse,
-	}
-
 	if chunk.Error != nil {
 		var body struct {
 			Error *relaymodel.OpenAIError `json:"error"`
@@ -2377,20 +2405,12 @@ func chatStreamChunkError(
 			return 0, relaymodel.OpenAIError{}, false
 		}
 
-		openAIError = *body.Error
+		statusCode, openAIError := chatStreamError(*body.Error)
 
-		if openAIError.Message == "" {
-			openAIError.Message = finishedWithError
-		}
+		return statusCode, openAIError, true
+	}
 
-		if openAIError.Type == "" {
-			openAIError.Type = relaymodel.ErrorTypeUpstream
-		}
-
-		if openAIError.Code == nil {
-			openAIError.Code = relaymodel.ErrorCodeBadResponse
-		}
-	} else if !slices.ContainsFunc(
+	if !slices.ContainsFunc(
 		chunk.Choices,
 		func(choice *relaymodel.ChatCompletionsStreamResponseChoice) bool {
 			return choice != nil && choice.FinishReason == "error"
@@ -2399,12 +2419,86 @@ func chatStreamChunkError(
 		return 0, relaymodel.OpenAIError{}, false
 	}
 
+	statusCode, openAIError := chatStreamError(relaymodel.OpenAIError{
+		Message: finishedWithError,
+		Type:    relaymodel.ErrorTypeUpstream,
+		Code:    relaymodel.ErrorCodeBadResponse,
+	})
+
+	return statusCode, openAIError, true
+}
+
+// chatStreamError fills in the members an error of a stream leaves out and
+// returns it with the status its code, or its type when it arrives with no
+// code, calls for.
+func chatStreamError(openAIError relaymodel.OpenAIError) (int, relaymodel.OpenAIError) {
+	const finishedWithError = "upstream stream finished with an error"
+
+	if openAIError.Message == "" {
+		openAIError.Message = finishedWithError
+	}
+
+	if openAIError.Type == "" {
+		openAIError.Type = relaymodel.ErrorTypeUpstream
+	}
+
+	if openAIError.Code == nil {
+		openAIError.Code = relaymodel.ErrorCodeBadResponse
+	}
+
 	statusCode := http.StatusBadGateway
 	if status, ok := streamErrorStatusCode(openAIError.Code); ok {
 		statusCode = status
 	} else if status, ok := streamErrorStatusCode(openAIError.Type); ok {
 		statusCode = status
 	}
+
+	return statusCode, openAIError
+}
+
+// chatStreamNodeError reads the failure a chunk of a native OpenAI stream
+// reports, out of the node the chunk was read into: an error object
+// (`data: {"error":{...}}`), or an "error" finish reason among the choices the
+// chunk carries. It reports false for a chunk that carries none. The object is
+// read only when the chunk carries the member, so a stream that succeeds is
+// never read twice.
+func chatStreamNodeError(
+	node *ast.Node,
+	choices []*relaymodel.ChatCompletionsStreamResponseChoice,
+) (int, relaymodel.OpenAIError, bool) {
+	const finishedWithError = "upstream stream finished with an error"
+
+	if errNode := node.Get("error"); errNode != nil && errNode.TypeSafe() == ast.V_OBJECT {
+		raw, err := errNode.Raw()
+		if err != nil {
+			return 0, relaymodel.OpenAIError{}, false
+		}
+
+		var e relaymodel.OpenAIError
+
+		if sonic.UnmarshalString(raw, &e) != nil {
+			return 0, relaymodel.OpenAIError{}, false
+		}
+
+		statusCode, openAIError := chatStreamError(e)
+
+		return statusCode, openAIError, true
+	}
+
+	if !slices.ContainsFunc(
+		choices,
+		func(choice *relaymodel.ChatCompletionsStreamResponseChoice) bool {
+			return choice != nil && choice.FinishReason == "error"
+		},
+	) {
+		return 0, relaymodel.OpenAIError{}, false
+	}
+
+	statusCode, openAIError := chatStreamError(relaymodel.OpenAIError{
+		Message: finishedWithError,
+		Type:    relaymodel.ErrorTypeUpstream,
+		Code:    relaymodel.ErrorCodeBadResponse,
+	})
 
 	return statusCode, openAIError, true
 }
