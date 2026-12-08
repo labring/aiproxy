@@ -732,7 +732,7 @@ func StreamHandler(
 		return adaptor.DoResponseResult{
 			Usage:      usage.ToModelUsage(),
 			UpstreamID: upstreamID,
-		}, unwrittenStreamError(meta, c, scanner.Err())
+		}, relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())
 	}
 
 	// A read failure must not be reported to the client as a completed stream:
@@ -776,18 +776,6 @@ func StreamHandler(
 		Usage:      usage.ToModelUsage(),
 		UpstreamID: upstreamID,
 	}, nil
-}
-
-// unwrittenStreamError returns the failure of a stream that sent nothing to the
-// client: the failure to read it, or the absence of any event.
-func unwrittenStreamError(mt *meta.Meta, c *gin.Context, readErr error) adaptor.Error {
-	if readErr == nil {
-		return EmptyStreamError(mt)
-	}
-
-	common.GetLogger(c).Error("error reading stream: " + readErr.Error())
-
-	return streamReadError(mt, readErr)
 }
 
 // chunkID returns the id a chunk reports. A chunk without one, or with an id
@@ -2189,7 +2177,7 @@ func ConvertResponsesToChatCompletionStreamResponse(
 	// A stream without a single event is not an answer: report it as a failure
 	// instead of ending an empty stream as a success.
 	if !wroteStream {
-		return errorState.result(), EmptyStreamError(meta)
+		return errorState.result(), relaymodel.EmptyStreamError(meta.Mode)
 	}
 
 	if !failed {

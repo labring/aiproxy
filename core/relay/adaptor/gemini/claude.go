@@ -396,20 +396,21 @@ func ClaudeStreamHandler(
 		}
 	}
 
+	// A stream that sent nothing to the client is reported as failed, so the
+	// relay can retry the request: it could not be read, or the upstream ended
+	// it without a single event.
+	if !sentMessageStart {
+		return adaptor.DoResponseResult{}, relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())
+	}
+
 	// A read failure must not be reported to the client as a completed stream.
 	// A stream that already failed or ended has nothing to report.
 	if err := scanner.Err(); err != nil && !finished {
 		log.Error("error reading stream: " + err.Error())
 
-		streamErr := readError(meta, err)
-		// before any output, return the error so the relay can retry
-		if !sentMessageStart {
-			return adaptor.DoResponseResult{}, streamErr
-		}
-
 		closeCurrentBlock()
 
-		_ = render.ClaudeEventObjectData(c, "error", streamErr)
+		_ = render.ClaudeEventObjectData(c, "error", readError(meta, err))
 		failed = true
 	}
 

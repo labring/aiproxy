@@ -531,7 +531,7 @@ readLoop:
 	// A stream without a single event is not an answer: report it as a failure
 	// instead of ending an empty stream as a success.
 	if !wroteStream {
-		return errorState.result(), EmptyStreamError(meta)
+		return errorState.result(), relaymodel.EmptyStreamError(meta.Mode)
 	}
 
 	return errorState.result(), nil

@@ -745,22 +745,24 @@ func OpenAIStreamHandler(
 		writed = true
 	}
 
+	// A stream that sent nothing to the client is reported as failed, so the
+	// relay can retry the request: it could not be read, or the upstream ended
+	// it without a single event.
+	if !writed {
+		return adaptor.DoResponseResult{}, relaymodel.UnwrittenStreamError(m.Mode, scanner.Err())
+	}
+
 	// A read failure (e.g. the upstream connection dropped) must not be
 	// reported to the client as a completed stream.
 	if err := scanner.Err(); err != nil && !failed && !finished {
 		log.Error("error reading stream: " + err.Error())
 
-		streamErr := relaymodel.WrapperError(
+		_ = render.OpenaiObjectData(c, relaymodel.WrapperError(
 			m.Mode,
 			http.StatusBadGateway,
 			err,
 			relaymodel.WithType(relaymodel.ErrorTypeUpstream),
-		)
-		if !writed {
-			return adaptor.DoResponseResult{}, streamErr
-		}
-
-		_ = render.OpenaiObjectData(c, streamErr)
+		))
 		failed = true
 	}
 

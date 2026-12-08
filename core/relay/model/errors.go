@@ -1,6 +1,8 @@
 package model
 
 import (
+	"net/http"
+
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/mode"
 )
@@ -18,6 +20,28 @@ func WrapperError(
 	opts ...WrapperErrorOptionFunc,
 ) adaptor.Error {
 	return WrapperErrorWithMessage(m, statusCode, err.Error(), opts...)
+}
+
+// EmptyStreamError reports an upstream that ended a stream without a single
+// event, in the format of the client's request.
+func EmptyStreamError(m mode.Mode) adaptor.Error {
+	return WrapperErrorWithMessage(
+		m,
+		http.StatusBadGateway,
+		"upstream returned an empty stream",
+		WithType(ErrorTypeUpstream),
+	)
+}
+
+// UnwrittenStreamError reports a stream that sent nothing to the client, in
+// the format of the client's request: the failure to read it, or the absence
+// of any event.
+func UnwrittenStreamError(m mode.Mode, readErr error) adaptor.Error {
+	if readErr == nil {
+		return EmptyStreamError(m)
+	}
+
+	return WrapperError(m, http.StatusBadGateway, readErr, WithType(ErrorTypeUpstream))
 }
 
 type WrapperErrorOption struct {

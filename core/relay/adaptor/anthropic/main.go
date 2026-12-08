@@ -521,6 +521,12 @@ func StreamHandler(
 		_ = render.ClaudeEventObjectData(c, "error", readErr)
 	}
 
+	// A stream without a single event is not an answer: report it as a failure
+	// instead of ending an empty stream as a success.
+	if !writed {
+		return adaptor.DoResponseResult{}, relaymodel.EmptyStreamError(m.Mode)
+	}
+
 	if usage == nil || usage.PromptTokens == 0 || usage.TotalTokens == 0 {
 		complateTokens := openai.CountTokenText(
 			responseText.String(),
