@@ -105,7 +105,7 @@ func ConvertRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, 
 					Parameters:  tool.Function.Parameters,
 				},
 			}
-			_ = sonic.UnmarshalString(tool.Function.Arguments, &t.Function.Arguments)
+			_ = utils.UnmarshalToolArguments(tool.Function.Arguments, &t.Function.Arguments)
 			m.ToolCalls = append(m.ToolCalls, t)
 		}
 

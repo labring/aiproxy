@@ -736,7 +736,7 @@ func parseToolCallArguments(arguments string) map[string]any {
 	}
 
 	var args map[string]any
-	if err := sonic.UnmarshalString(arguments, &args); err != nil {
+	if err := utils.UnmarshalToolArguments(arguments, &args); err != nil {
 		return make(map[string]any)
 	}
 

@@ -234,7 +234,7 @@ func ConvertOpenAIToGeminiResponse(
 		for _, toolCall := range choice.Message.ToolCalls {
 			var args map[string]any
 
-			_ = sonic.UnmarshalString(toolCall.Function.Arguments, &args)
+			_ = utils.UnmarshalToolArguments(toolCall.Function.Arguments, &args)
 
 			candidate.Content.Parts = append(candidate.Content.Parts, &relaymodel.GeminiPart{
 				FunctionCall: &relaymodel.GeminiFunctionCall{
@@ -477,7 +477,7 @@ func (s *GeminiStreamState) ConvertOpenAIStreamToGemini(
 			for _, item := range items {
 				var args map[string]any
 
-				_ = sonic.UnmarshalString(item.State.Arguments, &args)
+				_ = utils.UnmarshalToolArguments(item.State.Arguments, &args)
 
 				candidate.Content.Parts = append(
 					candidate.Content.Parts,
@@ -1258,7 +1258,7 @@ func ConvertResponsesToGeminiResponse(
 			if outputItem.Name != "" {
 				var args map[string]any
 				if outputItem.Arguments != "" {
-					err := sonic.UnmarshalString(outputItem.Arguments.String(), &args)
+					err := utils.UnmarshalToolArguments(outputItem.Arguments.String(), &args)
 					if err == nil {
 						candidate.Content.Parts = append(
 							candidate.Content.Parts,
@@ -1524,7 +1524,7 @@ func (s *geminiStreamState) handleFunctionCallArgumentsDone(
 
 	// Parse arguments
 	var args map[string]any
-	if err := sonic.UnmarshalString(event.Arguments.String(), &args); err != nil {
+	if err := utils.UnmarshalToolArguments(event.Arguments.String(), &args); err != nil {
 		return false
 	}
 
