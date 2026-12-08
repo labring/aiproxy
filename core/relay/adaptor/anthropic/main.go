@@ -434,6 +434,15 @@ func StreamHandler(
 			break
 		}
 
+		// An event without a type has no meaning for a client, and writing it as
+		// it is would fail and end the stream: leave it out and go on with the
+		// next one
+		if !streamEventNamesType(data) {
+			log.Error("stream event without a type is left out")
+
+			continue
+		}
+
 		// message_stop ends the message: a read failure after it leaves the
 		// answer complete.
 		if isMessageStop(data) {
@@ -575,6 +584,27 @@ func failedStreamUsage(
 // isMessageStop reports whether an event of a Claude stream is message_stop.
 func isMessageStop(data []byte) bool {
 	return len(data) < 64 && bytes.Contains(data, []byte("message_stop"))
+}
+
+// streamEventNamesType reports whether a data event of a stream names its type.
+// An event of the API names it first, which is told without parsing it.
+func streamEventNamesType(data []byte) bool {
+	if bytes.HasPrefix(data, []byte(`{"type":"`)) {
+		return true
+	}
+
+	node, err := common.GetJSONNodeNoCopy(data, "type")
+	if err != nil {
+		return false
+	}
+
+	if node.TypeSafe() != ast.V_STRING {
+		return false
+	}
+
+	name, err := node.String()
+
+	return err == nil && name != ""
 }
 
 // rewriteMessageModel replaces the model of a message_start event with the
