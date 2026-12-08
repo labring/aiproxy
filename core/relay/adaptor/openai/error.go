@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -116,6 +117,14 @@ func streamReadError(mt *meta.Meta, err error) adaptor.Error {
 		err.Error(),
 		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
 	)
+}
+
+var errEmptyStream = errors.New("upstream returned an empty stream")
+
+// EmptyStreamError reports a stream that ended without a single event. Nothing
+// of it was sent to the client, so the relay can retry the request.
+func EmptyStreamError(mt *meta.Meta) adaptor.Error {
+	return streamReadError(mt, errEmptyStream)
 }
 
 func GetVideoErrorWithBody(statusCode int, respBody []byte) (int, relaymodel.OpenAIVideoError) {

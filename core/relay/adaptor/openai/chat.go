@@ -725,23 +725,24 @@ func StreamHandler(
 		writed = true
 	}
 
-	// A read failure must not be reported to the client as a completed stream.
+	// A stream that sent nothing to the client is reported as failed, so the
+	// relay can retry the request: it could not be read, or the upstream ended
+	// it without a single event.
+	if !writed {
+		return adaptor.DoResponseResult{
+			Usage:      usage.ToModelUsage(),
+			UpstreamID: upstreamID,
+		}, unwrittenStreamError(meta, c, scanner.Err())
+	}
+
+	// A read failure must not be reported to the client as a completed stream:
+	// the upstream failed mid-stream, so the error is passed on instead of
+	// ending the stream as a success.
 	failed := false
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
 
-		readErr := streamReadError(meta, err)
-		// before any output, return the error so the relay can retry
-		if !writed {
-			return adaptor.DoResponseResult{
-				Usage:      usage.ToModelUsage(),
-				UpstreamID: upstreamID,
-			}, readErr
-		}
-
-		// the upstream failed mid-stream: pass the error on instead of ending
-		// the stream as a success
-		_ = render.OpenaiObjectData(c, readErr)
+		_ = render.OpenaiObjectData(c, streamReadError(meta, err))
 		failed = true
 	}
 
@@ -775,6 +776,18 @@ func StreamHandler(
 		Usage:      usage.ToModelUsage(),
 		UpstreamID: upstreamID,
 	}, nil
+}
+
+// unwrittenStreamError returns the failure of a stream that sent nothing to the
+// client: the failure to read it, or the absence of any event.
+func unwrittenStreamError(mt *meta.Meta, c *gin.Context, readErr error) adaptor.Error {
+	if readErr == nil {
+		return EmptyStreamError(mt)
+	}
+
+	common.GetLogger(c).Error("error reading stream: " + readErr.Error())
+
+	return streamReadError(mt, readErr)
 }
 
 // chunkID returns the id a chunk reports. A chunk without one, or with an id
@@ -2173,7 +2186,13 @@ func ConvertResponsesToChatCompletionStreamResponse(
 		return errorState.result(), responseStreamError(errorState.pendingFailure)
 	}
 
-	if wroteStream && !failed {
+	// A stream without a single event is not an answer: report it as a failure
+	// instead of ending an empty stream as a success.
+	if !wroteStream {
+		return errorState.result(), EmptyStreamError(meta)
+	}
+
+	if !failed {
 		render.OpenaiDone(c)
 	}
 
