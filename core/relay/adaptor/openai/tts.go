@@ -69,7 +69,7 @@ func TTSHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	if utils.IsStreamResponse(resp) {

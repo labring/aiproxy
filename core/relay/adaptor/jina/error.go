@@ -15,7 +15,7 @@ type Detail struct {
 	Type string   `json:"type"`
 }
 
-func ErrorHanlder(resp *http.Response) adaptor.Error {
+func ErrorHandler(resp *http.Response) adaptor.Error {
 	defer resp.Body.Close()
 
 	detailValue, err := common.UnmarshalResponse2Node(resp, "detail")

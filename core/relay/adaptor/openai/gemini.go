@@ -257,7 +257,7 @@ func GeminiStreamHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, GeminiErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -280,7 +280,9 @@ func GeminiStreamHandler(
 			break
 		}
 
-		if chunkErr, ok := chatStreamChunkError(meta, data); ok {
+		if statusCode, e, ok := chatStreamChunkError(data); ok {
+			chunkErr := GeminiError(statusCode, e)
+
 			if !writed {
 				return adaptor.DoResponseResult{Usage: usage}, chunkErr
 			}
@@ -511,25 +513,23 @@ func GeminiHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, GeminiErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
 
 	body, err := common.GetResponseBody(resp)
 	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
 			err,
-			"read_response_body_failed",
 			http.StatusInternalServerError,
 		)
 	}
 
 	var openaiResp relaymodel.TextResponse
 	if err := sonic.Unmarshal(body, &openaiResp); err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
 			err,
-			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
 	}
@@ -538,8 +538,10 @@ func GeminiHandler(
 		openaiResp.Usage.TotalTokens == 0 &&
 		openaiResp.Usage.PromptTokens == 0 &&
 		openaiResp.Usage.CompletionTokens == 0 {
-		if upstreamErr := upstreamErrorFromBytes(body); upstreamErr != nil {
-			return adaptor.DoResponseResult{}, upstreamErr
+		// An error the upstream sends with HTTP 200 is reported as one, so that
+		// the relay retries the request.
+		if upstreamErr, ok := errorInBody(http.StatusOK, body); ok {
+			return adaptor.DoResponseResult{}, GeminiError(http.StatusBadGateway, upstreamErr)
 		}
 	}
 
@@ -558,9 +560,8 @@ func GeminiHandler(
 
 	jsonResponse, err := sonic.Marshal(geminiResp)
 	if err != nil {
-		responseErr := relaymodel.WrapperOpenAIError(
+		responseErr := relaymodel.WrapperGeminiError(
 			err,
-			"marshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
 
@@ -1188,16 +1189,15 @@ func ConvertResponsesToGeminiResponse(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, GeminiErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
 
 	responseBody, err := common.GetResponseBody(resp)
 	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
 			err,
-			"read_response_body_failed",
 			http.StatusInternalServerError,
 		)
 	}
@@ -1206,11 +1206,18 @@ func ConvertResponsesToGeminiResponse(
 
 	err = sonic.Unmarshal(responseBody, &responsesResp)
 	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
 			err,
-			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	// A response the upstream failed is reported as its error, so that the
+	// relay retries the request.
+	if responsesResp.Error != nil {
+		statusCode, e := responseError(&responsesResp)
+
+		return adaptor.DoResponseResult{}, GeminiError(statusCode, e)
 	}
 
 	// Convert to Gemini format
@@ -1306,9 +1313,8 @@ func ConvertResponsesToGeminiResponse(
 	// Marshal and return
 	geminiRespData, err := sonic.Marshal(geminiResp)
 	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
 			err,
-			"marshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
 	}
@@ -1331,7 +1337,7 @@ func ConvertResponsesToGeminiStreamResponse(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, GeminiErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -1340,7 +1346,7 @@ func ConvertResponsesToGeminiStreamResponse(
 
 	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
-	errorState := newResponsesStreamErrorState(meta)
+	errorState := newResponsesStreamErrorState(meta, GeminiError)
 
 	var wroteStream bool
 
@@ -1355,7 +1361,7 @@ func ConvertResponsesToGeminiStreamResponse(
 			"response stream failed after data was sent: " + responseStreamErrorMessage(event),
 		)
 
-		_ = render.GeminiObjectData(c, responseClientStreamError(meta, event))
+		_ = render.GeminiObjectData(c, errorState.error(event))
 	}
 
 	for scanner.Scan() {
@@ -1436,7 +1442,7 @@ func ConvertResponsesToGeminiStreamResponse(
 	}
 
 	if errorState.pendingFailure != nil && !wroteStream {
-		return errorState.result(), responseStreamError(errorState.pendingFailure)
+		return errorState.result(), errorState.error(errorState.pendingFailure)
 	}
 
 	// A stream without a single event is not an answer: report it as a failure

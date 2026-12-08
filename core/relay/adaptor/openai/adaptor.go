@@ -699,10 +699,11 @@ func doResponse(
 			}
 		}
 	default:
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
-			fmt.Sprintf("unsupported mode: %s", meta.Mode),
-			"unsupported_mode",
+		return adaptor.DoResponseResult{}, relaymodel.WrapperErrorWithMessage(
+			meta.Mode,
 			http.StatusBadRequest,
+			fmt.Sprintf("unsupported mode: %s", meta.Mode),
+			relaymodel.WithCode("unsupported_mode"),
 		)
 	}
 

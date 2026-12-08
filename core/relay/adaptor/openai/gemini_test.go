@@ -226,7 +226,7 @@ func TestConvertResponsesToGeminiStreamResponseForwardsErrorAfterDownstreamWrite
 	var streamErr relaymodel.GeminiErrorResponse
 	require.NoError(t, json.Unmarshal([]byte(lastStreamDataFrame(t, body)), &streamErr))
 	assert.Equal(t, "stream failed", streamErr.Error.Message)
-	assert.Equal(t, relaymodel.ErrorTypeUpstream, streamErr.Error.Status)
+	assert.Equal(t, "UNAVAILABLE", streamErr.Error.Status)
 	assert.Equal(t, http.StatusBadGateway, streamErr.Error.Code)
 }
 

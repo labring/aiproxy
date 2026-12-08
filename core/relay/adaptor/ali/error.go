@@ -14,7 +14,7 @@ import (
 
 // https://help.aliyun.com/zh/model-studio/error-code?userCode=okjhlpr5
 
-func ErrorHanlder(resp *http.Response) adaptor.Error {
+func ErrorHandler(resp *http.Response) adaptor.Error {
 	defer resp.Body.Close()
 
 	respBody, err := common.GetResponseBody(resp)

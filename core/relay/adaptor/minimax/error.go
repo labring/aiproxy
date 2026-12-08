@@ -72,7 +72,7 @@ func statusErrorHandler(resp *http.Response) adaptor.Error {
 
 	resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
-	return openai.ErrorHanlder(resp)
+	return openai.ErrorHandler(resp)
 }
 
 func TryErrorHanlder(resp *http.Response) adaptor.Error {

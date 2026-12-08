@@ -59,7 +59,7 @@ func DecisionsHandler(
 	}
 
 	if !adaptor.IsSuccessfulResponseStatus(mode.Decisions, resp.StatusCode) {
-		return adaptor.DoResponseResult{}, ErrorHanlderWithBody(resp.StatusCode, body)
+		return adaptor.DoResponseResult{}, ErrorHandlerWithBody(resp.StatusCode, body)
 	}
 
 	var response *struct {

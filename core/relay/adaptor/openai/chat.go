@@ -619,7 +619,7 @@ func StreamHandler(
 	preHandler PreHandler,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -921,62 +921,6 @@ func completeUsage(
 	return &completed
 }
 
-// upstreamOpenAIErrorFromBytes detects error bodies that some OpenAI-compatible
-// channels return with HTTP 200, either as {"error":{...}} or as a flat
-// {"code":N,"message":"..."}. It returns nil when the body carries no error.
-func upstreamOpenAIErrorFromBytes(raw []byte) *relaymodel.OpenAIError {
-	var body struct {
-		Error   *relaymodel.OpenAIError `json:"error"`
-		Code    any                     `json:"code"`
-		Message string                  `json:"message"`
-	}
-	if sonic.Unmarshal(raw, &body) != nil {
-		return nil
-	}
-
-	openAIError := relaymodel.OpenAIError{
-		Type:  relaymodel.ErrorTypeUpstream,
-		Code:  relaymodel.ErrorCodeBadResponse,
-		Param: strconv.Itoa(http.StatusOK),
-	}
-
-	switch {
-	case body.Error != nil && (body.Error.Message != "" || body.Error.Code != nil):
-		if body.Error.Message != "" {
-			openAIError = *body.Error
-		} else {
-			openAIError.Message = "upstream returned an error in a 200 response"
-		}
-	case body.Message != "" && body.Code != nil && body.Code != float64(0) && body.Code != "0":
-		openAIError.Message = body.Message
-	default:
-		return nil
-	}
-
-	return &openAIError
-}
-
-func upstreamErrorFromBytes(raw []byte) adaptor.Error {
-	openAIError := upstreamOpenAIErrorFromBytes(raw)
-	if openAIError == nil {
-		return nil
-	}
-
-	return relaymodel.NewOpenAIError(http.StatusBadGateway, *openAIError)
-}
-
-// upstreamErrorFromNode detects error bodies that some OpenAI-compatible
-// channels return with HTTP 200, either as {"error":{...}} or as a flat
-// {"code":N,"message":"..."}. It returns nil when the body carries no error.
-func upstreamErrorFromNode(node *ast.Node) adaptor.Error {
-	raw, err := node.Raw()
-	if err != nil {
-		return nil
-	}
-
-	return upstreamErrorFromBytes([]byte(raw))
-}
-
 // hasArray reports whether the object of the node holds a non-empty array under
 // the key. A failure that arrives with HTTP 200 carries none of the output the
 // key holds for a successful response.
@@ -998,7 +942,7 @@ func Handler(
 	preHandler PreHandler,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -1715,7 +1659,7 @@ func ConvertResponsesToChatCompletionResponse(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -1738,6 +1682,14 @@ func ConvertResponsesToChatCompletionResponse(
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	// A response the upstream failed is reported as its error, so that the
+	// relay retries the request.
+	if responsesResp.Error != nil {
+		statusCode, e := responseError(&responsesResp)
+
+		return adaptor.DoResponseResult{}, OpenAIError(statusCode, e)
 	}
 
 	// Convert to ChatCompletion format
@@ -1871,9 +1823,11 @@ func ConvertResponsesToChatCompletionResponse(
 }
 
 type responsesStreamErrorState struct {
-	usage          model.Usage
-	outputText     strings.Builder
-	meta           *meta.Meta
+	usage      model.Usage
+	outputText strings.Builder
+	meta       *meta.Meta
+	// report reports an error of the upstream to the client of the stream.
+	report         func(statusCode int, e relaymodel.OpenAIError) adaptor.Error
 	responseID     string
 	lastResponse   *relaymodel.Response
 	pendingFailure *relaymodel.ResponseStreamEvent
@@ -1883,8 +1837,18 @@ type responsesStreamErrorState struct {
 	responseEnded bool
 }
 
-func newResponsesStreamErrorState(mt *meta.Meta) responsesStreamErrorState {
-	return responsesStreamErrorState{meta: mt}
+func newResponsesStreamErrorState(
+	mt *meta.Meta,
+	report func(statusCode int, e relaymodel.OpenAIError) adaptor.Error,
+) responsesStreamErrorState {
+	return responsesStreamErrorState{meta: mt, report: report}
+}
+
+// error reports the failure of the upstream that a stream event carries.
+func (s *responsesStreamErrorState) error(event *relaymodel.ResponseStreamEvent) adaptor.Error {
+	statusCode, openAIError := responseStreamErrorDetail(event)
+
+	return s.report(statusCode, openAIError)
 }
 
 func (s *responsesStreamErrorState) update(event *relaymodel.ResponseStreamEvent) {
@@ -1983,10 +1947,10 @@ func (s *responsesStreamErrorState) errorBeforeEvent(
 	}
 
 	if event.Type == relaymodel.EventError {
-		return responseStreamError(event)
+		return s.error(event)
 	}
 
-	return responseStreamError(s.pendingFailure)
+	return s.error(s.pendingFailure)
 }
 
 func (s *responsesStreamErrorState) handleFailure(
@@ -2006,7 +1970,7 @@ func (s *responsesStreamErrorState) handleFailure(
 		return nil, true
 	}
 
-	return responseStreamError(event), true
+	return s.error(event), true
 }
 
 func responseStreamEventCanDelay(eventType string) bool {
@@ -2028,7 +1992,7 @@ func ConvertResponsesToChatCompletionStreamResponse(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, ErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
@@ -2043,7 +2007,7 @@ func ConvertResponsesToChatCompletionStreamResponse(
 		failed              bool
 	)
 
-	errorState := newResponsesStreamErrorState(meta)
+	errorState := newResponsesStreamErrorState(meta, OpenAIError)
 
 	state := &chatCompletionStreamState{
 		meta:                       meta,
@@ -2059,7 +2023,7 @@ func ConvertResponsesToChatCompletionStreamResponse(
 			"response stream failed after data was sent: " + responseStreamErrorMessage(event),
 		)
 
-		_ = render.OpenaiObjectData(c, responseStreamError(event))
+		_ = render.OpenaiObjectData(c, errorState.error(event))
 
 		failed = true
 	}
@@ -2171,7 +2135,7 @@ func ConvertResponsesToChatCompletionStreamResponse(
 	}
 
 	if errorState.pendingFailure != nil && !wroteStream {
-		return errorState.result(), responseStreamError(errorState.pendingFailure)
+		return errorState.result(), errorState.error(errorState.pendingFailure)
 	}
 
 	// A stream without a single event is not an answer: report it as a failure
@@ -2187,26 +2151,12 @@ func ConvertResponsesToChatCompletionStreamResponse(
 	return errorState.result(), nil
 }
 
-func responseStreamError(event *relaymodel.ResponseStreamEvent) adaptor.Error {
-	statusCode, openAIError := responseStreamErrorDetail(event)
-
-	return relaymodel.NewOpenAIError(statusCode, openAIError)
-}
-
-// responseClientStreamError shapes a Responses stream failure for the client's
-// own protocol, so it can be forwarded once the stream has started.
-func responseClientStreamError(
-	mt *meta.Meta,
-	event *relaymodel.ResponseStreamEvent,
-) adaptor.Error {
-	statusCode, openAIError := responseStreamErrorDetail(event)
-
-	return relaymodel.WrapperErrorWithMessage(
-		mt.Mode,
-		statusCode,
-		openAIError.Message,
-		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
-	)
+// responseError reads the error of a response the upstream failed.
+func responseError(response *relaymodel.Response) (int, relaymodel.OpenAIError) {
+	return responseStreamErrorDetail(&relaymodel.ResponseStreamEvent{
+		Type:     relaymodel.EventResponseFailed,
+		Response: response,
+	})
 }
 
 func responseStreamErrorDetail(
@@ -2343,36 +2293,51 @@ type chatStreamChoiceFinish struct {
 	FinishReason string `json:"finish_reason"`
 }
 
-// chatStreamChunkError detects a failure reported inside a chat completions
-// stream chunk, either as an error object (`data: {"error":{...}}`) or as an
-// "error" finish reason, and shapes it for the client's own protocol.
-// ChatCompletionsStreamResponse has no error field, so without this check the
+// chatStreamChunkError reads the failure a chat completions stream chunk
+// reports, as an error object (`data: {"error":{...}}`) or as an "error"
+// finish reason. It reports false for a chunk that carries none.
+// ChatCompletionsStreamResponse has no error field, so without this the
 // failure is dropped and the converted stream looks like a normal completion.
-func chatStreamChunkError(mt *meta.Meta, data []byte) (adaptor.Error, bool) {
+func chatStreamChunkError(data []byte) (int, relaymodel.OpenAIError, bool) {
+	const finishedWithError = "upstream stream finished with an error"
+
 	if !bytes.Contains(data, []byte(`"error"`)) {
-		return nil, false
+		return 0, relaymodel.OpenAIError{}, false
 	}
 
 	var chunk struct {
 		Error   *relaymodel.OpenAIError  `json:"error"`
 		Choices []chatStreamChoiceFinish `json:"choices"`
 	}
+
 	if err := sonic.Unmarshal(data, &chunk); err != nil {
-		return nil, false
+		return 0, relaymodel.OpenAIError{}, false
 	}
 
-	var openAIError relaymodel.OpenAIError
+	openAIError := relaymodel.OpenAIError{
+		Message: finishedWithError,
+		Type:    relaymodel.ErrorTypeUpstream,
+		Code:    relaymodel.ErrorCodeBadResponse,
+	}
 
 	if chunk.Error != nil {
 		openAIError = *chunk.Error
+
+		if openAIError.Message == "" {
+			openAIError.Message = finishedWithError
+		}
+
+		if openAIError.Type == "" {
+			openAIError.Type = relaymodel.ErrorTypeUpstream
+		}
+
+		if openAIError.Code == nil {
+			openAIError.Code = relaymodel.ErrorCodeBadResponse
+		}
 	} else if !slices.ContainsFunc(chunk.Choices, func(choice chatStreamChoiceFinish) bool {
 		return choice.FinishReason == "error"
 	}) {
-		return nil, false
-	}
-
-	if openAIError.Message == "" {
-		openAIError.Message = "upstream stream finished with an error"
+		return 0, relaymodel.OpenAIError{}, false
 	}
 
 	statusCode := http.StatusBadGateway
@@ -2382,10 +2347,5 @@ func chatStreamChunkError(mt *meta.Meta, data []byte) (adaptor.Error, bool) {
 		statusCode = status
 	}
 
-	return relaymodel.WrapperErrorWithMessage(
-		mt.Mode,
-		statusCode,
-		openAIError.Message,
-		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
-	), true
+	return statusCode, openAIError, true
 }

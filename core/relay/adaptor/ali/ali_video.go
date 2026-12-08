@@ -259,7 +259,7 @@ func aliNativeVideoRequestUsageContext(meta *meta.Meta) coremodel.UsageContext {
 
 func readAliNativeVideoResponseBody(resp *http.Response) ([]byte, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return nil, ErrorHanlder(resp)
+		return nil, ErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()

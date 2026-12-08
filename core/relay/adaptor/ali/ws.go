@@ -52,7 +52,7 @@ func doDashScopeWSRequest(meta *meta.Meta, req *http.Request) (*http.Response, e
 		if resp != nil && resp.Body != nil {
 			// Preserve upstream auth/rate-limit errors for channel monitoring
 			// and retry selection; the handler also closes the rejected body.
-			return nil, ErrorHanlder(resp)
+			return nil, ErrorHandler(resp)
 		}
 
 		return nil, err

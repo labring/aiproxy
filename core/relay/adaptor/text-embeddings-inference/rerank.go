@@ -143,7 +143,7 @@ func RerankHandler(
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
-		return adaptor.DoResponseResult{}, RerankErrorHanlder(resp)
+		return adaptor.DoResponseResult{}, RerankErrorHandler(resp)
 	}
 
 	defer resp.Body.Close()
