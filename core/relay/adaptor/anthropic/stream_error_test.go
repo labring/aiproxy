@@ -218,6 +218,39 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
 	assert.NotContains(t, output, "[DONE]")
 }
 
+func TestOpenAIStreamHandler_IgnoresReadErrorAfterMessageStop(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/chat/completions",
+		nil,
+	)
+
+	result, err := anthropic.OpenAIStreamHandler(
+		&meta.Meta{OriginModel: "claude", ActualModel: "claude"},
+		c,
+		&http.Response{
+			StatusCode: http.StatusOK,
+			Body: io.NopCloser(io.MultiReader(
+				strings.NewReader(claudeStreamCompleted),
+				iotest.ErrReader(errors.New("connection reset by peer")),
+			)),
+		},
+	)
+	require.NoError(t, err)
+
+	output := recorder.Body.String()
+	assert.Contains(t, output, `"content":"Hel"`)
+	assert.Contains(t, output, `"finish_reason":"stop"`)
+	assert.NotContains(t, output, "connection reset by peer")
+	assert.Contains(t, output, "[DONE]")
+	assert.EqualValues(t, int64(10), result.Usage.InputTokens)
+}
+
 func TestOpenAIStreamHandler_ReadErrorBeforeOutput(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

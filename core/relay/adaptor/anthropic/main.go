@@ -436,7 +436,7 @@ func StreamHandler(
 
 		// message_stop ends the message: a read failure after it leaves the
 		// answer complete.
-		if len(data) < 64 && bytes.Contains(data, []byte("message_stop")) {
+		if isMessageStop(data) {
 			finished = true
 		}
 
@@ -564,6 +564,11 @@ func failedStreamUsage(
 	}
 
 	return usage
+}
+
+// isMessageStop reports whether an event of a Claude stream is message_stop.
+func isMessageStop(data []byte) bool {
+	return len(data) < 64 && bytes.Contains(data, []byte("message_stop"))
 }
 
 // rewriteMessageModel replaces the model of a message_start event with the

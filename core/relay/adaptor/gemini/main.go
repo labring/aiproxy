@@ -332,12 +332,8 @@ func NativeStreamHandler(
 		if err := sonic.Unmarshal(data, &geminiResp); err == nil {
 			trackStreamUsage(&usage, &outputText, &geminiResp)
 
-			// A finish reason ends the answer: a read failure after it leaves
-			// the answer complete.
-			for _, candidate := range geminiResp.Candidates {
-				if candidate != nil && candidate.FinishReason != "" {
-					finished = true
-				}
+			if streamFinished(&geminiResp) {
+				finished = true
 			}
 
 			trackGeminiWebSearch(

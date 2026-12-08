@@ -298,3 +298,26 @@ func TestNativeStreamHandlerIgnoresReadErrorAfterFinishReason(t *testing.T) {
 	require.Contains(t, body, "finishReason")
 	require.NotContains(t, body, "unexpected EOF")
 }
+
+func TestStreamHandlersIgnoreReadErrorAfterFinishReason(t *testing.T) {
+	for _, h := range geminiStreamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			recorder, err := runGeminiStreamReadError(t, h.handler, h.mode, geminiStreamCompleted)
+
+			require.NoError(t, err)
+
+			body := recorder.Body.String()
+			require.Contains(t, body, "Hello")
+			require.Contains(t, body, "!")
+			require.NotContains(t, body, "unexpected EOF")
+
+			if h.mode == mode.Anthropic {
+				require.Contains(t, body, `"stop_reason":"end_turn"`)
+				require.Contains(t, body, "message_stop")
+			} else {
+				require.Contains(t, body, `"finish_reason":"stop"`)
+				require.Contains(t, body, "[DONE]")
+			}
+		})
+	}
+}
