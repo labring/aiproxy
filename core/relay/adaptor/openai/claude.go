@@ -708,6 +708,21 @@ func ClaudeHandler(
 		)
 	}
 
+	if len(openAIResponse.Choices) == 0 &&
+		openAIResponse.Usage.TotalTokens == 0 &&
+		openAIResponse.Usage.PromptTokens == 0 &&
+		openAIResponse.Usage.CompletionTokens == 0 {
+		if openAIErr := upstreamOpenAIErrorFromBytes(body); openAIErr != nil {
+			return adaptor.DoResponseResult{}, relaymodel.NewAnthropicError(
+				http.StatusBadGateway,
+				relaymodel.AnthropicError{
+					Type:    convertOpenAIErrorTypeToClaude(openAIErr.Type),
+					Message: openAIErr.Message,
+				},
+			)
+		}
+	}
+
 	// Convert to Claude response
 	claudeResponse := relaymodel.ClaudeResponse{
 		ID:           "msg_" + common.ShortUUID(),

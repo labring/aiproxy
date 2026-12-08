@@ -3,6 +3,7 @@ package openai
 
 import (
 	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/bytedance/sonic"
@@ -131,7 +132,12 @@ func TestHandlersLeaveResponseWithoutOutputUnbilled(t *testing.T) {
 				}
 
 				_, result, err := forwardUpstreamResponse(t, handler, mt, body)
-				require.Nil(t, err)
+				if name == "error body" {
+					require.NotNil(t, err)
+					assert.Equal(t, http.StatusBadGateway, err.StatusCode())
+				} else {
+					require.Nil(t, err)
+				}
 
 				assert.Equal(t, model.Usage{}, result.Usage)
 			})
