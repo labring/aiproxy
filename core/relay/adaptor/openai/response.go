@@ -303,6 +303,14 @@ func ResponseHandler(
 		)
 	}
 
+	// Some channels report a failure with HTTP 200, as an error body in the
+	// place of the response.
+	if response.ID == "" {
+		if upstreamErr := upstreamErrorFromBytes(responseBody); upstreamErr != nil {
+			return adaptor.DoResponseResult{}, upstreamErr
+		}
+	}
+
 	// Store the response ID if needed for later retrieval
 	if response.Store && response.ID != "" {
 		err = store.SaveStore(adaptor.StoreCache{

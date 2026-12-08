@@ -129,6 +129,14 @@ func EmbeddingsHandler(
 		)
 	}
 
+	// Some channels report a failure with HTTP 200, as an error body in the
+	// place of the embeddings.
+	if !hasArray(&node, "data") {
+		if upstreamErr := upstreamErrorFromNode(&node); upstreamErr != nil {
+			return adaptor.DoResponseResult{}, upstreamErr
+		}
+	}
+
 	// patched tracks whether the response differs from what the upstream sent
 	patched := false
 	if preHandler != nil {

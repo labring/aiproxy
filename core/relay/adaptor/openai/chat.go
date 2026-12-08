@@ -976,6 +976,20 @@ func upstreamErrorFromNode(node *ast.Node) adaptor.Error {
 	return upstreamErrorFromBytes([]byte(raw))
 }
 
+// hasArray reports whether the object of the node holds a non-empty array under
+// the key. A failure that arrives with HTTP 200 carries none of the output the
+// key holds for a successful response.
+func hasArray(node *ast.Node, key string) bool {
+	list := node.Get(key)
+	if list == nil || list.TypeSafe() != ast.V_ARRAY {
+		return false
+	}
+
+	items, err := list.Array()
+
+	return err == nil && len(items) > 0
+}
+
 func Handler(
 	meta *meta.Meta,
 	c *gin.Context,
