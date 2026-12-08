@@ -136,8 +136,23 @@ func ImageHandler(
 
 	log := common.GetLogger(c)
 
+	responseBody, err := common.GetResponseBody(resp)
+	if err != nil {
+		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+			err,
+			"unmarshal_response_body_failed",
+			http.StatusInternalServerError,
+		)
+	}
+
+	// An error the upstream sends with HTTP 200 is reported as one, so that the
+	// relay retries the request.
+	if upstreamErr, ok := errorInBody(responseBody); ok {
+		return adaptor.DoResponseResult{}, upstreamErr
+	}
+
 	var sfResponse imageResponse
-	if err := common.UnmarshalResponse(resp, &sfResponse); err != nil {
+	if err := sonic.Unmarshal(responseBody, &sfResponse); err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
 			"unmarshal_response_body_failed",
@@ -155,8 +170,6 @@ func ImageHandler(
 			URL: img.URL,
 		})
 	}
-
-	var err error
 
 	if meta.GetString(openai.MetaResponseFormat) == "b64_json" {
 		for i := range openaiResponse.Data {

@@ -175,6 +175,10 @@ func (a *Adaptor) DoResponse(
 	c *gin.Context,
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
+	if resp.StatusCode != http.StatusOK {
+		return adaptor.DoResponseResult{}, failedResponse(resp)
+	}
+
 	switch meta.Mode {
 	case mode.Embeddings:
 		return EmbeddingsHandler(meta, c, resp)

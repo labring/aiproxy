@@ -1,8 +1,10 @@
 package doubao
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/bytedance/sonic"
 	"github.com/bytedance/sonic/ast"
@@ -77,7 +79,13 @@ func getDoubaoErrorWithBody(statusCode int, respBody []byte) (int, relaymodel.Op
 
 	root, err := sonic.Get(respBody)
 	if err != nil {
-		openAIError.Message = string(respBody)
+		// A body that is not JSON, such as the page of a gateway, is the
+		// message of the failure; without one the status names it.
+		openAIError.Message = firstNonEmptyString(
+			strings.TrimSpace(string(respBody)),
+			fmt.Sprintf("bad response status code %d", statusCode),
+		)
+
 		return statusCode, openAIError
 	}
 
@@ -120,7 +128,11 @@ func getDoubaoErrorWithBody(statusCode int, respBody []byte) (int, relaymodel.Op
 	}
 
 	if openAIError.Message == "" {
-		openAIError.Message = string(respBody)
+		openAIError.Message = fmt.Sprintf("bad response status code %d", statusCode)
+	}
+
+	if openAIError.Type == "" {
+		openAIError.Type = relaymodel.ErrorTypeUpstream
 	}
 
 	return statusCode, openAIError
