@@ -42,11 +42,13 @@ func GetAccessToken(
 		return "", errors.New("get baidu access token failed")
 	}
 
-	tokenCache.Set(
-		apiKey,
-		accessToken.AccessToken,
-		time.Duration(accessToken.ExpiresIn)*time.Second-time.Minute*10,
-	)
+	// A lifetime below the safety margin would cache the token forever: a
+	// cache entry without a lifetime is kept until it is dropped. A token that
+	// expires too soon to be cached is fetched again on the next request.
+	expiresIn := time.Duration(accessToken.ExpiresIn)*time.Second - time.Minute*10
+	if expiresIn > 0 {
+		tokenCache.Set(apiKey, accessToken.AccessToken, expiresIn)
+	}
 
 	return accessToken.AccessToken, nil
 }

@@ -1324,7 +1324,6 @@ type claudeStreamState struct {
 	currentToolUseID     string
 	currentToolUseName   string
 	currentToolUseCallID string
-	toolUseInput         string
 	sawToolUse           bool
 	meta                 *meta.Meta
 	c                    *gin.Context
@@ -1403,7 +1402,6 @@ func (s *claudeStreamState) handleOutputItemAdded(event *relaymodel.ResponseStre
 		s.currentToolUseID = event.Item.ID
 		s.currentToolUseName = event.Item.Name
 		s.currentToolUseCallID = event.Item.CallID
-		s.toolUseInput = ""
 		// Every tool call is a block of its own: stop the block of a tool call
 		// whose completion was not reported
 		s.closeBlock()
@@ -1426,9 +1424,6 @@ func (s *claudeStreamState) handleFunctionCallArgumentsDelta(
 		s.currentContentType != relaymodel.ClaudeContentTypeToolUse {
 		return
 	}
-
-	// Accumulate input
-	s.toolUseInput += event.Delta
 
 	// Send input_json_delta
 	_ = render.ClaudeObjectData(s.c, relaymodel.ClaudeStreamResponse{
@@ -1511,19 +1506,12 @@ func (s *claudeStreamState) handleOutputItemDone(event *relaymodel.ResponseStrea
 		return
 	}
 
-	// For tool_use blocks, parse and finalize input
+	// For a tool_use block, reset the state the block was carried in
 	if event.Item.Type == relaymodel.InputItemTypeFunctionCall &&
 		s.currentContentType == relaymodel.ClaudeContentTypeToolUse {
-		if s.toolUseInput != "" {
-			var input map[string]any
-
-			_ = sonic.Unmarshal([]byte(s.toolUseInput), &input)
-		}
-		// Reset tool use state
 		s.currentToolUseID = ""
 		s.currentToolUseName = ""
 		s.currentToolUseCallID = ""
-		s.toolUseInput = ""
 	}
 
 	// Only an item that reports output has a block to stop: the completion of
