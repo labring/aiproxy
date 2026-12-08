@@ -375,6 +375,35 @@ func TestConvertEmbeddingRequest_ForwardsTopK(t *testing.T) {
 	assert.EqualValues(t, 40, options["top_k"])
 }
 
+func TestConvertEmbeddingRequest_ForwardsNumCtx(t *testing.T) {
+	m := meta.NewMeta(
+		&model.Channel{Type: model.ChannelTypeOllama},
+		0,
+		"llama2",
+		model.ModelConfig{},
+	)
+
+	body := `{"model":"llama2","input":"hi","num_ctx":8192}`
+	req, _ := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"http://localhost:11434/api/embed",
+		strings.NewReader(body),
+	)
+
+	result, err := ollama.ConvertEmbeddingRequest(m, req)
+	assert.NoError(t, err)
+
+	bodyBytes, _ := io.ReadAll(result.Body)
+
+	var got map[string]any
+	assert.NoError(t, json.Unmarshal(bodyBytes, &got))
+
+	options, ok := got["options"].(map[string]any)
+	assert.True(t, ok)
+	assert.EqualValues(t, 8192, options["num_ctx"])
+}
+
 // A request without top_k must not send the option, so that the model default
 // applies instead of a zero value.
 func TestConvertRequest_TopKOmittedWhenAbsent(t *testing.T) {

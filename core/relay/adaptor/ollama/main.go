@@ -399,6 +399,7 @@ func ConvertEmbeddingRequest(
 			FrequencyPenalty: request.FrequencyPenalty,
 			PresencePenalty:  request.PresencePenalty,
 			TopK:             request.TopK,
+			NumCtx:           request.NumCtx,
 		},
 	})
 	if err != nil {
