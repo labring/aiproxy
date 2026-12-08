@@ -253,3 +253,71 @@ func TestStreamHandlersReportStreamErrorOnceWhenReadFailsAfter(t *testing.T) {
 		})
 	}
 }
+
+// geminiStreamCompleted holds a Gemini stream that ends normally.
+const geminiStreamCompleted = geminiStreamTextChunk +
+	`data: {"candidates":[{"content":{"parts":[{"text":"!"}],"role":"model"},"index":0,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}}
+
+`
+
+func TestNativeStreamHandlerReturnsReadErrorBeforeOutput(t *testing.T) {
+	recorder, err := runGeminiStreamReadError(t, gemini.NativeStreamHandler, mode.Gemini, "")
+
+	var apiErr adaptor.Error
+
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusBadGateway, apiErr.StatusCode())
+	require.Empty(t, recorder.Body.String())
+}
+
+func TestNativeStreamHandlerForwardsReadErrorAfterOutput(t *testing.T) {
+	recorder, err := runGeminiStreamReadError(
+		t, gemini.NativeStreamHandler, mode.Gemini, geminiStreamTextChunk,
+	)
+
+	require.NoError(t, err)
+
+	body := recorder.Body.String()
+	require.Contains(t, body, "Hello")
+	require.Contains(
+		t,
+		body,
+		`data: {"error":{"message":"unexpected EOF","status":"upstream_error","code":502}}`,
+	)
+	require.NotContains(t, body, "finishReason")
+}
+
+func TestNativeStreamHandlerIgnoresReadErrorAfterFinishReason(t *testing.T) {
+	recorder, err := runGeminiStreamReadError(
+		t, gemini.NativeStreamHandler, mode.Gemini, geminiStreamCompleted,
+	)
+
+	require.NoError(t, err)
+
+	body := recorder.Body.String()
+	require.Contains(t, body, "finishReason")
+	require.NotContains(t, body, "unexpected EOF")
+}
+
+func TestStreamHandlersIgnoreReadErrorAfterFinishReason(t *testing.T) {
+	for _, h := range geminiStreamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			recorder, err := runGeminiStreamReadError(t, h.handler, h.mode, geminiStreamCompleted)
+
+			require.NoError(t, err)
+
+			body := recorder.Body.String()
+			require.Contains(t, body, "Hello")
+			require.Contains(t, body, "!")
+			require.NotContains(t, body, "unexpected EOF")
+
+			if h.mode == mode.Anthropic {
+				require.Contains(t, body, `"stop_reason":"end_turn"`)
+				require.Contains(t, body, "message_stop")
+			} else {
+				require.Contains(t, body, `"finish_reason":"stop"`)
+				require.Contains(t, body, "[DONE]")
+			}
+		})
+	}
+}

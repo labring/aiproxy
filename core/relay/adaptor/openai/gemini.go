@@ -1415,8 +1415,18 @@ func ConvertResponsesToGeminiStreamResponse(
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
+	// A read failure must not be reported to the client as a completed stream.
+	// A response that already ended left the answer complete.
+	if err := scanner.Err(); err != nil && !errorState.responseEnded {
 		log.Error("error reading response stream: " + err.Error())
+
+		readErr := streamReadError(meta, err)
+		// before any output, return the error so the relay can retry
+		if !wroteStream {
+			return errorState.result(), readErr
+		}
+
+		_ = render.GeminiObjectData(c, readErr)
 	}
 
 	if errorState.pendingFailure != nil && !wroteStream {

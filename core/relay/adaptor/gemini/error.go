@@ -123,3 +123,15 @@ func readError(meta *meta.Meta, err error) adaptor.Error {
 		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
 	)
 }
+
+// streamFinished reports whether a chunk of a Gemini stream ends the answer of
+// a candidate: a read failure after it leaves the answer complete.
+func streamFinished(response *relaymodel.GeminiChatResponse) bool {
+	for _, candidate := range response.Candidates {
+		if candidate != nil && candidate.FinishReason != "" {
+			return true
+		}
+	}
+
+	return false
+}

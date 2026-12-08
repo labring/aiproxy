@@ -316,6 +316,8 @@ func NativeStreamHandler(
 	webSearchQueries := map[string]struct{}{}
 	webSearchGrounded := false
 	webSearchGemini3 := isGemini3Meta(meta)
+	writed := false
+	finished := false
 
 	for scanner.Scan() {
 		data := scanner.Bytes()
@@ -330,6 +332,10 @@ func NativeStreamHandler(
 		if err := sonic.Unmarshal(data, &geminiResp); err == nil {
 			trackStreamUsage(&usage, &outputText, &geminiResp)
 
+			if streamFinished(&geminiResp) {
+				finished = true
+			}
+
 			trackGeminiWebSearch(
 				&geminiResp,
 				webSearchQueries,
@@ -340,10 +346,21 @@ func NativeStreamHandler(
 
 		// Pass through the data as-is
 		render.GeminiBytesData(c, data)
+
+		writed = true
 	}
 
-	if err := scanner.Err(); err != nil {
+	// A read failure must not be reported to the client as a completed stream.
+	if err := scanner.Err(); err != nil && !finished {
 		log.Error("error reading stream: " + err.Error())
+
+		streamErr := readError(meta, err)
+		// before any output, return the error so the relay can retry
+		if !writed {
+			return adaptor.DoResponseResult{}, streamErr
+		}
+
+		_ = render.GeminiObjectData(c, streamErr)
 	}
 
 	usage.WebSearchCount = model.ZeroNullInt64(

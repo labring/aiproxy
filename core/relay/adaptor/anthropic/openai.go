@@ -654,6 +654,7 @@ func OpenAIStreamHandler(
 		usage      *relaymodel.ChatUsage
 		writed     bool
 		failed     bool
+		finished   bool
 		upstreamID string
 	)
 
@@ -668,6 +669,12 @@ func OpenAIStreamHandler(
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
 			break
+		}
+
+		// message_stop ends the message: a read failure after it leaves the
+		// answer complete.
+		if isMessageStop(data) {
+			finished = true
 		}
 
 		response, err := streamState.StreamResponse2OpenAI(m, data)
@@ -740,7 +747,7 @@ func OpenAIStreamHandler(
 
 	// A read failure (e.g. the upstream connection dropped) must not be
 	// reported to the client as a completed stream.
-	if err := scanner.Err(); err != nil && !failed {
+	if err := scanner.Err(); err != nil && !failed && !finished {
 		log.Error("error reading stream: " + err.Error())
 
 		streamErr := relaymodel.WrapperError(

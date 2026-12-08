@@ -185,6 +185,7 @@ func ClaudeStreamHandler(
 		thinkingSignature   string
 		sentMessageStart    = false
 		failed              bool
+		finished            bool
 		toolCallsBuffer     = make(map[int]*relaymodel.ClaudeContent)
 	)
 
@@ -292,6 +293,9 @@ func ClaudeStreamHandler(
 			// Handle finish reason
 			if candidate.FinishReason != "" {
 				stopReason = geminiFinishReason2Claude(candidate.FinishReason)
+				// a finish reason ends the answer: a read failure after it
+				// leaves the answer complete
+				finished = true
 			}
 
 			// Process content parts
@@ -393,8 +397,8 @@ func ClaudeStreamHandler(
 	}
 
 	// A read failure must not be reported to the client as a completed stream.
-	// A stream that already failed left the loop with a break, so its scanner has no error.
-	if err := scanner.Err(); err != nil {
+	// A stream that already failed or ended has nothing to report.
+	if err := scanner.Err(); err != nil && !finished {
 		log.Error("error reading stream: " + err.Error())
 
 		streamErr := readError(meta, err)

@@ -1731,7 +1731,7 @@ func StreamHandler(
 	webSearchGemini3 := isGemini3Meta(meta)
 	toolCallIndexes := make(map[int]int)
 
-	var writed, failed bool
+	var writed, failed, finished bool
 
 	for scanner.Scan() {
 		data := scanner.Bytes()
@@ -1750,6 +1750,10 @@ func StreamHandler(
 		if err != nil {
 			log.Error("error unmarshalling stream response: " + err.Error())
 			continue
+		}
+
+		if streamFinished(&geminiResponse) {
+			finished = true
 		}
 
 		if geminiResponse.Error != nil {
@@ -1797,8 +1801,8 @@ func StreamHandler(
 	}
 
 	// A read failure must not be reported to the client as a completed stream.
-	// A stream that already failed left the loop with a break, so its scanner has no error.
-	if err := scanner.Err(); err != nil {
+	// A stream that already failed or ended has nothing to report.
+	if err := scanner.Err(); err != nil && !finished {
 		log.Error("error reading stream: " + err.Error())
 
 		streamErr := readError(meta, err)
