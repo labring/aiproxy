@@ -1862,6 +1862,10 @@ type responsesStreamErrorState struct {
 	responseID     string
 	lastResponse   *relaymodel.Response
 	pendingFailure *relaymodel.ResponseStreamEvent
+
+	// responseEnded reports whether the upstream sent the event that ends the
+	// response: a failure to read after it leaves the answer complete.
+	responseEnded bool
 }
 
 func newResponsesStreamErrorState(mt *meta.Meta) responsesStreamErrorState {
@@ -1870,6 +1874,8 @@ func newResponsesStreamErrorState(mt *meta.Meta) responsesStreamErrorState {
 
 func (s *responsesStreamErrorState) update(event *relaymodel.ResponseStreamEvent) {
 	s.trackOutput(event)
+
+	s.responseEnded = s.responseEnded || responseStreamEventEndsResponse(event.Type)
 
 	if event.Response == nil {
 		return
@@ -2131,8 +2137,19 @@ func ConvertResponsesToChatCompletionStreamResponse(
 		writeChatStreamResp(chatStreamResp)
 	}
 
-	if err := scanner.Err(); err != nil {
+	// A read failure must not be reported to the client as a completed stream.
+	// A stream that already failed or ended left nothing to report.
+	if err := scanner.Err(); err != nil && !failed && !errorState.responseEnded {
 		log.Error("error reading response stream: " + err.Error())
+
+		readErr := streamReadError(meta, err)
+		// before any output, return the error so the relay can retry
+		if !wroteStream {
+			return errorState.result(), readErr
+		}
+
+		_ = render.OpenaiObjectData(c, readErr)
+		failed = true
 	}
 
 	if errorState.pendingFailure != nil && !wroteStream {

@@ -384,6 +384,7 @@ func responseStreamHandler(
 	var (
 		pendingEvents [][]byte
 		wroteStream   bool
+		sequenceNum   int
 		bufferTimer   *time.Timer
 	)
 	defer func() {
@@ -419,7 +420,23 @@ readLoop:
 
 		if item.scanErr != nil {
 			log.Error("error reading response stream: " + item.scanErr.Error())
-			continue
+
+			// before any output, return the error so the relay can retry
+			if !wroteStream {
+				return errorState.result(), streamReadError(meta, item.scanErr)
+			}
+
+			// The upstream failed mid-stream: pass the error on instead of
+			// ending the stream as a success. A response that already ended
+			// is complete.
+			if !errorState.responseEnded {
+				_ = render.ResponsesObjectData(
+					c,
+					responseStreamReadErrorEvent(item.scanErr, sequenceNum),
+				)
+			}
+
+			break
 		}
 
 		if item.parseErr != nil {
@@ -494,6 +511,7 @@ readLoop:
 		render.ResponsesData(c, data)
 
 		wroteStream = true
+		sequenceNum = event.SequenceNumber
 	}
 
 	if errorState.pendingFailure != nil && !wroteStream {
@@ -503,6 +521,27 @@ readLoop:
 	flushDelayedResponseStreamEvents(c, &pendingEvents, &wroteStream)
 
 	return errorState.result(), nil
+}
+
+// responseStreamErrorEvent is the error event of a Responses API stream. Unlike
+// the other events, it carries the error at the top level.
+type responseStreamErrorEvent struct {
+	Type           string `json:"type"`
+	Code           string `json:"code"`
+	Message        string `json:"message"`
+	Param          any    `json:"param"`
+	SequenceNumber int    `json:"sequence_number"`
+}
+
+// responseStreamReadErrorEvent ends a Responses API stream that failed to read
+// with the error event of the API.
+func responseStreamReadErrorEvent(err error, sequenceNumber int) *responseStreamErrorEvent {
+	return &responseStreamErrorEvent{
+		Type:           relaymodel.EventError,
+		Code:           relaymodel.ErrorCodeBadResponse,
+		Message:        err.Error(),
+		SequenceNumber: sequenceNumber + 1,
+	}
 }
 
 type responseStreamEventItem struct {
