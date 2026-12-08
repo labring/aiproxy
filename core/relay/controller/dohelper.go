@@ -347,14 +347,23 @@ func handleResponse(
 		defer putBuffer(buf)
 	}
 
+	// flushThrottle drops a Flush that arrives within the interval of the
+	// previous one. The render helpers flush after every event of a stream,
+	// and a burst of events would otherwise cost a write syscall each; a
+	// dropped flush leaves its data in the buffer of the server, which sends
+	// it with the next flush or when the handler returns. The first flush of
+	// a response always passes, so the first token is never held back.
+	rawWriter := c.Writer
+	throttle := &flushThrottle{ResponseWriter: rawWriter}
 	rw := &responseWriter{
-		ResponseWriter: c.Writer,
+		ResponseWriter: throttle,
 		body:           buf,
 		bodyLimit:      bodyLimit,
 	}
 
-	rawWriter := c.Writer
 	defer func() {
+		throttle.stop()
+
 		c.Writer = rawWriter
 		detail.FirstByteAt = rw.firstByteAt
 	}()
