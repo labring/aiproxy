@@ -29,7 +29,8 @@ func (a *Adaptor) ListModels(
 	}
 
 	baseURL := strings.TrimSpace(channel.BaseURL)
-	isGateway := isAIGateWay(strings.TrimRight(baseURL, "/"))
+	baseURL = strings.TrimRight(baseURL, "/")
+	isGateway := isAIGateWay(baseURL)
 
 	var endpoint string
 	if isGateway {

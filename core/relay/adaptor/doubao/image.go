@@ -257,6 +257,8 @@ func ImageStreamHandler(
 
 	log := common.GetLogger(c)
 
+	var written bool
+
 	scanner := relayutils.NewStreamScanner(resp.Body, meta.ActualModel)
 
 	usage := coremodel.Usage{}
@@ -314,10 +316,20 @@ func ImageStreamHandler(
 		if err := render.ResponsesObjectData(c, openAIEvent); err != nil {
 			log.Errorf("write doubao image stream response failed: %v", err)
 		}
+
+		written = true
 	}
 
 	if err := scanner.Err(); err != nil {
+		// A read failure must not end the stream as a completed one.
 		log.Errorf("error reading doubao image stream: %v", err)
+
+		if !written {
+			return adaptor.DoResponseResult{}, relaymodel.UnwrittenStreamError(
+				meta.Mode,
+				err,
+			)
+		}
 	}
 
 	return adaptor.DoResponseResult{Usage: usage, UsageContext: usageContext}, nil

@@ -294,22 +294,6 @@ func VideoErrorHandlerWithBody(statusCode int, respBody []byte) adaptor.Error {
 	return relaymodel.NewOpenAIVideoError(statusCode, openAIError)
 }
 
-// Deprecated: the name is misspelt. Use ErrorHandler.
-func ErrorHanlder(resp *http.Response) adaptor.Error { return ErrorHandler(resp) }
-
-// Deprecated: the name is misspelt. Use ErrorHandlerWithBody.
-func ErrorHanlderWithBody(statusCode int, respBody []byte) adaptor.Error {
-	return ErrorHandlerWithBody(statusCode, respBody)
-}
-
-// Deprecated: the name is misspelt. Use VideoErrorHandler.
-func VideoErrorHanlder(resp *http.Response) adaptor.Error { return VideoErrorHandler(resp) }
-
-// Deprecated: the name is misspelt. Use VideoErrorHandlerWithBody.
-func VideoErrorHanlderWithBody(statusCode int, respBody []byte) adaptor.Error {
-	return VideoErrorHandlerWithBody(statusCode, respBody)
-}
-
 func convertRequestError(meta *meta.Meta, message string) adaptor.Error {
 	if meta == nil {
 		return relaymodel.WrapperOpenAIErrorWithMessage(
