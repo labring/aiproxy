@@ -386,6 +386,12 @@ func GeminiStreamHandler(
 		_ = render.GeminiObjectData(c, readErr)
 	}
 
+	// A stream without a single event is not an answer: report it as a failure
+	// instead of ending an empty stream as a success.
+	if !writed {
+		return adaptor.DoResponseResult{}, relaymodel.EmptyStreamError(meta.Mode)
+	}
+
 	usage = openai.CompleteStreamUsage(
 		usage,
 		int64(meta.RequestUsage.InputTokens),

@@ -266,6 +266,12 @@ func StreamHandler(
 		}
 	}
 
+	// A stream without a single event is not an answer: report it as a failure
+	// instead of ending an empty stream as a success.
+	if !written {
+		return adaptor.DoResponseResult{}, relaymodel.EmptyStreamError(meta.Mode)
+	}
+
 	if !failed {
 		render.OpenaiDone(c)
 	}

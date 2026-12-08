@@ -638,7 +638,9 @@ func ClaudeStreamHandler(
 	// A stream without a single event is not an answer: report it as a failure
 	// instead of ending a message that never started.
 	if !sentMessageStart {
-		return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, EmptyStreamError(meta)
+		return adaptor.DoResponseResult{
+			Usage: usage.ToModelUsage(),
+		}, relaymodel.EmptyStreamError(meta.Mode)
 	}
 
 	// Close the last open content block
@@ -1302,7 +1304,7 @@ func ConvertResponsesToClaudeStreamResponse(
 			return errorState.result(), responseStreamError(errorState.pendingFailure)
 		}
 
-		return errorState.result(), unwrittenStreamError(meta, c, scanner.Err())
+		return errorState.result(), relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())
 	}
 
 	// A read failure must not be reported to the client as a completed stream.

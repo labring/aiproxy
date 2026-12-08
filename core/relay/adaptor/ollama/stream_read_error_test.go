@@ -21,6 +21,18 @@ import (
 func runBrokenStream(t *testing.T, received string) (*httptest.ResponseRecorder, adaptor.Error) {
 	t.Helper()
 
+	return runStream(t, received, io.ErrUnexpectedEOF)
+}
+
+// runStream answers like an upstream that sends the body and then fails with
+// readErr, when it is set.
+func runStream(
+	t *testing.T,
+	received string,
+	readErr error,
+) (*httptest.ResponseRecorder, adaptor.Error) {
+	t.Helper()
+
 	gin.SetMode(gin.TestMode)
 
 	recorder := httptest.NewRecorder()
@@ -33,17 +45,32 @@ func runBrokenStream(t *testing.T, received string) (*httptest.ResponseRecorder,
 		"test-model",
 		model.ModelConfig{},
 	)
+
+	var body io.Reader = strings.NewReader(received)
+	if readErr != nil {
+		body = io.MultiReader(body, iotest.ErrReader(readErr))
+	}
+
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
-		Body: io.NopCloser(io.MultiReader(
-			strings.NewReader(received),
-			iotest.ErrReader(io.ErrUnexpectedEOF),
-		)),
+		Body:       io.NopCloser(body),
 	}
 
 	_, relayErr := ollama.StreamHandler(m, c, resp)
 
 	return recorder, relayErr
+}
+
+func TestStreamHandlerReturnsErrorForStreamWithoutEvent(t *testing.T) {
+	// An empty body, a comment and a done marker hold no event.
+	for _, received := range []string{"", ": ping\n\n", "data: [DONE]\n\n"} {
+		recorder, err := runStream(t, received, nil)
+
+		require.Error(t, err)
+		assert.Equal(t, http.StatusBadGateway, err.StatusCode())
+		assert.Contains(t, err.Error(), "upstream returned an empty stream")
+		assert.Empty(t, recorder.Body.String())
+	}
 }
 
 func TestStreamHandlerReturnsReadErrorBeforeOutput(t *testing.T) {

@@ -332,7 +332,7 @@ func GeminiStreamHandler(
 	// A stream without a single event is not an answer: report it as a failure
 	// instead of ending an empty stream as a success.
 	if !writed {
-		return adaptor.DoResponseResult{Usage: usage}, EmptyStreamError(meta)
+		return adaptor.DoResponseResult{Usage: usage}, relaymodel.EmptyStreamError(meta.Mode)
 	}
 
 	usage = CompleteStreamUsage(
@@ -1442,7 +1442,7 @@ func ConvertResponsesToGeminiStreamResponse(
 	// A stream without a single event is not an answer: report it as a failure
 	// instead of ending an empty stream as a success.
 	if !wroteStream {
-		return errorState.result(), EmptyStreamError(meta)
+		return errorState.result(), relaymodel.EmptyStreamError(meta.Mode)
 	}
 
 	return errorState.result(), nil

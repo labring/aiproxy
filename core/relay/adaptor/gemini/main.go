@@ -363,6 +363,12 @@ func NativeStreamHandler(
 		_ = render.GeminiObjectData(c, streamErr)
 	}
 
+	// A stream without a single event is not an answer: report it as a failure
+	// instead of ending an empty stream as a success.
+	if !writed {
+		return adaptor.DoResponseResult{}, relaymodel.EmptyStreamError(meta.Mode)
+	}
+
 	usage.WebSearchCount = model.ZeroNullInt64(
 		geminiWebSearchCount(webSearchQueries, webSearchGrounded, webSearchGemini3),
 	)
