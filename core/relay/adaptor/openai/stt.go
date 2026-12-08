@@ -264,21 +264,48 @@ func handleSTTStream(
 
 	scanner := utils.NewScanner(resp.Body)
 
-	return adaptor.DoResponseResult{Usage: processSTTStreamChunks(scanner, c, meta)}, nil
+	usage, sent, finished := processSTTStreamChunks(scanner, c, meta)
+
+	// A stream that sent nothing to the client is reported as failed, so the
+	// relay can retry the request: it could not be read, or the upstream ended
+	// it without a single event.
+	if !sent {
+		return adaptor.DoResponseResult{}, relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())
+	}
+
+	// A read failure must not be reported to the client as a completed stream.
+	// A stream whose transcript is done is complete.
+	if err := scanner.Err(); err != nil && !finished {
+		common.GetLogger(c).Error("error reading STT stream: " + err.Error())
+
+		// the upstream failed mid-stream: pass the error on instead of ending
+		// the stream as a success
+		_ = render.OpenaiObjectData(c, streamReadError(meta, err))
+
+		return adaptor.DoResponseResult{Usage: usage}, nil
+	}
+
+	render.OpenaiDone(c)
+
+	return adaptor.DoResponseResult{Usage: usage}, nil
 }
 
-// processSTTStreamChunks processes streaming chunks and returns final usage
+// processSTTStreamChunks processes streaming chunks and returns the final
+// usage, whether an event was sent to the client, and whether the transcript
+// is done
 func processSTTStreamChunks(
 	scanner *bufio.Scanner,
 	c *gin.Context,
 	meta *meta.Meta,
-) model.Usage {
+) (model.Usage, bool, bool) {
 	log := common.GetLogger(c)
 
 	var (
 		usage    *relaymodel.SttUsage
 		fullText strings.Builder
 	)
+
+	sent, finished := false, false
 
 	for scanner.Scan() {
 		data := scanner.Bytes()
@@ -304,20 +331,19 @@ func processSTTStreamChunks(
 			usage = totalUsage
 		}
 
-		render.OpenaiBytesData(c, data)
-	}
+		finished = finished ||
+			sseResponse.Type == relaymodel.SttSSEResponseTypeTranscriptTextDone
 
-	render.OpenaiDone(c)
+		render.OpenaiBytesData(c, data)
+
+		sent = true
+	}
 
 	if usage == nil {
 		usage = calculateSTTUsage(fullText.String(), meta)
 	}
 
-	if err := scanner.Err(); err != nil {
-		log.Error("error reading STT stream: " + err.Error())
-	}
-
-	return usage.ToModelUsage()
+	return usage.ToModelUsage(), sent, finished
 }
 
 // processSSEResponse processes individual SSE response and returns usage if complete
