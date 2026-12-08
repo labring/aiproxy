@@ -105,7 +105,7 @@ func TestConvertChatToResponsesRequest_LegacyFunctionsStrictDefault(t *testing.T
 	reqBytes, err := json.Marshal(body)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBytes))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBytes))
 	req.Header.Set("Content-Type", "application/json")
 
 	m := &meta.Meta{ActualModel: "gpt-4o"}
@@ -151,7 +151,7 @@ func TestConvertClaudeToResponsesRequest_ToolsStrictDefault(t *testing.T) {
 	reqBytes, err := json.Marshal(body)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(reqBytes))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", bytes.NewReader(reqBytes))
 	req.Header.Set("Content-Type", "application/json")
 
 	m := &meta.Meta{ActualModel: "claude-sonnet-4-5"}
@@ -204,7 +204,7 @@ func TestConvertGeminiToResponsesRequest_ToolsStrictDefault(t *testing.T) {
 	reqBytes, err := json.Marshal(body)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", bytes.NewReader(reqBytes))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", bytes.NewReader(reqBytes))
 	req.Header.Set("Content-Type", "application/json")
 
 	m := &meta.Meta{ActualModel: "gemini-2.5-pro"}
