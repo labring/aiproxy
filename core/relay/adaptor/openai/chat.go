@@ -923,16 +923,21 @@ func completeUsage(
 
 // hasArray reports whether the object of the node holds a non-empty array under
 // the key. A failure that arrives with HTTP 200 carries none of the output the
-// key holds for a successful response.
+// key holds for a successful response. The array is not read for its items:
+// the text the upstream sent is [] when the array is empty, and the answer of
+// the embeddings API holds thousands of numbers in it.
 func hasArray(node *ast.Node, key string) bool {
 	list := node.Get(key)
 	if list == nil || list.TypeSafe() != ast.V_ARRAY {
 		return false
 	}
 
-	items, err := list.Array()
+	raw, err := list.Raw()
+	if err != nil || len(raw) < len("[]") {
+		return false
+	}
 
-	return err == nil && len(items) > 0
+	return len(strings.TrimLeft(raw[1:], " \t\r\n")) > len("]")
 }
 
 func Handler(
@@ -2335,30 +2340,27 @@ func chainPreHandlers(handlers ...PreHandler) PreHandler {
 	}
 }
 
-type chatStreamChoiceFinish struct {
-	FinishReason string `json:"finish_reason"`
+// chatStreamChunk is a chunk of a chat completions stream with the member that
+// reports a failure. ChatCompletionsStreamResponse has no error field, so
+// without it the failure is dropped and the converted stream looks like a
+// normal completion. The member is read as any value, so that a chunk is never
+// rejected for the shape of its error.
+type chatStreamChunk struct {
+	relaymodel.ChatCompletionsStreamResponse
+	Error any `json:"error,omitempty"`
 }
 
 // chatStreamChunkError reads the failure a chat completions stream chunk
-// reports, as an error object (`data: {"error":{...}}`) or as an "error"
-// finish reason. It reports false for a chunk that carries none.
-// ChatCompletionsStreamResponse has no error field, so without this the
-// failure is dropped and the converted stream looks like a normal completion.
-func chatStreamChunkError(data []byte) (int, relaymodel.OpenAIError, bool) {
+// reports, as an error object in the chunk (`data: {"error":{...}}`) or as an
+// "error" finish reason. It reports false for a chunk that carries none. The
+// object is read from the text of the chunk only when the chunk carries the
+// member: looking for it in every chunk of a stream costs a scan of the whole
+// stream.
+func chatStreamChunkError(
+	data []byte,
+	chunk *chatStreamChunk,
+) (int, relaymodel.OpenAIError, bool) {
 	const finishedWithError = "upstream stream finished with an error"
-
-	if !bytes.Contains(data, []byte(`"error"`)) {
-		return 0, relaymodel.OpenAIError{}, false
-	}
-
-	var chunk struct {
-		Error   *relaymodel.OpenAIError  `json:"error"`
-		Choices []chatStreamChoiceFinish `json:"choices"`
-	}
-
-	if err := sonic.Unmarshal(data, &chunk); err != nil {
-		return 0, relaymodel.OpenAIError{}, false
-	}
 
 	openAIError := relaymodel.OpenAIError{
 		Message: finishedWithError,
@@ -2367,7 +2369,15 @@ func chatStreamChunkError(data []byte) (int, relaymodel.OpenAIError, bool) {
 	}
 
 	if chunk.Error != nil {
-		openAIError = *chunk.Error
+		var body struct {
+			Error *relaymodel.OpenAIError `json:"error"`
+		}
+
+		if sonic.Unmarshal(data, &body) != nil || body.Error == nil {
+			return 0, relaymodel.OpenAIError{}, false
+		}
+
+		openAIError = *body.Error
 
 		if openAIError.Message == "" {
 			openAIError.Message = finishedWithError
@@ -2380,9 +2390,12 @@ func chatStreamChunkError(data []byte) (int, relaymodel.OpenAIError, bool) {
 		if openAIError.Code == nil {
 			openAIError.Code = relaymodel.ErrorCodeBadResponse
 		}
-	} else if !slices.ContainsFunc(chunk.Choices, func(choice chatStreamChoiceFinish) bool {
-		return choice.FinishReason == "error"
-	}) {
+	} else if !slices.ContainsFunc(
+		chunk.Choices,
+		func(choice *relaymodel.ChatCompletionsStreamResponseChoice) bool {
+			return choice != nil && choice.FinishReason == "error"
+		},
+	) {
 		return 0, relaymodel.OpenAIError{}, false
 	}
 

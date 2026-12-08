@@ -105,6 +105,46 @@ func TestGeminiStreamHandlerReturnsErrorBeforeOutput(t *testing.T) {
 	assert.Empty(t, w.Body.String())
 }
 
+// An error object is reported from whatever chunk of the stream carries it.
+func TestClaudeStreamHandlerReportsErrorBesideAChoice(t *testing.T) {
+	const beside = `data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"gpt-4o",` +
+		`"choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}],` +
+		`"error":{"message":"upstream overloaded","type":"server_error","code":"server_error"}}`
+
+	_, err := runChatStreamConversion(t, mode.Anthropic, "/v1/messages", beside)
+	require.NotNil(t, err)
+	assert.Equal(t, http.StatusBadGateway, err.StatusCode())
+	assert.Contains(t, string(must(err.MarshalJSON())), "upstream overloaded")
+}
+
+// A chunk that carries its usage and no choice is the one a stream reports
+// last when the client asks for the usage: it is read for an error, carries
+// none, and its usage reaches the client.
+func TestChatStreamHandlersFinishOnUsageChunkWithoutChoice(t *testing.T) {
+	const usageChunk = `data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"gpt-4o",` +
+		`"choices":[],"usage":{"prompt_tokens":25,"completion_tokens":3,"total_tokens":28}}`
+
+	cases := map[mode.Mode]struct {
+		path  string
+		usage string
+	}{
+		mode.Anthropic: {"/v1/messages", `"output_tokens":3`},
+		mode.Gemini:    {"/v1beta/models/gpt-4o:streamGenerateContent", `"promptTokenCount":25`},
+	}
+
+	for m, tc := range cases {
+		t.Run(m.String(), func(t *testing.T) {
+			w, err := runChatStreamConversion(t, m, tc.path, streamPartialChunk, usageChunk)
+
+			require.Nil(t, err)
+
+			out := w.Body.String()
+			assert.Contains(t, out, "partial")
+			assert.Contains(t, out, tc.usage)
+		})
+	}
+}
+
 func must(b []byte, err error) []byte {
 	if err != nil {
 		panic(err)

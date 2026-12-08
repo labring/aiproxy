@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/bytedance/sonic"
+	"github.com/bytedance/sonic/ast"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
@@ -91,9 +92,20 @@ func TryErrorHandler(mt *meta.Meta, resp *http.Response) adaptor.Error {
 		return readError(mt, resp.StatusCode, err)
 	}
 
-	var result ErrorResponse
-	if err := sonic.Unmarshal(respBody, &result); err == nil {
-		if apiErr := errorOfBaseResp(mt, result.BaseResp); apiErr != nil {
+	// Only base_resp is read here: the answer beside it is decoded once, by the
+	// handler of the request, so it is skipped rather than decoded.
+	member, memberErr := sonic.Get(respBody, "base_resp")
+	if memberErr != nil || member.TypeSafe() != ast.V_OBJECT {
+		resp.Body = io.NopCloser(bytes.NewReader(respBody))
+
+		return nil
+	}
+
+	raw, _ := member.Raw()
+
+	var baseResp BaseResp
+	if sonic.UnmarshalString(raw, &baseResp) == nil {
+		if apiErr := errorOfBaseResp(mt, &baseResp); apiErr != nil {
 			return apiErr
 		}
 	}

@@ -145,12 +145,6 @@ func ImageHandler(
 		)
 	}
 
-	// An error the upstream sends with HTTP 200 is reported as one, so that the
-	// relay retries the request.
-	if upstreamErr, ok := errorInBody(responseBody); ok {
-		return adaptor.DoResponseResult{}, upstreamErr
-	}
-
 	var sfResponse imageResponse
 	if err := sonic.Unmarshal(responseBody, &sfResponse); err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
@@ -158,6 +152,14 @@ func ImageHandler(
 			"unmarshal_response_body_failed",
 			http.StatusInternalServerError,
 		)
+	}
+
+	// An error the upstream sends with HTTP 200 is reported as one, so that the
+	// relay retries the request. It comes in the place of the images.
+	if len(sfResponse.Images) == 0 {
+		if upstreamErr, ok := errorInBody(responseBody); ok {
+			return adaptor.DoResponseResult{}, upstreamErr
+		}
 	}
 
 	openaiResponse := relaymodel.ImageResponse{
