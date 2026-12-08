@@ -2,14 +2,12 @@ package ali
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
-	"github.com/labring/aiproxy/core/common"
 	coremodel "github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
@@ -83,6 +81,8 @@ func ConvertCompletionsRequest(
 ) (adaptor.ConvertResult, error) {
 	callbacks := []func(node *ast.Node) error{
 		func(node *ast.Node) error {
+			meta.Set(metaAliChatRequestFlags, int(aliChatRequestFlagsOf(node)))
+
 			return patchReasoningFromNode(meta, node)
 		},
 	}
@@ -104,6 +104,8 @@ func ConvertChatCompletionsRequest(
 ) (adaptor.ConvertResult, error) {
 	callbacks := []func(node *ast.Node) error{
 		func(node *ast.Node) error {
+			meta.Set(metaAliChatRequestFlags, int(aliChatRequestFlagsOf(node)))
+
 			return patchReasoningFromNode(meta, node)
 		},
 	}
@@ -158,9 +160,66 @@ func ConvertGeminiRequest(
 	return openai.ConvertGeminiRequest(meta, req, hooks...)
 }
 
-func getEnableSearch(node *ast.Node) bool {
-	enableSearch, _ := node.Get("enable_search").Bool()
-	return enableSearch
+const metaAliChatRequestFlags = "ali_chat_request_flags"
+
+// aliChatRequestFlags carries what ChatHandler needs to know about the body
+// of the request. The body of the request is decoded once, by the conversion
+// of the request; ChatHandler used to decode it a second time on the response
+// path only to read these.
+type aliChatRequestFlags uint8
+
+const (
+	aliChatRequestFlagEnableSearch aliChatRequestFlags = 1 << iota
+	aliChatRequestFlagInputMedia
+	aliChatRequestFlagInputVideo
+	aliChatRequestFlagOutputAudio
+
+	maxAliChatRequestFlag = aliChatRequestFlagOutputAudio
+)
+
+func (f aliChatRequestFlags) enableSearch() bool { return f&aliChatRequestFlagEnableSearch != 0 }
+
+func (f aliChatRequestFlags) usageContext() coremodel.UsageContext {
+	var usageContext coremodel.UsageContext
+
+	if f&aliChatRequestFlagInputMedia != 0 {
+		usageContext.InputMedia = new(bool)
+		*usageContext.InputMedia = true
+	}
+
+	if f&aliChatRequestFlagInputVideo != 0 {
+		usageContext.InputVideo = new(bool)
+		*usageContext.InputVideo = true
+	}
+
+	if f&aliChatRequestFlagOutputAudio != 0 {
+		usageContext.OutputAudio = new(bool)
+		*usageContext.OutputAudio = true
+	}
+
+	return usageContext
+}
+
+func aliChatRequestFlagsOf(node *ast.Node) aliChatRequestFlags {
+	var flags aliChatRequestFlags
+
+	if enableSearch, _ := node.Get("enable_search").Bool(); enableSearch {
+		flags |= aliChatRequestFlagEnableSearch
+	}
+
+	if aliChatRequestHasInputMedia(node) {
+		flags |= aliChatRequestFlagInputMedia
+	}
+
+	if aliChatRequestHasInputVideo(node) {
+		flags |= aliChatRequestFlagInputVideo
+	}
+
+	if aliChatRequestWantsOutputAudio(node) {
+		flags |= aliChatRequestFlagOutputAudio
+	}
+
+	return flags
 }
 
 func ChatHandler(
@@ -173,15 +232,6 @@ func ChatHandler(
 		return adaptor.DoResponseResult{}, ErrorHandler(resp)
 	}
 
-	node, err := common.UnmarshalRequest2ValidatedNode(c.Request)
-	if err != nil {
-		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIErrorWithMessage(
-			fmt.Sprintf("get request body failed: %s", err),
-			"get_request_body_failed",
-			http.StatusInternalServerError,
-		)
-	}
-
 	result, e := openai.DoResponse(meta, store, c, resp, openai.DoResponseOptions{
 		ChatNodePreHandler: patchQwenCacheCreationUsage,
 	})
@@ -189,13 +239,22 @@ func ChatHandler(
 		return adaptor.DoResponseResult{}, e
 	}
 
-	if getEnableSearch(&node) {
+	// The flags were stored by the conversion of the request, always within
+	// the range of the type.
+	stored := meta.GetInt(metaAliChatRequestFlags)
+
+	var flags aliChatRequestFlags
+	if stored >= 0 && stored <= int(maxAliChatRequestFlag) {
+		flags = aliChatRequestFlags(stored)
+	}
+
+	if flags.enableSearch() {
 		result.Usage.WebSearchCount++
 	}
 
 	result.UsageContext = aliChatUsageContextWithDefaults(
 		aliChatUsageContext(result.Usage).
-			WithFallback(aliChatRequestUsageContext(&node)).
+			WithFallback(flags.usageContext()).
 			WithFallback(result.UsageContext),
 	)
 
