@@ -28,16 +28,40 @@ func ConvertRerankRequest(
 		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 	}
 
-	_, err = node.Set("model", ast.NewString(meta.ActualModel))
+	// A request that already names the deployed model and carries no
+	// multimodal content passes through, and the body is only marshaled
+	// when a rewrite applies.
+	changed := false
+
+	if !hasModel(&node, meta.ActualModel) {
+		if _, err := node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		changed = true
+	}
+
+	patchChanged, err := patchRerankMultimodalContent(&node)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
 
-	if err := patchRerankMultimodalContent(&node); err != nil {
-		return adaptor.ConvertResult{}, err
+	if changed || patchChanged {
+		jsonData, err := node.MarshalJSON()
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		return adaptor.ConvertResult{
+			Header: http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {strconv.Itoa(len(jsonData))},
+			},
+			Body: bytes.NewReader(jsonData),
+		}, nil
 	}
 
-	jsonData, err := node.MarshalJSON()
+	body, err := common.GetRequestBodyReusable(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
@@ -45,81 +69,96 @@ func ConvertRerankRequest(
 	return adaptor.ConvertResult{
 		Header: http.Header{
 			"Content-Type":   {"application/json"},
-			"Content-Length": {strconv.Itoa(len(jsonData))},
+			"Content-Length": {strconv.Itoa(len(body))},
 		},
-		Body: bytes.NewReader(jsonData),
+		Body: bytes.NewReader(body),
 	}, nil
 }
 
-func patchRerankMultimodalContent(node *ast.Node) error {
+func patchRerankMultimodalContent(node *ast.Node) (bool, error) {
+	changed := false
+
 	if query := node.Get("query"); query.Exists() {
-		if err := patchRerankContentItem(query); err != nil {
-			return err
+		itemChanged, err := patchRerankContentItem(query)
+		if err != nil {
+			return false, err
 		}
+
+		changed = changed || itemChanged
 	}
 
 	documents := node.Get("documents")
 	if !documents.Exists() || documents.TypeSafe() != ast.V_ARRAY {
-		return nil
+		return changed, nil
 	}
-
-	var patchErr error
 
 	err := documents.ForEach(func(_ ast.Sequence, item *ast.Node) bool {
-		patchErr = patchRerankContentItem(item)
-		return patchErr == nil
+		itemChanged, err := patchRerankContentItem(item)
+		if err != nil {
+			return false
+		}
+
+		changed = changed || itemChanged
+
+		return true
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 
-	return patchErr
+	return changed, nil
 }
 
-func patchRerankContentItem(item *ast.Node) error {
+func patchRerankContentItem(item *ast.Node) (bool, error) {
 	if item == nil || !item.Exists() || item.TypeSafe() != ast.V_OBJECT {
-		return nil
+		return false, nil
 	}
 
 	if image, ok, err := rerankStringOrURLValue(item.Get("image_url")); err != nil || ok {
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		*item = ast.NewObject([]ast.Pair{
 			ast.NewPair("image", ast.NewString(image)),
 		})
 
-		return nil
+		return true, nil
 	}
 
 	if text, ok, err := rerankStringOrURLValue(item.Get("text")); err != nil || ok {
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		*item = ast.NewObject([]ast.Pair{
 			ast.NewPair("text", ast.NewString(text)),
 		})
 
-		return nil
+		return true, nil
 	}
 
 	if image, ok, err := rerankStringOrURLValue(item.Get("image")); err != nil || ok {
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		*item = ast.NewObject([]ast.Pair{
 			ast.NewPair("image", ast.NewString(image)),
 		})
 
-		return nil
+		return true, nil
 	}
 
-	_, err := item.Unset("type")
+	if item.Get("type").Exists() {
+		if _, err := item.Unset("type"); err != nil {
+			return false, err
+		}
 
-	return err
+		return true, nil
+	}
+
+	return false, nil
 }
 
 func rerankStringOrURLValue(node *ast.Node) (string, bool, error) {

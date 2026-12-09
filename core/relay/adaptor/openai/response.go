@@ -183,6 +183,21 @@ func ConvertAlphaSearchRequest(
 		return adaptor.ConvertResult{}, err
 	}
 
+	if hasModel(&node, meta.ActualModel) {
+		body, err := common.GetRequestBodyReusable(req)
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		return adaptor.ConvertResult{
+			Header: http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {strconv.Itoa(len(body))},
+			},
+			Body: bytes.NewReader(body),
+		}, nil
+	}
+
 	if _, err = node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
 		return adaptor.ConvertResult{}, err
 	}

@@ -23,6 +23,23 @@ func ConvertDecisionsRequest(meta *meta.Meta, req *http.Request) (adaptor.Conver
 		return adaptor.ConvertResult{}, err
 	}
 
+	// A request that already names the deployed model passes through, and
+	// the body is only marshaled when the mapping applies.
+	if hasModel(&node, meta.ActualModel) {
+		body, err := common.GetRequestBodyReusable(req)
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		return adaptor.ConvertResult{
+			Header: http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {strconv.Itoa(len(body))},
+			},
+			Body: bytes.NewReader(body),
+		}, nil
+	}
+
 	if _, err = node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
 		return adaptor.ConvertResult{}, err
 	}
