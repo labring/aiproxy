@@ -150,6 +150,7 @@ const MANAGED_PLUGIN_KEYS = {
     ]),
     'think-split': new Set(['enable']),
     'stream-fake': new Set(['enable']),
+    'flush-throttle': new Set(['enable', 'interval_millisecond']),
 } as const
 
 const DROPPED_CACHEFOLLOW_PLUGIN_KEYS = new Set([
@@ -243,6 +244,7 @@ const normalizePluginForCompare = (plugin: unknown) => {
         'web-search': pickManagedFields(source['web-search'], MANAGED_PLUGIN_KEYS['web-search']),
         'think-split': pickManagedFields(source['think-split'], MANAGED_PLUGIN_KEYS['think-split']),
         'stream-fake': pickManagedFields(source['stream-fake'], MANAGED_PLUGIN_KEYS['stream-fake']),
+        'flush-throttle': pickManagedFields(source['flush-throttle'], MANAGED_PLUGIN_KEYS['flush-throttle']),
     }
 }
 
@@ -438,6 +440,7 @@ export function ModelForm({
                 "web-search": { enable: false, search_from: [], ...defaultValues.plugin?.["web-search"] },
                 "think-split": { enable: false, ...defaultValues.plugin?.["think-split"] },
                 "stream-fake": { enable: false, ...defaultValues.plugin?.["stream-fake"] },
+                "flush-throttle": { enable: true, ...defaultValues.plugin?.["flush-throttle"] },
             }
         },
     })
@@ -447,6 +450,7 @@ export function ModelForm({
     const cacheEnabled = form.watch('plugin.cache.enable')
     const cacheFollowEnabled = form.watch('plugin.cachefollow.enable')
     const webSearchEnabled = form.watch('plugin.web-search.enable')
+    const flushThrottleEnabled = form.watch('plugin.flush-throttle.enable')
     const searchEngines = form.watch('plugin.web-search.search_from') || []
 
     const supportFormatsValue = form.watch('config.support_formats')
@@ -768,7 +772,7 @@ export function ModelForm({
 
         const existingPlugin = (baseModelConfig?.plugin || {}) as Record<string, unknown>
         const mergedPlugin: Record<string, unknown> = Object.fromEntries(
-            Object.entries(existingPlugin).filter(([key]) => !['cache', 'cachefollow', 'web-search', 'think-split', 'stream-fake'].includes(key))
+            Object.entries(existingPlugin).filter(([key]) => !['cache', 'cachefollow', 'web-search', 'think-split', 'stream-fake', 'flush-throttle'].includes(key))
         )
 
         if (data.plugin?.cache?.enable) {
@@ -852,6 +856,20 @@ export function ModelForm({
             mergedPlugin['stream-fake'] = {
                 ...preservedStreamFakePluginFields,
                 enable: true,
+            }
+        }
+
+        // The flush throttle is on unless a model turns it off, so its state
+        // is always written: the switch names it either way.
+        {
+            const existingFlushThrottlePlugin = (baseModelConfig?.plugin?.['flush-throttle'] || {}) as Record<string, unknown>
+            const preservedFlushThrottlePluginFields = Object.fromEntries(
+                Object.entries(existingFlushThrottlePlugin).filter(([key]) => !MANAGED_PLUGIN_KEYS['flush-throttle'].has(key))
+            )
+            mergedPlugin['flush-throttle'] = {
+                ...preservedFlushThrottlePluginFields,
+                enable: !!data.plugin?.['flush-throttle']?.enable,
+                ...(data.plugin?.['flush-throttle']?.interval_millisecond !== undefined && { interval_millisecond: data.plugin['flush-throttle'].interval_millisecond }),
             }
         }
 
@@ -2167,6 +2185,55 @@ export function ModelForm({
                                     <p className="text-xs text-muted-foreground">{t("model.dialog.streamFakePlugin.description")}</p>
                                 </div>
                             </div>
+                        </div>
+
+                        <hr className="border-border" />
+
+                        {/* Flush Throttle Plugin */}
+                        <div className="flex items-center justify-between py-2">
+                            <div className="flex items-center space-x-3">
+                                <FormField
+                                    control={form.control}
+                                    name="plugin.flush-throttle.enable"
+                                    render={({ field }) => (
+                                        <FormItem className="flex items-center space-x-2">
+                                            <FormControl>
+                                                <Switch
+                                                    aria-label={t("model.dialog.flushThrottlePlugin.title")}
+                                                    checked={field.value}
+                                                    onCheckedChange={field.onChange}
+                                                />
+                                            </FormControl>
+                                        </FormItem>
+                                    )}
+                                />
+                                <div>
+                                    <Label className="text-sm font-medium">{t("model.dialog.flushThrottlePlugin.title")}</Label>
+                                    <p className="text-xs text-muted-foreground">{t("model.dialog.flushThrottlePlugin.description")}</p>
+                                </div>
+                            </div>
+                            {flushThrottleEnabled && (
+                                <FormField
+                                    control={form.control}
+                                    name="plugin.flush-throttle.interval_millisecond"
+                                    render={({ field }) => (
+                                        <FormItem className="w-32">
+                                            <FormLabel>{t("model.dialog.flushThrottlePlugin.interval")}</FormLabel>
+                                            <FormControl>
+                                                <Input
+                                                    type="number"
+                                                    min={10}
+                                                    max={1000}
+                                                    placeholder="60"
+                                                    {...field}
+                                                    onChange={(e) => field.onChange(e.target.value ? Number(e.target.value) : undefined)}
+                                                />
+                                            </FormControl>
+                                            <FormMessage />
+                                        </FormItem>
+                                    )}
+                                />
+                            )}
                         </div>
                     </div>
 

@@ -640,7 +640,13 @@
       "maxVideoGenerationSecondsDescription": "视频请求参数 seconds 的最大允许值。`0` 表示不限制。适用于视频生成和 remix 模型。",
       "maxVideoGenerationCount": "最大视频数量",
       "maxVideoGenerationCountPlaceholder": "输入 0 表示不限制",
-      "maxVideoGenerationCountDescription": "视频数量的最大允许值。`0` 表示不限制。适用于 OpenAI 视频任务的 variants 和 Gemini 原生 numberOfVideos。"
+      "maxVideoGenerationCountDescription": "视频数量的最大允许值。`0` 表示不限制。适用于 OpenAI 视频任务的 variants 和 Gemini 原生 numberOfVideos。",
+      "flushThrottlePlugin": {
+        "title": "流式节流插件",
+        "description": "合并流式响应的推送，默认开启，间隔 60 毫秒；关闭后每个事件即时下发",
+        "enable": "启用流式节流",
+        "interval": "间隔（毫秒）"
+      }
     },
     "deleteDialog": {
       "confirmTitle": "删除模型",
@@ -649,7 +655,8 @@
       "delete": "删除",
       "deleting": "删除中..."
     },
-    "maxVideoGenerationSeconds": "最大视频秒数"
+    "maxVideoGenerationSeconds": "最大视频秒数",
+    "flushThrottlePlugin": "流式节流"
   },
   "mcp": {
     "management": "MCP 管理",

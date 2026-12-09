@@ -437,6 +437,15 @@ export function ModelTable() {
           enabledPlugins.push(t("model.streamFakePlugin"));
         }
 
+        if (plugin["flush-throttle"]?.enable) {
+          const interval = plugin["flush-throttle"].interval_millisecond;
+          enabledPlugins.push(
+            interval
+              ? `${t("model.flushThrottlePlugin")} ${interval}ms`
+              : t("model.flushThrottlePlugin")
+          );
+        }
+
         if (enabledPlugins.length === 0) {
           return (
             <div
