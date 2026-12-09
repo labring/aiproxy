@@ -11,6 +11,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/common/image"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
@@ -533,7 +534,7 @@ func Response2OpenAI(
 ) (*relaymodel.TextResponse, adaptor.Error) {
 	var claudeResponse relaymodel.ClaudeResponse
 
-	err := sonic.Unmarshal(respData, &claudeResponse)
+	err := sonic.UnmarshalString(conv.BytesToString(respData), &claudeResponse)
 	if err != nil {
 		return nil, relaymodel.WrapperOpenAIError(
 			err,
@@ -623,7 +624,7 @@ func ResponseUsage(
 ) (model.Usage, string, adaptor.Error) {
 	var response relaymodel.ClaudeResponse
 
-	if err := sonic.Unmarshal(respBody, &response); err != nil {
+	if err := sonic.UnmarshalString(conv.BytesToString(respBody), &response); err != nil {
 		return model.Usage{}, "", relaymodel.WrapperAnthropicError(
 			err,
 			"unmarshal_response_body_failed",

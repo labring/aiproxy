@@ -10,6 +10,7 @@ import (
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
@@ -212,7 +213,7 @@ func NativeHandler(
 	}
 
 	var geminiResponse relaymodel.GeminiChatResponse
-	if err := sonic.Unmarshal(respBody, &geminiResponse); err != nil {
+	if err := sonic.UnmarshalString(conv.BytesToString(respBody), &geminiResponse); err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperGeminiError(
 			err,
 			http.StatusInternalServerError,

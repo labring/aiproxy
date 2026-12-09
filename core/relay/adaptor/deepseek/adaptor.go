@@ -214,10 +214,10 @@ func appendBetaQuery(rawURL string, c *gin.Context) (string, error) {
 	return parsedURL.String(), nil
 }
 
-func patchReasoningFromNode(node *ast.Node) error {
+func patchReasoningFromNode(node *ast.Node) (bool, error) {
 	reasoning, err := utils.ParseOpenAIReasoningFromNode(node)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	return utils.ApplyReasoningToDeepSeekNode(node, reasoning)

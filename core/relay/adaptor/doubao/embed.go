@@ -5,15 +5,17 @@ import (
 	"github.com/labring/aiproxy/core/relay/meta"
 )
 
-func patchEmbeddingsVisionInput(node *ast.Node) error {
+func patchEmbeddingsVisionInput(node *ast.Node) (bool, error) {
 	inputNode := node.Get("input")
 	if !inputNode.Exists() {
-		return nil
+		return false, nil
 	}
 
 	switch inputNode.TypeSafe() {
 	case ast.V_ARRAY:
-		return inputNode.ForEach(func(_ ast.Sequence, item *ast.Node) bool {
+		changed := false
+
+		err := inputNode.ForEach(func(_ ast.Sequence, item *ast.Node) bool {
 			switch item.TypeSafe() {
 			case ast.V_STRING:
 				text, err := item.String()
@@ -26,11 +28,17 @@ func patchEmbeddingsVisionInput(node *ast.Node) error {
 					ast.NewPair("text", ast.NewString(text)),
 				})
 
+				changed = true
+
 				return true
 			case ast.V_OBJECT:
 				textNode := item.Get("text")
 				if textNode.Exists() && textNode.TypeSafe() == ast.V_STRING {
 					_, err := item.Set("type", ast.NewString("text"))
+					if err == nil {
+						changed = true
+					}
+
 					return err == nil
 				}
 
@@ -41,7 +49,12 @@ func patchEmbeddingsVisionInput(node *ast.Node) error {
 						return false
 					}
 
-					return setEmbeddingVisionURLItem(item, "image", "image_url", imageURL) == nil
+					if setEmbeddingVisionURLItem(item, "image", "image_url", imageURL) == nil {
+						changed = true
+						return true
+					}
+
+					return false
 				}
 
 				videoNode := item.Get("video")
@@ -51,16 +64,29 @@ func patchEmbeddingsVisionInput(node *ast.Node) error {
 						return false
 					}
 
-					return setEmbeddingVisionURLItem(item, "video", "video_url", videoURL) == nil
+					if setEmbeddingVisionURLItem(item, "video", "video_url", videoURL) == nil {
+						changed = true
+						return true
+					}
+
+					return false
 				}
 
 				if item.Get("image_url").Exists() {
 					_, err := item.Set("type", ast.NewString("image_url"))
+					if err == nil {
+						changed = true
+					}
+
 					return err == nil
 				}
 
 				if item.Get("video_url").Exists() {
 					_, err := item.Set("type", ast.NewString("video_url"))
+					if err == nil {
+						changed = true
+					}
+
 					return err == nil
 				}
 
@@ -69,22 +95,29 @@ func patchEmbeddingsVisionInput(node *ast.Node) error {
 				return false
 			}
 		})
+		if err != nil {
+			return false, err
+		}
+
+		return changed, nil
 	case ast.V_STRING:
 		inputText, err := inputNode.String()
 		if err != nil {
-			return err
+			return false, err
 		}
 
-		_, err = node.Set("input", ast.NewArray([]ast.Node{
+		if _, err = node.Set("input", ast.NewArray([]ast.Node{
 			ast.NewObject([]ast.Pair{
 				ast.NewPair("type", ast.NewString("text")),
 				ast.NewPair("text", ast.NewString(inputText)),
 			}),
-		}))
+		})); err != nil {
+			return false, err
+		}
 
-		return err
+		return true, nil
 	default:
-		return nil
+		return false, nil
 	}
 }
 

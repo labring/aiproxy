@@ -54,7 +54,7 @@ func storeImageGenerationFlag(m *meta.Meta, req *http.Request) {
 func ConvertResponseRequest(
 	meta *meta.Meta,
 	req *http.Request,
-	callback ...func(node *ast.Node) error,
+	callback ...func(node *ast.Node) (bool, error),
 ) (adaptor.ConvertResult, error) {
 	storeImageGenerationFlag(meta, req)
 
@@ -63,24 +63,55 @@ func ConvertResponseRequest(
 		return adaptor.ConvertResult{}, err
 	}
 
+	// The body leaves as it came in unless something rewrote the node: a
+	// callback may touch anything, the normalization of the system roles
+	// reports what it touched, and the model is rewritten only when it
+	// differs. The marshal of a large request costs its size, so a request
+	// that needs none of the changes skips it.
+	changed := false
+
 	for _, callback := range callback {
 		if callback == nil {
 			continue
 		}
 
-		if err := callback(&node); err != nil {
+		callbackChanged, err := callback(&node)
+		if err != nil {
 			return adaptor.ConvertResult{}, err
 		}
+
+		changed = changed || callbackChanged
 	}
 
-	if err := normalizeResponsesInputSystemRole(&node); err != nil {
-		return adaptor.ConvertResult{}, err
-	}
-
-	// Set the model
-	_, err = node.Set("model", ast.NewString(meta.ActualModel))
+	normalized, err := normalizeResponsesInputSystemRole(&node)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
+	}
+
+	changed = changed || normalized
+
+	// Set the model
+	if !hasModel(&node, meta.ActualModel) {
+		if _, err := node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		changed = true
+	}
+
+	if !changed {
+		body, err := common.GetRequestBodyReusable(req)
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		return adaptor.ConvertResult{
+			Header: http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {strconv.Itoa(len(body))},
+			},
+			Body: bytes.NewReader(body),
+		}, nil
 	}
 
 	jsonData, err := node.MarshalJSON()
@@ -108,11 +139,26 @@ func ConvertResponseCompactRequest(
 		return adaptor.ConvertResult{}, err
 	}
 
-	if _, err = node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
-		return adaptor.ConvertResult{}, err
+	if !hasModel(&node, meta.ActualModel) {
+		if _, err := node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		jsonData, err := node.MarshalJSON()
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		return adaptor.ConvertResult{
+			Header: http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {strconv.Itoa(len(jsonData))},
+			},
+			Body: bytes.NewReader(jsonData),
+		}, nil
 	}
 
-	jsonData, err := node.MarshalJSON()
+	body, err := common.GetRequestBodyReusable(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
@@ -120,9 +166,9 @@ func ConvertResponseCompactRequest(
 	return adaptor.ConvertResult{
 		Header: http.Header{
 			"Content-Type":   {"application/json"},
-			"Content-Length": {strconv.Itoa(len(jsonData))},
+			"Content-Length": {strconv.Itoa(len(body))},
 		},
-		Body: bytes.NewReader(jsonData),
+		Body: bytes.NewReader(body),
 	}, nil
 }
 
@@ -235,7 +281,7 @@ func CompactResponseHandler(
 		ID    string                   `json:"id"`
 		Usage relaymodel.ResponseUsage `json:"usage"`
 	}
-	if err := sonic.Unmarshal(responseBody, &response); err != nil {
+	if err := sonic.UnmarshalString(conv.BytesToString(responseBody), &response); err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
 			"unmarshal_response_body_failed",
@@ -258,16 +304,18 @@ func CompactResponseHandler(
 	}, nil
 }
 
-func normalizeResponsesInputSystemRole(node *ast.Node) error {
+func normalizeResponsesInputSystemRole(node *ast.Node) (bool, error) {
 	inputNode := node.Get("input")
 	if !inputNode.Exists() || inputNode.TypeSafe() != ast.V_ARRAY {
-		return nil
+		return false, nil
 	}
 
 	inputItems, err := inputNode.ArrayUseNode()
 	if err != nil {
-		return err
+		return false, err
 	}
+
+	changed := false
 
 	for index, inputItem := range inputItems {
 		if inputItem.TypeSafe() != ast.V_OBJECT {
@@ -281,7 +329,7 @@ func normalizeResponsesInputSystemRole(node *ast.Node) error {
 
 		role, err := roleNode.String()
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		if role != relaymodel.RoleSystem {
@@ -290,16 +338,18 @@ func normalizeResponsesInputSystemRole(node *ast.Node) error {
 
 		_, err = inputItem.Set("role", ast.NewString(relaymodel.RoleDeveloper))
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		_, err = inputNode.SetByIndex(index, inputItem)
 		if err != nil {
-			return err
+			return false, err
 		}
+
+		changed = true
 	}
 
-	return nil
+	return changed, nil
 }
 
 // ResponseHandler handles non-streaming response
@@ -327,7 +377,7 @@ func ResponseHandler(
 	// Parse the response
 	var response relaymodel.Response
 
-	err = sonic.Unmarshal(responseBody, &response)
+	err = sonic.UnmarshalString(conv.BytesToString(responseBody), &response)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
@@ -735,7 +785,7 @@ func writeResponseObjectWithOriginModel(
 
 	var response relaymodel.Response
 
-	err = sonic.Unmarshal(responseBody, &response)
+	err = sonic.UnmarshalString(conv.BytesToString(responseBody), &response)
 	if err != nil {
 		return relaymodel.Response{}, relaymodel.WrapperOpenAIError(
 			err,

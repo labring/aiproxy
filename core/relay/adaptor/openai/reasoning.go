@@ -141,73 +141,76 @@ func applyReasoningToResponsesRequestForModel(
 	}
 }
 
-func PatchOpenAIReasoningEffort(m *meta.Meta) func(node *ast.Node) error {
-	return func(node *ast.Node) error {
+func PatchOpenAIReasoningEffort(m *meta.Meta) func(node *ast.Node) (bool, error) {
+	return func(node *ast.Node) (bool, error) {
 		if node == nil {
-			return nil
+			return false, nil
 		}
 
 		effortNode := node.Get("reasoning_effort")
 		if !effortNode.Exists() {
-			return nil
+			return false, nil
 		}
 
 		effortString, err := effortNode.String()
 		if err != nil {
-			return nil
+			return false, nil
 		}
 
 		effort := relaymodel.NormalizeReasoningEffort(effortString)
 		if effort == "" {
-			return nil
+			return false, nil
 		}
 
-		_, err = node.Set(
-			"reasoning_effort",
-			ast.NewString(openAIReasoningEffortForMeta(m, effort)),
-		)
+		mapped := openAIReasoningEffortForMeta(m, effort)
+		if mapped == effort && effortString == mapped {
+			return false, nil
+		}
 
-		return err
+		if _, err := node.Set("reasoning_effort", ast.NewString(mapped)); err != nil {
+			return false, err
+		}
+
+		return true, nil
 	}
 }
 
-func patchOpenAIResponsesReasoningEffort(m *meta.Meta) func(node *ast.Node) error {
-	return func(node *ast.Node) error {
+func patchOpenAIResponsesReasoningEffort(m *meta.Meta) func(node *ast.Node) (bool, error) {
+	return func(node *ast.Node) (bool, error) {
 		if node == nil {
-			return nil
+			return false, nil
 		}
 
 		reasoningNode := node.Get("reasoning")
 		if !reasoningNode.Exists() {
-			return nil
+			return false, nil
 		}
 
 		effortNode := reasoningNode.Get("effort")
 		if !effortNode.Exists() {
-			return nil
+			return false, nil
 		}
 
 		effortString, err := effortNode.String()
 		if err != nil {
-			return nil
+			return false, nil
 		}
 
 		effort := relaymodel.NormalizeReasoningEffort(effortString)
 		if effort == "" {
-			return nil
+			return false, nil
 		}
 
-		_, err = reasoningNode.Set(
-			"effort",
-			ast.NewString(openAIReasoningEffortForMeta(m, effort)),
-		)
-		if err != nil {
-			return err
+		mapped := openAIReasoningEffortForMeta(m, effort)
+		if mapped == effort && effortString == mapped {
+			return false, nil
 		}
 
-		_, err = node.Set("reasoning", *reasoningNode)
+		if _, err := reasoningNode.Set("effort", ast.NewString(mapped)); err != nil {
+			return false, err
+		}
 
-		return err
+		return true, nil
 	}
 }
 

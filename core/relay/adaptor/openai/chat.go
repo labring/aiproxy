@@ -13,6 +13,7 @@ import (
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
@@ -444,26 +445,49 @@ func (s *chatCompletionStreamState) handleResponseCompleted(
 func ConvertCompletionsRequest(
 	meta *meta.Meta,
 	req *http.Request,
-	callback ...func(node *ast.Node) error,
+	callback ...func(node *ast.Node) (bool, error),
 ) (adaptor.ConvertResult, error) {
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 	}
 
+	changed := false
+
 	for _, callback := range callback {
 		if callback == nil {
 			continue
 		}
 
-		if err := callback(&node); err != nil {
+		callbackChanged, err := callback(&node)
+		if err != nil {
 			return adaptor.ConvertResult{}, err
 		}
+
+		changed = changed || callbackChanged
 	}
 
-	_, err = node.Set("model", ast.NewString(meta.ActualModel))
-	if err != nil {
-		return adaptor.ConvertResult{}, err
+	if !hasModel(&node, meta.ActualModel) {
+		if _, err := node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		changed = true
+	}
+
+	if !changed {
+		body, err := common.GetRequestBodyReusable(req)
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		return adaptor.ConvertResult{
+			Header: http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {strconv.Itoa(len(body))},
+			},
+			Body: bytes.NewReader(body),
+		}, nil
 	}
 
 	jsonData, err := node.MarshalJSON()
@@ -484,38 +508,73 @@ func ConvertChatCompletionsRequest(
 	meta *meta.Meta,
 	req *http.Request,
 	doNotPatchStreamOptionsIncludeUsage bool,
-	callback ...func(node *ast.Node) error,
+	callback ...func(node *ast.Node) (bool, error),
 ) (adaptor.ConvertResult, error) {
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 	}
 
+	// The body leaves as it came in unless something rewrote the node: the
+	// cleaning of tool parameters and the patch of the stream options
+	// report what they touched, a callback may touch anything, and the
+	// model is rewritten only when it differs. The marshal of a large
+	// request costs its size, so a request that carries an image and needs
+	// none of the changes skips it.
+	changed := false
+
 	// Clean tool parameters (remove null/empty required fields)
 	// This should be done before other callbacks to ensure consistency
-	if err := CleanToolParametersFromNode(&node); err != nil {
+	cleaned, err := CleanToolParametersFromNode(&node)
+	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
+
+	changed = changed || cleaned
 
 	for _, callback := range callback {
 		if callback == nil {
 			continue
 		}
 
-		if err := callback(&node); err != nil {
+		callbackChanged, err := callback(&node)
+		if err != nil {
 			return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 		}
+
+		changed = changed || callbackChanged
 	}
 
 	if !doNotPatchStreamOptionsIncludeUsage {
-		if err := patchStreamOptions(&node); err != nil {
+		patched, err := patchStreamOptions(&node)
+		if err != nil {
 			return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 		}
+
+		changed = changed || patched
 	}
 
-	_, err = node.Set("model", ast.NewString(meta.ActualModel))
-	if err != nil {
-		return adaptor.ConvertResult{}, err
+	if !hasModel(&node, meta.ActualModel) {
+		if _, err := node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		changed = true
+	}
+
+	if !changed {
+		body, err := common.GetRequestBodyReusable(req)
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		return adaptor.ConvertResult{
+			Header: http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {strconv.Itoa(len(body))},
+			},
+			Body: bytes.NewReader(body),
+		}, nil
 	}
 
 	jsonData, err := node.MarshalJSON()
@@ -532,19 +591,19 @@ func ConvertChatCompletionsRequest(
 	}, nil
 }
 
-func patchStreamOptions(node *ast.Node) error {
+func patchStreamOptions(node *ast.Node) (bool, error) {
 	streamNode := node.Get("stream")
 	if !streamNode.Exists() {
-		return nil
+		return false, nil
 	}
 
 	streamBool, err := streamNode.Bool()
 	if err != nil {
-		return errors.New("stream is not a boolean")
+		return false, errors.New("stream is not a boolean")
 	}
 
 	if !streamBool {
-		return nil
+		return false, nil
 	}
 
 	streamOptionsNode := node.Get("stream_options")
@@ -552,16 +611,21 @@ func patchStreamOptions(node *ast.Node) error {
 		_, err = node.Set("stream_options", ast.NewObject([]ast.Pair{
 			ast.NewPair("include_usage", ast.NewBool(true)),
 		}))
-		return err
+		return err == nil, err
 	}
 
 	if streamOptionsNode.TypeSafe() != ast.V_OBJECT {
-		return errors.New("stream_options is not an object")
+		return false, errors.New("stream_options is not an object")
+	}
+
+	includeUsage, err := streamOptionsNode.Get("include_usage").Bool()
+	if err == nil && includeUsage {
+		return false, nil
 	}
 
 	_, err = streamOptionsNode.Set("include_usage", ast.NewBool(true))
 
-	return err
+	return err == nil, err
 }
 
 func GetUsageOrChatChoicesResponseFromNode(
@@ -1153,18 +1217,21 @@ func CleanToolParameters(parameters any) any {
 }
 
 // CleanToolParametersFromNode cleans tool parameters in an AST node
-// It removes null or empty required fields from tool function parameters
-func CleanToolParametersFromNode(node *ast.Node) error {
+// It removes null or empty required fields from tool function parameters,
+// and reports whether it removed anything.
+func CleanToolParametersFromNode(node *ast.Node) (bool, error) {
 	toolsNode := node.Get("tools")
 	if !toolsNode.Exists() || toolsNode.TypeSafe() == ast.V_NULL {
-		return nil
+		return false, nil
 	}
 
 	if toolsNode.TypeSafe() != ast.V_ARRAY {
-		return nil
+		return false, nil
 	}
 
 	// Iterate through each tool using ForEach
+	changed := false
+
 	err := toolsNode.ForEach(func(path ast.Sequence, toolNode *ast.Node) bool {
 		// Get function node
 		functionNode := toolNode.Get("function")
@@ -1198,13 +1265,15 @@ func CleanToolParametersFromNode(node *ast.Node) error {
 		// Remove required field if needed
 		if shouldRemove {
 			// Use Unset to directly remove the required field
-			_, _ = parametersNode.Unset("required")
+			if _, err := parametersNode.Unset("required"); err == nil {
+				changed = true
+			}
 		}
 
 		return true // Continue to next tool
 	})
 
-	return err
+	return changed, err
 }
 
 // ConvertToolsToResponseTools converts OpenAI Tool format to Responses API format
@@ -1732,7 +1801,7 @@ func ConvertResponsesToChatCompletionResponse(
 
 	var responsesResp relaymodel.Response
 
-	err = sonic.Unmarshal(responseBody, &responsesResp)
+	err = sonic.UnmarshalString(conv.BytesToString(responseBody), &responsesResp)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,

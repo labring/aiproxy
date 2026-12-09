@@ -340,11 +340,12 @@ func ApplyReasoningToAliNode(
 	actualModel string,
 	node *ast.Node,
 	reasoning relaymodel.NormalizedReasoning,
-) error {
+) (modified bool, err error) {
 	if node == nil || !reasoning.Specified {
-		return nil
+		return false, nil
 	}
 
+	// Everything below the guard rewrites the request.
 	modelName := resolveAliModelName(originModel, actualModel)
 
 	_, _ = node.Unset("reasoning_effort")
@@ -352,32 +353,34 @@ func ApplyReasoningToAliNode(
 
 	if reasoning.Disabled || ReasoningToOpenAIEffort(reasoning) == relaymodel.ReasoningEffortNone {
 		if _, err := node.Set("enable_thinking", ast.NewBool(false)); err != nil {
-			return err
+			return false, err
 		}
 
 		_, _ = node.Unset("thinking_budget")
 
-		return nil
+		return true, nil
 	}
 
 	if _, err := node.Set("enable_thinking", ast.NewBool(true)); err != nil {
-		return err
+		return false, err
 	}
 
 	if !AliSupportsThinkingBudget(modelName) {
 		_, _ = node.Unset("thinking_budget")
-		return nil
+		return true, nil
 	}
 
 	budget := ReasoningToBudget(reasoning)
 	if budget <= 0 {
 		_, _ = node.Unset("thinking_budget")
-		return nil
+		return true, nil
 	}
 
-	_, err := node.Set("thinking_budget", ast.NewNumber(strconv.Itoa(budget)))
+	if _, err := node.Set("thinking_budget", ast.NewNumber(strconv.Itoa(budget))); err != nil {
+		return false, err
+	}
 
-	return err
+	return true, nil
 }
 
 func ApplyReasoningToAliRequest(
@@ -420,7 +423,7 @@ func ApplyReasoningToAliRequest(
 func ApplyReasoningToZhipuNode(
 	node *ast.Node,
 	reasoning relaymodel.NormalizedReasoning,
-) error {
+) (modified bool, err error) {
 	return applyReasoningToThinkingNode(node, reasoning)
 }
 
@@ -434,7 +437,7 @@ func ApplyReasoningToZhipuRequest(
 func ApplyReasoningToDeepSeekNode(
 	node *ast.Node,
 	reasoning relaymodel.NormalizedReasoning,
-) error {
+) (modified bool, err error) {
 	return applyReasoningToThinkingNode(node, reasoning)
 }
 
@@ -448,14 +451,14 @@ func ApplyReasoningToDeepSeekRequest(
 func ApplyReasoningToDoubaoNode(
 	node *ast.Node,
 	reasoning relaymodel.NormalizedReasoning,
-) error {
+) (modified bool, err error) {
 	if node == nil || !reasoning.Specified {
-		return nil
+		return false, nil
 	}
 
 	effort := doubaoReasoningEffort(reasoning)
 	if effort == "" {
-		return nil
+		return false, nil
 	}
 
 	thinkingType := relaymodel.ClaudeThinkingTypeEnabled
@@ -469,12 +472,14 @@ func ApplyReasoningToDoubaoNode(
 		"thinking",
 		relaymodel.ClaudeThinking{Type: thinkingType},
 	); err != nil {
-		return err
+		return false, err
 	}
 
-	_, err := node.Set("reasoning_effort", ast.NewString(effort))
+	if _, err := node.Set("reasoning_effort", ast.NewString(effort)); err != nil {
+		return false, err
+	}
 
-	return err
+	return true, nil
 }
 
 func ApplyReasoningToDoubaoRequest(
@@ -518,9 +523,9 @@ func doubaoReasoningEffort(reasoning relaymodel.NormalizedReasoning) string {
 func applyReasoningToThinkingNode(
 	node *ast.Node,
 	reasoning relaymodel.NormalizedReasoning,
-) error {
+) (modified bool, err error) {
 	if node == nil || !reasoning.Specified {
-		return nil
+		return false, nil
 	}
 
 	_, _ = node.Unset("reasoning_effort")
@@ -530,9 +535,14 @@ func applyReasoningToThinkingNode(
 		thinkingType = relaymodel.ClaudeThinkingTypeDisabled
 	}
 
-	_, err := node.SetAny("thinking", relaymodel.ClaudeThinking{Type: thinkingType})
+	if _, err := node.SetAny(
+		"thinking",
+		relaymodel.ClaudeThinking{Type: thinkingType},
+	); err != nil {
+		return false, err
+	}
 
-	return err
+	return true, nil
 }
 
 func applyReasoningToThinkingRequest(

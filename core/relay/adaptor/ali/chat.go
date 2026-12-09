@@ -36,14 +36,14 @@ func isAliQwqModel(meta *meta.Meta) bool {
 }
 
 // qwen3 enable_thinking must be set to false for non-streaming calls
-func patchQwen3EnableThinking(node *ast.Node) error {
+func patchQwen3EnableThinking(node *ast.Node) (bool, error) {
 	streamNode := node.Get("stream")
 	isStreaming := false
 
 	if streamNode.Exists() {
 		streamBool, err := streamNode.Bool()
 		if err != nil {
-			return errors.New("stream is not a boolean")
+			return false, errors.New("stream is not a boolean")
 		}
 
 		isStreaming = streamBool
@@ -51,24 +51,34 @@ func patchQwen3EnableThinking(node *ast.Node) error {
 
 	// Set enable_thinking to false for non-streaming requests
 	if !isStreaming {
-		_, err := node.Set("enable_thinking", ast.NewBool(false))
-		return err
+		if _, err := node.Set("enable_thinking", ast.NewBool(false)); err != nil {
+			return false, err
+		}
+
+		return true, nil
 	}
 
-	return nil
+	return false, nil
 }
 
 // qwq only support stream mode
-func patchQwqOnlySupportStream(node *ast.Node) error {
-	_, err := node.Set("stream", ast.NewBool(true))
-	return err
+func patchQwqOnlySupportStream(node *ast.Node) (bool, error) {
+	if streaming, err := node.Get("stream").Bool(); err == nil && streaming {
+		return false, nil
+	}
+
+	if _, err := node.Set("stream", ast.NewBool(true)); err != nil {
+		return false, err
+	}
+
+	return true, nil
 }
 
 // https://help.aliyun.com/zh/model-studio/deep-thinking
-func patchReasoningFromNode(meta *meta.Meta, node *ast.Node) error {
+func patchReasoningFromNode(meta *meta.Meta, node *ast.Node) (bool, error) {
 	reasoning, err := utils.ParseOpenAIReasoningFromNode(node)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	return utils.ApplyReasoningToAliNode(meta.OriginModel, meta.ActualModel, node, reasoning)
@@ -79,8 +89,8 @@ func ConvertCompletionsRequest(
 	store adaptor.Store,
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
-	callbacks := []func(node *ast.Node) error{
-		func(node *ast.Node) error {
+	callbacks := []func(node *ast.Node) (bool, error){
+		func(node *ast.Node) (bool, error) {
 			meta.Set(metaAliChatRequestFlags, int(aliChatRequestFlagsOf(node)))
 
 			return patchReasoningFromNode(meta, node)
@@ -102,8 +112,8 @@ func ConvertChatCompletionsRequest(
 	store adaptor.Store,
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
-	callbacks := []func(node *ast.Node) error{
-		func(node *ast.Node) error {
+	callbacks := []func(node *ast.Node) (bool, error){
+		func(node *ast.Node) (bool, error) {
 			meta.Set(metaAliChatRequestFlags, int(aliChatRequestFlagsOf(node)))
 
 			return patchReasoningFromNode(meta, node)

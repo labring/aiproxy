@@ -12,6 +12,7 @@ import (
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/common/image"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
@@ -180,7 +181,7 @@ func ImagesHandler(
 
 	var imageResponse relaymodel.ImageResponse
 
-	err = sonic.Unmarshal(responseBody, &imageResponse)
+	err = sonic.UnmarshalString(conv.BytesToString(responseBody), &imageResponse)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
