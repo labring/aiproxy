@@ -9,6 +9,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
@@ -39,7 +40,7 @@ func RerankHandler(
 
 	reRankResp := RerankResponse{}
 
-	err = sonic.Unmarshal(respBody, &reRankResp)
+	err = sonic.UnmarshalString(conv.BytesToString(respBody), &reRankResp)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
@@ -54,7 +55,7 @@ func RerankHandler(
 
 	respMap := make(map[string]any)
 
-	err = sonic.Unmarshal(respBody, &respMap)
+	err = sonic.UnmarshalString(conv.BytesToString(respBody), &respMap)
 	if err != nil {
 		responseErr := relaymodel.WrapperOpenAIError(
 			err,

@@ -10,6 +10,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
@@ -730,7 +731,7 @@ func ClaudeHandler(
 	// Parse OpenAI response
 	var openAIResponse relaymodel.TextResponse
 
-	err = sonic.Unmarshal(body, &openAIResponse)
+	err = sonic.UnmarshalString(conv.BytesToString(body), &openAIResponse)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicError(
 			err,
@@ -984,7 +985,7 @@ func ConvertResponsesToClaudeResponse(
 
 	var responsesResp relaymodel.Response
 
-	err = sonic.Unmarshal(responseBody, &responsesResp)
+	err = sonic.UnmarshalString(conv.BytesToString(responseBody), &responsesResp)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperAnthropicError(
 			err,

@@ -10,6 +10,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
@@ -96,7 +97,7 @@ func ParsePdfHandler(
 	// effort so unexpected payloads still pass through.
 	var usageResponse parsePdfUsageResponse
 
-	_ = sonic.Unmarshal(responseBody, &usageResponse)
+	_ = sonic.UnmarshalString(conv.BytesToString(responseBody), &usageResponse)
 
 	pages := usageResponse.Pages
 	if pages == 0 {

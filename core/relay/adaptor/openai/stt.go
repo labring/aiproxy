@@ -460,7 +460,7 @@ func getTextFromVTT(body []byte) (string, error) {
 
 func getTextFromVerboseJSON(body []byte) (string, error) {
 	var whisperResponse relaymodel.SttVerboseJSONResponse
-	if err := sonic.Unmarshal(body, &whisperResponse); err != nil {
+	if err := sonic.UnmarshalString(conv.BytesToString(body), &whisperResponse); err != nil {
 		return "", fmt.Errorf("unmarshal verbose JSON: %w", err)
 	}
 
@@ -495,7 +495,7 @@ func getTextFromText(body []byte) string {
 
 func getTextFromJSON(body []byte) (string, error) {
 	var whisperResponse relaymodel.SttJSONResponse
-	if err := sonic.Unmarshal(body, &whisperResponse); err != nil {
+	if err := sonic.UnmarshalString(conv.BytesToString(body), &whisperResponse); err != nil {
 		return "", fmt.Errorf("unmarshal JSON: %w", err)
 	}
 

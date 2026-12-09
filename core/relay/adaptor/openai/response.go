@@ -281,7 +281,7 @@ func CompactResponseHandler(
 		ID    string                   `json:"id"`
 		Usage relaymodel.ResponseUsage `json:"usage"`
 	}
-	if err := sonic.Unmarshal(responseBody, &response); err != nil {
+	if err := sonic.UnmarshalString(conv.BytesToString(responseBody), &response); err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
 			"unmarshal_response_body_failed",
@@ -377,7 +377,7 @@ func ResponseHandler(
 	// Parse the response
 	var response relaymodel.Response
 
-	err = sonic.Unmarshal(responseBody, &response)
+	err = sonic.UnmarshalString(conv.BytesToString(responseBody), &response)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
@@ -785,7 +785,7 @@ func writeResponseObjectWithOriginModel(
 
 	var response relaymodel.Response
 
-	err = sonic.Unmarshal(responseBody, &response)
+	err = sonic.UnmarshalString(conv.BytesToString(responseBody), &response)
 	if err != nil {
 		return relaymodel.Response{}, relaymodel.WrapperOpenAIError(
 			err,
