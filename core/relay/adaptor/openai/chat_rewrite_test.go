@@ -124,7 +124,10 @@ func TestConvertChatCompletionsRequestKeepsFailures(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "stream is not a boolean")
 
-	req, _ = newRewriteRequest(t, `{"model":"gpt-4o","messages":[],"stream":true,"stream_options":[]}`)
+	req, _ = newRewriteRequest(
+		t,
+		`{"model":"gpt-4o","messages":[],"stream":true,"stream_options":[]}`,
+	)
 	_, err = ConvertChatCompletionsRequest(m, req, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "stream_options is not an object")
