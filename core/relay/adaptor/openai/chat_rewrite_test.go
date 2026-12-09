@@ -209,29 +209,44 @@ func TestConvertCompletionsAndEmbeddingsRequestConditionalRewrite(t *testing.T) 
 	t.Parallel()
 	gin.SetMode(gin.TestMode)
 
-	unchanged := &meta.Meta{OriginModel: "gpt-3.5-turbo-instruct", ActualModel: "gpt-3.5-turbo-instruct"}
-	mapped := &meta.Meta{OriginModel: "gpt-3.5-turbo-instruct", ActualModel: "gpt-3.5-turbo-instruct-0914"}
+	completionsUnchanged := &meta.Meta{
+		OriginModel: "gpt-3.5-turbo-instruct",
+		ActualModel: "gpt-3.5-turbo-instruct",
+	}
+	completionsMapped := &meta.Meta{
+		OriginModel: "gpt-3.5-turbo-instruct",
+		ActualModel: "gpt-3.5-turbo-instruct-0914",
+	}
 
 	body := `{"model":"gpt-3.5-turbo-instruct","prompt":"hello world"}`
 
 	req, original := newRewriteRequest(t, body)
-	result, err := ConvertCompletionsRequest(unchanged, req)
+	result, err := ConvertCompletionsRequest(completionsUnchanged, req)
 	require.NoError(t, err)
 	assert.Equal(t, string(original), readResultBody(t, result.Body))
 
 	req, _ = newRewriteRequest(t, body)
-	result, err = ConvertCompletionsRequest(mapped, req)
+	result, err = ConvertCompletionsRequest(completionsMapped, req)
 	require.NoError(t, err)
 	assert.Contains(t, readResultBody(t, result.Body), `"model":"gpt-3.5-turbo-instruct-0914"`)
 
+	embeddingsUnchanged := &meta.Meta{
+		OriginModel: "text-embedding-3-small",
+		ActualModel: "text-embedding-3-small",
+	}
+	embeddingsMapped := &meta.Meta{
+		OriginModel: "text-embedding-3-small",
+		ActualModel: "text-embedding-3-small-0914",
+	}
+
 	embeddingBody := `{"model":"text-embedding-3-small","input":["hello","world"]}`
 	req, original = newRewriteRequest(t, embeddingBody)
-	result, err = ConvertEmbeddingsRequest(unchanged, req, false)
+	result, err = ConvertEmbeddingsRequest(embeddingsUnchanged, req, false)
 	require.NoError(t, err)
 	assert.Equal(t, string(original), readResultBody(t, result.Body))
 
 	req, _ = newRewriteRequest(t, embeddingBody)
-	result, err = ConvertEmbeddingsRequest(mapped, req, false)
+	result, err = ConvertEmbeddingsRequest(embeddingsMapped, req, false)
 	require.NoError(t, err)
 	assert.Contains(t, readResultBody(t, result.Body), `"model":"text-embedding-3-small-0914"`)
 }
