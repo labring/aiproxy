@@ -320,8 +320,10 @@ func processSTTStreamChunks(
 
 		var sseResponse relaymodel.SttSSEResponse
 
-		err := sonic.Unmarshal(data, &sseResponse)
-		if err != nil {
+		// The event leaves within its own iteration: the delta is copied
+		// into the text of the answer, and the usage carries only numbers,
+		// so the decoded strings can refer to the buffer of the scanner.
+		if err := sonic.UnmarshalString(conv.BytesToString(data), &sseResponse); err != nil {
 			log.Error("error unmarshalling STT stream response: " + err.Error())
 			continue
 		}
