@@ -259,7 +259,10 @@ func ImageStreamHandler(
 
 	var written bool
 
-	scanner := relayutils.NewStreamScanner(resp.Body, meta.ActualModel)
+	// The events of a streamed image carry partial images as base64, and
+	// the names of the image models of the provider (seedream, seededit)
+	// carry no marker the model names of a scanner could match.
+	scanner := relayutils.NewMultimodalStreamScanner(resp.Body)
 
 	usage := coremodel.Usage{}
 	usageContext := meta.RequestUsageContext

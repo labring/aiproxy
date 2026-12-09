@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bufio"
 	"bytes"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
@@ -21,12 +23,41 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+// metaOpenAIResponsesImageGeneration marks a request that may stream the
+// images of the image generation tool of the Responses API: its events carry
+// whole images as base64, so its scanner gets the buffers of a multimodal
+// stream. The flag is stored by the conversion of the request.
+const metaOpenAIResponsesImageGeneration = "openai_responses_image_generation"
+
+// responsesImageGenerationTool is the type of the image generation tool of
+// the Responses API.
+const responsesImageGenerationTool = "image_generation"
+
+// storeImageGenerationFlag stores metaOpenAIResponsesImageGeneration when a
+// request mentions the image generation tool. The body is scanned as bytes:
+// the tool carries its type as a string, so a miss names the type, and a
+// hit on a name that merely mentions the tool only widens the buffers of
+// the scanner. Parsing the tools of the request would load the nodes of
+// every tool, whose schemas can be large.
+func storeImageGenerationFlag(m *meta.Meta, req *http.Request) {
+	body, err := common.GetRequestBodyReusable(req)
+	if err != nil {
+		return
+	}
+
+	if bytes.Contains(body, conv.StringToBytes(responsesImageGenerationTool)) {
+		m.Set(metaOpenAIResponsesImageGeneration, true)
+	}
+}
+
 // ConvertResponseRequest converts a response creation request
 func ConvertResponseRequest(
 	meta *meta.Meta,
 	req *http.Request,
 	callback ...func(node *ast.Node) error,
 ) (adaptor.ConvertResult, error) {
+	storeImageGenerationFlag(meta, req)
+
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
@@ -387,7 +418,7 @@ func responseStreamHandler(
 	done := make(chan struct{})
 	defer close(done)
 
-	events := scanResponseStreamEvents(resp.Body, done, meta.OriginModel, meta.ActualModel)
+	events := scanResponseStreamEvents(resp.Body, done, meta)
 
 	errorState := newResponsesStreamErrorState(meta, OpenAIError)
 
@@ -586,14 +617,21 @@ func responseStreamEventLeftOut(item responseStreamEventItem, log *logrus.Entry)
 func scanResponseStreamEvents(
 	body io.Reader,
 	done <-chan struct{},
-	modelNames ...string,
+	m *meta.Meta,
 ) <-chan responseStreamEventItem {
 	events := make(chan responseStreamEventItem, 16)
 
 	go func() {
 		defer close(events)
 
-		scanner := utils.NewStreamScanner(body, modelNames...)
+		// A stream that generates images carries them as base64 in whole
+		// events of its own, whatever the name of the model is.
+		var scanner *bufio.Scanner
+		if m.GetBool(metaOpenAIResponsesImageGeneration) {
+			scanner = utils.NewMultimodalStreamScanner(body)
+		} else {
+			scanner = utils.NewStreamScanner(body, m.OriginModel, m.ActualModel)
+		}
 
 		for scanner.Scan() {
 			data := scanner.Bytes()

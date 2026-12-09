@@ -372,7 +372,10 @@ func ttsStreamHandler(
 
 	log := common.GetLogger(c)
 
-	scanner := utils.NewScanner(resp.Body)
+	// The audio of a speech answer arrives as one line of hex characters
+	// that grows with the length of the speech, whatever the name of the
+	// model is.
+	scanner := utils.NewMultimodalStreamScanner(resp.Body)
 
 	usageCharacters := int64(meta.RequestUsage.InputTokens)
 
