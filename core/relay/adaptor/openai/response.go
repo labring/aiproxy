@@ -63,24 +63,54 @@ func ConvertResponseRequest(
 		return adaptor.ConvertResult{}, err
 	}
 
+	// The body leaves as it came in unless something rewrote the node: a
+	// callback may touch anything, the normalization of the system roles
+	// reports what it touched, and the model is rewritten only when it
+	// differs. The marshal of a large request costs its size, so a request
+	// that needs none of the changes skips it.
+	changed := false
+
 	for _, callback := range callback {
 		if callback == nil {
 			continue
 		}
+
+		changed = true
 
 		if err := callback(&node); err != nil {
 			return adaptor.ConvertResult{}, err
 		}
 	}
 
-	if err := normalizeResponsesInputSystemRole(&node); err != nil {
+	normalized, err := normalizeResponsesInputSystemRole(&node)
+	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
 
+	changed = changed || normalized
+
 	// Set the model
-	_, err = node.Set("model", ast.NewString(meta.ActualModel))
-	if err != nil {
-		return adaptor.ConvertResult{}, err
+	if !hasModel(&node, meta.ActualModel) {
+		if _, err := node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		changed = true
+	}
+
+	if !changed {
+		body, err := common.GetRequestBodyReusable(req)
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		return adaptor.ConvertResult{
+			Header: http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {strconv.Itoa(len(body))},
+			},
+			Body: bytes.NewReader(body),
+		}, nil
 	}
 
 	jsonData, err := node.MarshalJSON()
@@ -258,16 +288,18 @@ func CompactResponseHandler(
 	}, nil
 }
 
-func normalizeResponsesInputSystemRole(node *ast.Node) error {
+func normalizeResponsesInputSystemRole(node *ast.Node) (bool, error) {
 	inputNode := node.Get("input")
 	if !inputNode.Exists() || inputNode.TypeSafe() != ast.V_ARRAY {
-		return nil
+		return false, nil
 	}
 
 	inputItems, err := inputNode.ArrayUseNode()
 	if err != nil {
-		return err
+		return false, err
 	}
+
+	changed := false
 
 	for index, inputItem := range inputItems {
 		if inputItem.TypeSafe() != ast.V_OBJECT {
@@ -281,7 +313,7 @@ func normalizeResponsesInputSystemRole(node *ast.Node) error {
 
 		role, err := roleNode.String()
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		if role != relaymodel.RoleSystem {
@@ -290,16 +322,18 @@ func normalizeResponsesInputSystemRole(node *ast.Node) error {
 
 		_, err = inputItem.Set("role", ast.NewString(relaymodel.RoleDeveloper))
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		_, err = inputNode.SetByIndex(index, inputItem)
 		if err != nil {
-			return err
+			return false, err
 		}
+
+		changed = true
 	}
 
-	return nil
+	return changed, nil
 }
 
 // ResponseHandler handles non-streaming response

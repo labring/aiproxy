@@ -457,7 +457,14 @@ func ConvertRequest(
 	case mode.AlphaSearch:
 		return ConvertAlphaSearchRequest(meta, req)
 	case mode.Responses:
-		return ConvertResponseRequest(meta, req, patchOpenAIResponsesReasoningEffort(meta))
+		// The patch of the effort is the only change the conversion makes
+		// to a request whose input carries no items: a request that names
+		// no effort goes in without the patch and leaves as it came in.
+		if RequestCarriesResponsesReasoningEffort(req) {
+			return ConvertResponseRequest(meta, req, patchOpenAIResponsesReasoningEffort(meta))
+		}
+
+		return ConvertResponseRequest(meta, req)
 	case mode.ResponsesCompact:
 		return ConvertResponseCompactRequest(meta, req)
 	case mode.ResponsesGet, mode.ResponsesDelete, mode.ResponsesCancel, mode.ResponsesInputItems:
@@ -479,7 +486,15 @@ func ConvertRequest(
 			return ConvertChatCompletionToResponsesRequest(meta, req)
 		}
 
-		return ConvertChatCompletionsRequest(meta, req, false, PatchOpenAIReasoningEffort(meta))
+		// The patch of the effort is the only change the conversion makes
+		// to a request without tools that keeps its model: a request that
+		// names no effort goes in without the patch and leaves as it came
+		// in.
+		if RequestCarriesReasoningEffort(req) {
+			return ConvertChatCompletionsRequest(meta, req, false, PatchOpenAIReasoningEffort(meta))
+		}
+
+		return ConvertChatCompletionsRequest(meta, req, false)
 	case mode.Anthropic:
 		// Check if model requires Responses API conversion
 		if IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {

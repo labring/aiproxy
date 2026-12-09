@@ -2,11 +2,13 @@ package openai
 
 import (
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/bytedance/sonic/ast"
+	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/labring/aiproxy/core/relay/utils"
@@ -444,4 +446,43 @@ func absInt(value int) int {
 	}
 
 	return value
+}
+
+// RequestCarriesReasoningEffort reports whether the body of a request names
+// a reasoning effort, read from the lazy node of the body: the member is
+// the only thing PatchOpenAIReasoningEffort rewrites, so a request without
+// one can go to the conversion without the patch and leave as it came in.
+// A member that names no valid effort still reports true: the conversion
+// handles it the way it always did.
+func RequestCarriesReasoningEffort(req *http.Request) bool {
+	body, err := common.GetRequestBodyReusable(req)
+	if err != nil {
+		return true
+	}
+
+	// The distributor validated the body before the relay reached here.
+	effortNode, err := common.GetJSONNodeNoCopy(body, "reasoning_effort")
+	if err != nil {
+		return false
+	}
+
+	return effortNode.Exists()
+}
+
+// RequestCarriesResponsesReasoningEffort reports whether the body of a
+// response creation request names the effort of its reasoning: the member
+// is the only thing the effort patch of the conversion rewrites.
+func RequestCarriesResponsesReasoningEffort(req *http.Request) bool {
+	body, err := common.GetRequestBodyReusable(req)
+	if err != nil {
+		return true
+	}
+
+	// The distributor validated the body before the relay reached here.
+	effortNode, err := common.GetJSONNodeNoCopy(body, "reasoning", "effort")
+	if err != nil {
+		return false
+	}
+
+	return effortNode.Exists()
 }
