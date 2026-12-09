@@ -40,7 +40,6 @@ func getTokenNum(tokenEncoder tokenizer.Codec, text string) int64 {
 }
 
 func CountTokenMessages(messages []model.Message, model string, fetchImage bool) int64 {
-	tokenEncoder := intertiktoken.GetTokenEncoder(model)
 	// Reference:
 	// https://github.com/openai/openai-cookbook/blob/main/examples/How_to_count_tokens_with_tiktoken.ipynb
 	//
@@ -119,7 +118,7 @@ func CountTokenMessages(messages []model.Message, model string, fetchImage bool)
 	}
 
 	if textBuilder.Len() > 0 {
-		tokenNum += getTokenNum(tokenEncoder, textBuilder.String())
+		tokenNum += CountTokenText(textBuilder.String(), model)
 	}
 
 	tokenNum += imageTokenCount
@@ -237,5 +236,39 @@ func CountTokenInput(input any, model string) int64 {
 }
 
 func CountTokenText(text, model string) int64 {
+	if !config.GetPreciseTokenCount() {
+		return approximateTokenNum(text)
+	}
+
 	return getTokenNum(intertiktoken.GetTokenEncoder(model), text)
+}
+
+// approximateTokenNum estimates the token number of the text without loading
+// the BPE encoder: a CJK character takes about one token, and other text
+// takes about one token per four characters.
+func approximateTokenNum(text string) int64 {
+	if text == "" {
+		return 0
+	}
+
+	var cjk, other int64
+
+	for _, r := range text {
+		if isCJKChar(r) {
+			cjk++
+		} else {
+			other++
+		}
+	}
+
+	return cjk + (other+3)/4
+}
+
+// isCJKChar reports whether the rune is a CJK character, which the BPE
+// vocabularies encode with about one token per character.
+func isCJKChar(r rune) bool {
+	return (r >= 0x2E80 && r <= 0x9FFF) ||
+		(r >= 0xAC00 && r <= 0xD7AF) ||
+		(r >= 0xF900 && r <= 0xFAFF) ||
+		(r >= 0xFF00 && r <= 0xFFEF)
 }

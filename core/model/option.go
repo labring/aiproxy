@@ -127,6 +127,7 @@ func initOptionMap() error {
 		10,
 	)
 	optionMap["FuzzyTokenThreshold"] = strconv.FormatInt(config.GetFuzzyTokenThreshold(), 10)
+	optionMap["PreciseTokenCount"] = strconv.FormatBool(config.GetPreciseTokenCount())
 
 	optionKeys = make([]string, 0, len(optionMap))
 	for key := range optionMap {
@@ -494,6 +495,8 @@ func updateOption(key, value string, isInit bool) (err error) {
 		}
 
 		config.SetFuzzyTokenThreshold(threshold)
+	case "PreciseTokenCount":
+		config.SetPreciseTokenCount(toBool(value))
 	default:
 		return ErrUnknownOptionKey
 	}

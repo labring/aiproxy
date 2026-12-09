@@ -16,6 +16,7 @@ var (
 	logStorageHours              atomic.Int64 // default 0 means no limit
 	retryLogStorageHours         atomic.Int64 // default 0 means no limit
 	saveAllLogDetail             atomic.Bool
+	preciseTokenCount            atomic.Bool
 	logDetailRequestBodyMaxSize  int64 = 8 * 1024 // 8KB
 	logDetailResponseBodyMaxSize int64 = 8 * 1024 // 8KB
 	logDetailStorageHours        int64 = 3 * 24   // 3 days
@@ -138,6 +139,15 @@ func GetSaveAllLogDetail() bool {
 func SetSaveAllLogDetail(enabled bool) {
 	enabled = env.Bool("SAVE_ALL_LOG_DETAIL", enabled)
 	saveAllLogDetail.Store(enabled)
+}
+
+func GetPreciseTokenCount() bool {
+	return preciseTokenCount.Load()
+}
+
+func SetPreciseTokenCount(enabled bool) {
+	enabled = env.Bool("PRECISE_TOKEN_COUNT", enabled)
+	preciseTokenCount.Store(enabled)
 }
 
 func GetLogDetailRequestBodyMaxSize() int64 {
