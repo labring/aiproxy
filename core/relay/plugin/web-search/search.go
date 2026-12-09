@@ -173,7 +173,7 @@ func (p *WebSearch) ConvertRequest(
 	}
 
 	var chatRequest map[string]any
-	if err := sonic.Unmarshal(body, &chatRequest); err != nil {
+	if err := sonic.UnmarshalString(conv.BytesToString(body), &chatRequest); err != nil {
 		return fallback(log, meta, store, req, do, fmt.Sprintf("unmarshal failed: %v", err))
 	}
 
