@@ -17,6 +17,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
@@ -182,7 +183,7 @@ func (c *Cache) getFromRedis(ctx context.Context, key string) (*Item, error) {
 	}
 
 	var item Item
-	if err := sonic.Unmarshal(data, &item); err != nil {
+	if err := sonic.UnmarshalString(conv.BytesToString(data), &item); err != nil {
 		return nil, err
 	}
 
