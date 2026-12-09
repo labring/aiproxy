@@ -1,0 +1,181 @@
+// Package flushthrottle holds back the Flush calls of a stream response. The
+// render helpers flush after every event of a stream, and the events of an
+// answer often arrive in bursts: each flush would send them in a write of
+// its own, while a dropped flush leaves its data in the buffer of the
+// server, which sends it with the next flush that passes or when the
+// interval is over. The first flush of a response always passes, so the
+// first token is never held back.
+package flushthrottle
+
+import (
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/labring/aiproxy/core/relay/adaptor"
+	"github.com/labring/aiproxy/core/relay/meta"
+	"github.com/labring/aiproxy/core/relay/plugin"
+	"github.com/labring/aiproxy/core/relay/plugin/noop"
+	"github.com/labring/aiproxy/core/relay/utils"
+)
+
+// PluginName is the name the configuration of the plugin is stored under.
+const PluginName = "flush-throttle"
+
+const (
+	// DefaultInterval is the interval a flush is held back for when the
+	// configuration of a model doesn't name one.
+	DefaultInterval = 60 * time.Millisecond
+
+	// MinInterval and MaxInterval bound the interval a configuration asks
+	// for. Below the minimum a response degrades into its events again;
+	// above the maximum, the latency of a lone token gets noticeable.
+	MinInterval = 10 * time.Millisecond
+	MaxInterval = 1000 * time.Millisecond
+)
+
+// Config is the configuration of the plugin for one model. A model without
+// a configuration has the plugin enabled with the default interval.
+type Config struct {
+	Enable              bool   `json:"enable"`
+	IntervalMillisecond uint32 `json:"interval_millisecond"`
+}
+
+// intervalOf resolves the interval a configuration asks for: zero names the
+// default, anything else is clamped into the range the plugin supports.
+func intervalOf(cfg Config) time.Duration {
+	if cfg.IntervalMillisecond == 0 {
+		return DefaultInterval
+	}
+
+	interval := time.Duration(cfg.IntervalMillisecond) * time.Millisecond
+
+	return min(max(interval, MinInterval), MaxInterval)
+}
+
+var _ plugin.Plugin = (*Throttle)(nil)
+
+// Throttle implements the hold-back of Flush calls described in the package
+// comment.
+type Throttle struct {
+	noop.Noop
+
+	configCache utils.PluginConfigCache[Config]
+}
+
+// NewFlushThrottlePlugin creates the flush throttle plugin.
+func NewFlushThrottlePlugin() plugin.Plugin {
+	return &Throttle{}
+}
+
+func (t *Throttle) DoResponse(
+	meta *meta.Meta,
+	store adaptor.Store,
+	c *gin.Context,
+	resp *http.Response,
+	do adaptor.DoResponse,
+) (adaptor.DoResponseResult, adaptor.Error) {
+	interval, enabled := t.intervalFor(meta)
+	if !enabled {
+		return do.DoResponse(meta, store, c, resp)
+	}
+
+	rawWriter := c.Writer
+
+	throttle := &flushThrottle{
+		ResponseWriter: rawWriter,
+		interval:       interval,
+	}
+
+	c.Writer = throttle
+
+	defer func() {
+		throttle.stop()
+
+		c.Writer = rawWriter
+	}()
+
+	return do.DoResponse(meta, store, c, resp)
+}
+
+// intervalFor resolves the interval of a request and whether the plugin is
+// on for it. A configuration that cannot be read leaves the default
+// behavior in place.
+func (t *Throttle) intervalFor(meta *meta.Meta) (time.Duration, bool) {
+	cfg, err := t.configCache.Load(meta, PluginName, Config{Enable: true})
+	if err != nil {
+		return DefaultInterval, true
+	}
+
+	if !cfg.Enable {
+		return 0, false
+	}
+
+	return intervalOf(cfg), true
+}
+
+// flushThrottle drops a Flush that arrives within the interval of the
+// previous one. A flush that is held back schedules one for the end of the
+// interval: when the events of a burst are followed by a long pause,
+// whatever they wrote still leaves no later than the interval after it was
+// written, not when the next event happens to arrive.
+type flushThrottle struct {
+	gin.ResponseWriter
+
+	interval  time.Duration
+	mu        sync.Mutex
+	lastFlush time.Time
+	pending   *time.Timer
+}
+
+func (w *flushThrottle) Flush() {
+	now := time.Now()
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	delay := w.interval - now.Sub(w.lastFlush)
+	if delay <= 0 {
+		w.passLocked(now)
+
+		return
+	}
+
+	if w.pending == nil {
+		w.pending = time.AfterFunc(delay, w.flushPending)
+	}
+}
+
+// flushPending sends what a held-back flush left in the buffer. It runs from
+// its own timer, while the handler of the request keeps writing: the writer
+// of the server serializes a flush against the writes beside it.
+func (w *flushThrottle) flushPending() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.passLocked(time.Now())
+}
+
+func (w *flushThrottle) passLocked(now time.Time) {
+	if w.pending != nil {
+		w.pending.Stop()
+		w.pending = nil
+	}
+
+	w.lastFlush = now
+	w.ResponseWriter.Flush()
+}
+
+// stop cancels the flush a held-back flush scheduled. The handler of the
+// request calls it when it returns; the server sends whatever is still in
+// the buffer when a response ends.
+func (w *flushThrottle) stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.pending != nil {
+		w.pending.Stop()
+		w.pending = nil
+	}
+}

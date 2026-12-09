@@ -29,6 +29,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/plugin"
 	"github.com/labring/aiproxy/core/relay/plugin/cache"
 	"github.com/labring/aiproxy/core/relay/plugin/cachefollow"
+	"github.com/labring/aiproxy/core/relay/plugin/flushthrottle"
 	monitorplugin "github.com/labring/aiproxy/core/relay/plugin/monitor"
 	"github.com/labring/aiproxy/core/relay/plugin/patch"
 	"github.com/labring/aiproxy/core/relay/plugin/streamfake"
@@ -237,6 +238,7 @@ func (s *scopedAdaptorStore) SaveIfNotExistStore(
 
 func wrapPlugin(ctx context.Context, mc *model.ModelCaches, a adaptor.Adaptor) adaptor.Adaptor {
 	return plugin.WrapperAdaptor(a,
+		flushthrottle.NewFlushThrottlePlugin(),
 		monitorplugin.NewGroupMonitorPlugin(),
 		cache.NewCachePlugin(common.RDB),
 		cachefollow.NewCacheFollowPlugin(),
