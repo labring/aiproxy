@@ -255,6 +255,10 @@ func (m *Meta) ClearValues() {
 }
 
 func (m *Meta) Set(key string, value any) {
+	if m.values == nil {
+		m.values = make(map[string]any)
+	}
+
 	m.values[key] = value
 }
 

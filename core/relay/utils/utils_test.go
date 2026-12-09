@@ -256,3 +256,61 @@ func TestUnmarshalGeneralOpenAIRequest(t *testing.T) {
 		})
 	})
 }
+
+func TestIsMultimodalModel(t *testing.T) {
+	convey.Convey("IsMultimodalModel should match models whose stream carries payloads", t, func() {
+		for _, name := range []string{
+			"gpt-image-1",
+			"imagen-3.0-generate-002",
+			"gemini-2.5-flash-image",
+			"a-video-generation-model",
+			"gpt-4o-audio-preview",
+			"qwen3-omni-flash",
+			"gemini-2.5-flash-preview-tts",
+		} {
+			convey.So(utils.IsMultimodalModel(name), convey.ShouldBeTrue)
+		}
+
+		for _, name := range []string{
+			"gpt-4o",
+			"claude-sonnet-4",
+			"deepseek-chat",
+			"qwen-max",
+			"whisper-1",
+		} {
+			convey.So(utils.IsMultimodalModel(name), convey.ShouldBeFalse)
+		}
+	})
+}
+
+func TestNewMultimodalStreamScanner(t *testing.T) {
+	convey.Convey("NewMultimodalStreamScanner should start with the multimodal buffer", t, func() {
+		sizer := &readSizer{
+			Reader: bytes.NewReader(append(bytes.Repeat([]byte("x"), 100), '\n')),
+		}
+		scanner := utils.NewMultimodalStreamScanner(sizer)
+
+		convey.So(scanner.Scan(), convey.ShouldBeTrue)
+		convey.So(
+			sizer.sizes,
+			convey.ShouldResemble,
+			[]int{utils.MultimodalScannerBufferSize},
+		)
+	})
+
+	convey.Convey(
+		"NewMultimodalStreamScanner should allow lines over the regular limit",
+		t,
+		func() {
+			line := bytes.Repeat([]byte("x"), utils.MaxScannerBufferSize+1)
+			lineLength := len(line)
+			line = append(line, '\n')
+
+			scanner := utils.NewMultimodalStreamScanner(bytes.NewReader(line))
+
+			convey.So(scanner.Scan(), convey.ShouldBeTrue)
+			convey.So(len(scanner.Bytes()), convey.ShouldEqual, lineLength)
+			convey.So(scanner.Err(), convey.ShouldBeNil)
+		},
+	)
+}

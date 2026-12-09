@@ -1382,3 +1382,50 @@ func TestVideosGetHandlerRewritesModelToOriginModel(t *testing.T) {
 	assert.Contains(t, recorder.Body.String(), `"model":"sora-2"`)
 	assert.NotContains(t, recorder.Body.String(), "mapped-sora-2")
 }
+
+// A request whose tools include the image generation tool marks its meta:
+// the events of its stream carry whole images as base64.
+func TestConvertResponseRequestStoresImageGenerationFlag(t *testing.T) {
+	t.Parallel()
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name string
+		body string
+		flag bool
+	}{
+		{
+			name: "image generation tool",
+			body: `{"model":"gpt-5","input":"draw a cat","tools":[{"type":"image_generation","size":"1024x1024"}]}`,
+			flag: true,
+		},
+		{
+			name: "function tool only",
+			body: `{"model":"gpt-5","input":"hi","tools":[{"type":"function","name":"f","parameters":{}}]}`,
+			flag: false,
+		},
+		{
+			name: "no tools",
+			body: `{"model":"gpt-5","input":"hi"}`,
+			flag: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/responses",
+				strings.NewReader(tt.body),
+			)
+			m := &meta.Meta{OriginModel: "gpt-5", ActualModel: "gpt-5"}
+
+			_, err := ConvertResponseRequest(m, req)
+			require.NoError(t, err)
+			assert.Equal(t, tt.flag, m.GetBool(metaOpenAIResponsesImageGeneration))
+		})
+	}
+}
