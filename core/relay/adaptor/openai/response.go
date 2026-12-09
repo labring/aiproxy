@@ -224,22 +224,36 @@ func AlphaSearchHandler(
 	}
 
 	if meta.OriginModel != "" && meta.OriginModel != meta.ActualModel {
-		node, err := common.GetJSONNodeNoCopy(responseBody)
-		if err != nil {
-			return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
-				err,
-				"unmarshal_response_body_failed",
-				http.StatusInternalServerError,
-			)
+		// A response that already names the requested model passes through,
+		// and the member is located in the cached bytes before the body is
+		// parsed for editing.
+		rewrite := true
+
+		if modelNode, modelErr := common.GetJSONNodeNoCopy(responseBody, "model"); modelErr == nil {
+			if current, currentErr := modelNode.String(); currentErr == nil &&
+				current == meta.OriginModel {
+				rewrite = false
+			}
 		}
 
-		responseBody, err = rewriteTopLevelModelNode(responseBody, &node, meta.OriginModel)
-		if err != nil {
-			return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
-				err,
-				"set_model_failed",
-				http.StatusInternalServerError,
-			)
+		if rewrite {
+			node, err := common.GetJSONNodeNoCopy(responseBody)
+			if err != nil {
+				return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+					err,
+					"unmarshal_response_body_failed",
+					http.StatusInternalServerError,
+				)
+			}
+
+			responseBody, err = rewriteTopLevelModelNode(responseBody, &node, meta.OriginModel)
+			if err != nil {
+				return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
+					err,
+					"set_model_failed",
+					http.StatusInternalServerError,
+				)
+			}
 		}
 	}
 
