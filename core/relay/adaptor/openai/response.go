@@ -693,7 +693,10 @@ func scanResponseStreamEvents(
 
 			var event relaymodel.ResponseStreamEvent
 
-			parseErr := sonic.Unmarshal(data, &event)
+			// The extracted data is a copy of its own, so the decoded event
+			// can refer to it without the copy sonic.Unmarshal would make,
+			// however long the event waits in the channel.
+			parseErr := sonic.UnmarshalString(conv.BytesToString(data), &event)
 
 			item := responseStreamEventItem{
 				data:     data,
