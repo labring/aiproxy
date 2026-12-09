@@ -118,6 +118,7 @@ type Plugin = {
     "web-search": WebSearchPlugin // 网络搜索插件
     "think-split": ThinkSplitPlugin // 思考拆分插件
     "stream-fake": StreamFakePlugin // 流式伪装插件
+    "flush-throttle": FlushThrottlePlugin // 流式节流插件
 }
 
 type CachePlugin = {
@@ -161,6 +162,11 @@ type ThinkSplitPlugin = {
 
 type StreamFakePlugin = {
     enable: boolean
+}
+
+type FlushThrottlePlugin = {
+    enable?: boolean
+    interval_millisecond?: number
 }
 
 type EngineConfig = {

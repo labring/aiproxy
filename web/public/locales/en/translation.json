@@ -652,7 +652,13 @@
       "maxVideoGenerationSecondsDescription": "Maximum allowed value for video request seconds. `0` means no limit. Applies to video generation and remix models.",
       "maxVideoGenerationCount": "Max Video Count",
       "maxVideoGenerationCountPlaceholder": "Enter 0 for no limit",
-      "maxVideoGenerationCountDescription": "Maximum allowed value for video count. `0` means no limit. Applies to OpenAI video job variants and Gemini native numberOfVideos."
+      "maxVideoGenerationCountDescription": "Maximum allowed value for video count. `0` means no limit. Applies to OpenAI video job variants and Gemini native numberOfVideos.",
+      "flushThrottlePlugin": {
+        "title": "Flush Throttle",
+        "description": "Coalesces the flushes of a stream response, on by default at 60ms; turning it off delivers every event immediately",
+        "enable": "Enable Flush Throttle",
+        "interval": "Interval (ms)"
+      }
     },
     "deleteDialog": {
       "confirmTitle": "Delete Model",
@@ -661,7 +667,8 @@
       "delete": "Delete",
       "deleting": "Deleting..."
     },
-    "maxVideoGenerationSeconds": "Max Video Seconds"
+    "maxVideoGenerationSeconds": "Max Video Seconds",
+    "flushThrottlePlugin": "Flush Throttle"
   },
   "mcp": {
     "management": "MCP Management",

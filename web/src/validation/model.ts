@@ -73,6 +73,10 @@ const pluginSchema = z.object({
     "stream-fake": z.object({
         enable: z.boolean(),
     }).optional(),
+    "flush-throttle": z.object({
+        enable: z.boolean(),
+        interval_millisecond: z.number().int().min(10).max(1000).optional(),
+    }).optional(),
 }).optional()
 
 const dailyTimePattern = /^([01]\d|2[0-3]):[0-5]\d$/
