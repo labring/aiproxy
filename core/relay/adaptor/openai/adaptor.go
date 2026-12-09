@@ -457,7 +457,14 @@ func ConvertRequest(
 	case mode.AlphaSearch:
 		return ConvertAlphaSearchRequest(meta, req)
 	case mode.Responses:
-		return ConvertResponseRequest(meta, req, patchOpenAIResponsesReasoningEffort(meta))
+		// The patch of the effort is the only change the conversion makes
+		// to a request whose input carries no items: a request that names
+		// no effort passes through it as it is.
+		if RequestCarriesResponsesReasoningEffort(req) {
+			return ConvertResponseRequest(meta, req, patchOpenAIResponsesReasoningEffort(meta))
+		}
+
+		return ConvertResponseRequest(meta, req)
 	case mode.ResponsesCompact:
 		return ConvertResponseCompactRequest(meta, req)
 	case mode.ResponsesGet, mode.ResponsesDelete, mode.ResponsesCancel, mode.ResponsesInputItems:

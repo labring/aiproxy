@@ -76,3 +76,56 @@ func BenchmarkConvertChatCompletionsRequest(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkConvertResponseRequest(b *testing.B) {
+	body := `{"model":"gpt-5","input":"draw a cat","stream":true}`
+
+	// The body is cached once, the way the distributor leaves it for the
+	// relay.
+	req := httptest.NewRequestWithContext(
+		b.Context(),
+		http.MethodPost,
+		"/v1/responses",
+		strings.NewReader(body),
+	)
+
+	if _, err := common.GetRequestBodyReusable(req); err != nil {
+		b.Fatal(err)
+	}
+
+	m := &meta.Meta{OriginModel: "gpt-5", ActualModel: "gpt-5"}
+
+	b.Run("passthrough", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for range b.N {
+			result, err := ConvertResponseRequest(m, req)
+			if err != nil {
+				b.Fatal(err)
+			}
+
+			if _, err := io.Copy(io.Discard, result.Body); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	// The model of the request doesn't match the upstream one, so the
+	// request has to be parsed and rewritten.
+	b.Run("parsed", func(b *testing.B) {
+		mapped := &meta.Meta{OriginModel: "gpt-5", ActualModel: "gpt-5.1"}
+
+		b.ReportAllocs()
+
+		for range b.N {
+			result, err := ConvertResponseRequest(mapped, req)
+			if err != nil {
+				b.Fatal(err)
+			}
+
+			if _, err := io.Copy(io.Discard, result.Body); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}

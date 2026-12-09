@@ -241,3 +241,52 @@ func TestConvertChatCompletionsRequestNilPatchPassesThrough(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, original, readConvertResultBody(t, result.Body))
 }
+
+// A response creation request whose input carries no items and whose model
+// needs no mapping passes through, and still marks the meta when its body
+// mentions the image generation tool.
+func TestConvertResponseRequestPassesUnchangedRequestThrough(t *testing.T) {
+	t.Parallel()
+	gin.SetMode(gin.TestMode)
+
+	m := &meta.Meta{OriginModel: "gpt-5", ActualModel: "gpt-5"}
+
+	with := `{ "model": "gpt-5", "input": "draw a cat", "tools": [{"type": "image_generation"}] }`
+	req, original := newPassthroughRequest(t, with)
+	result, err := ConvertResponseRequest(m, req)
+	require.NoError(t, err)
+	assert.Equal(t, original, readConvertResultBody(t, result.Body))
+	assert.True(t, m.GetBool(metaOpenAIResponsesImageGeneration))
+
+	// An input of items is normalized, so it is parsed.
+	items := `{"model":"gpt-5","input":[{"role":"system","content":"be nice"},{"role":"user","content":"hi"}]}`
+	req, _ = newPassthroughRequest(t, items)
+	result, err = ConvertResponseRequest(m, req)
+	require.NoError(t, err)
+
+	parsed := readConvertResultBody(t, result.Body)
+	assert.Contains(t, string(parsed), `"role":"developer"`)
+
+	// A model that needs mapping is parsed.
+	mapped := &meta.Meta{OriginModel: "gpt-5", ActualModel: "gpt-5.1"}
+	req, _ = newPassthroughRequest(t, `{ "model": "gpt-5", "input": "hi" }`)
+	result, err = ConvertResponseRequest(mapped, req)
+	require.NoError(t, err)
+
+	parsed = readConvertResultBody(t, result.Body)
+	assert.Contains(t, string(parsed), `"model":"gpt-5.1"`)
+}
+
+// The probe of the effort of a response creation request names the requests
+// the effort patch would rewrite.
+func TestRequestCarriesResponsesReasoningEffort(t *testing.T) {
+	t.Parallel()
+
+	without := `{ "model": "gpt-5", "input": "hi" }`
+	req, _ := newPassthroughRequest(t, without)
+	assert.False(t, RequestCarriesResponsesReasoningEffort(req))
+
+	with := `{ "model": "gpt-5", "input": "hi", "reasoning": {"effort": "medium"} }`
+	req, _ = newPassthroughRequest(t, with)
+	assert.True(t, RequestCarriesResponsesReasoningEffort(req))
+}

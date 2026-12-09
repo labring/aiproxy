@@ -58,6 +58,10 @@ func ConvertResponseRequest(
 ) (adaptor.ConvertResult, error) {
 	storeImageGenerationFlag(meta, req)
 
+	if result, ok := passThroughResponseRequest(meta, req, callback); ok {
+		return result, nil
+	}
+
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
@@ -95,6 +99,77 @@ func ConvertResponseRequest(
 		},
 		Body: bytes.NewReader(jsonData),
 	}, nil
+}
+
+// passThroughResponseRequest reports a conversion of a response creation
+// request that wouldn't change it: the body passes through as it is,
+// nothing is parsed, and the flag of the image generation tool is already
+// stored. A conversion with a patch never passes through — the callers
+// that can name the patch leave it out, the way they do for chat
+// completions. The normalization of the system roles reaches only the
+// items of an input array, so an input of any other shape passes through,
+// and an array is parsed for it.
+func passThroughResponseRequest(
+	meta *meta.Meta,
+	req *http.Request,
+	callback []func(node *ast.Node) error,
+) (adaptor.ConvertResult, bool) {
+	for _, patch := range callback {
+		if patch != nil {
+			return adaptor.ConvertResult{}, false
+		}
+	}
+
+	body, err := common.GetRequestBodyReusable(req)
+	if err != nil {
+		return adaptor.ConvertResult{}, false
+	}
+
+	// The distributor validated the body before the relay reached here.
+	searcher := ast.NewSearcher(conv.BytesToString(body))
+	searcher.ValidateJSON = false
+
+	if inputNode, err := searcher.GetByPath("input"); err == nil &&
+		inputNode.TypeSafe() == ast.V_ARRAY {
+		return adaptor.ConvertResult{}, false
+	}
+
+	modelNode, err := searcher.GetByPath("model")
+	if err != nil {
+		return adaptor.ConvertResult{}, false
+	}
+
+	model, err := modelNode.String()
+	if err != nil || model != meta.ActualModel {
+		return adaptor.ConvertResult{}, false
+	}
+
+	return adaptor.ConvertResult{
+		Header: http.Header{
+			"Content-Type":   {"application/json"},
+			"Content-Length": {strconv.Itoa(len(body))},
+		},
+		Body: bytes.NewReader(body),
+	}, true
+}
+
+// RequestCarriesResponsesReasoningEffort reports whether the raw body of a
+// request names the effort of its reasoning, without parsing it: the member
+// is the only thing the effort patch of a response creation request
+// rewrites.
+func RequestCarriesResponsesReasoningEffort(req *http.Request) bool {
+	body, err := common.GetRequestBodyReusable(req)
+	if err != nil {
+		return true
+	}
+
+	// The distributor validated the body before the relay reached here.
+	searcher := ast.NewSearcher(conv.BytesToString(body))
+	searcher.ValidateJSON = false
+
+	_, err = searcher.GetByPath("reasoning", "effort")
+
+	return err == nil
 }
 
 // ConvertResponseCompactRequest preserves compact input items, including opaque
