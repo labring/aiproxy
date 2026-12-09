@@ -63,28 +63,46 @@ func TestConvertChatCompletionsRequestPassesUnchangedRequestThrough(t *testing.T
 	assert.Equal(t, strconv.Itoa(len(original)), result.Header.Get("Content-Length"))
 }
 
-// A request without the member of a patch passes through, while a request
-// that carries the member is parsed and patched.
-func TestConvertChatCompletionsRequestPatchApplies(t *testing.T) {
+// A conversion with a patch parses the request and applies the patch,
+// whatever the request carries.
+func TestConvertChatCompletionsRequestAppliesPatch(t *testing.T) {
 	t.Parallel()
 	gin.SetMode(gin.TestMode)
 
 	m := &meta.Meta{OriginModel: "gpt-4o", ActualModel: "gpt-4o"}
 
-	without := `{ "model": "gpt-4o", "messages": [], "stream": false }`
-	req, original := newPassthroughRequest(t, without)
-	result, err := ConvertChatCompletionsRequest(m, req, false, PatchOpenAIReasoningEffort(m))
-	require.NoError(t, err)
-	assert.Equal(t, original, readConvertResultBody(t, result.Body))
-
 	with := `{ "model": "gpt-4o", "messages": [], "stream": false, "reasoning_effort": "medium" }`
-	req, _ = newPassthroughRequest(t, with)
-	result, err = ConvertChatCompletionsRequest(m, req, false, PatchOpenAIReasoningEffort(m))
+	req, _ := newPassthroughRequest(t, with)
+	result, err := ConvertChatCompletionsRequest(m, req, false, PatchOpenAIReasoningEffort(m))
 	require.NoError(t, err)
 
 	parsed := readConvertResultBody(t, result.Body)
 	assert.NotEqual(t, with, string(parsed))
 	assert.Contains(t, string(parsed), `"reasoning_effort"`)
+}
+
+// The probe of the effort names the requests the patch would rewrite: a
+// request without the member passes the conversion unchanged, a request
+// with one is parsed, and a member that names no valid effort still goes
+// through the conversion.
+func TestRequestCarriesReasoningEffort(t *testing.T) {
+	t.Parallel()
+
+	without := `{ "model": "gpt-4o", "messages": [], "stream": false }`
+	req, _ := newPassthroughRequest(t, without)
+	assert.False(t, RequestCarriesReasoningEffort(req))
+
+	with := `{ "model": "gpt-4o", "messages": [], "reasoning_effort": "medium" }`
+	req, _ = newPassthroughRequest(t, with)
+	assert.True(t, RequestCarriesReasoningEffort(req))
+
+	invalid := `{ "model": "gpt-4o", "messages": [], "reasoning_effort": 42 }`
+	req, _ = newPassthroughRequest(t, invalid)
+	assert.True(t, RequestCarriesReasoningEffort(req))
+
+	absentBody := `{ "model": "gpt-4o", "messages": [] }`
+	req, _ = newPassthroughRequest(t, absentBody)
+	assert.False(t, RequestCarriesReasoningEffort(req))
 }
 
 // A request whose model is mapped, or that carries no model at all, is
@@ -185,9 +203,10 @@ func TestConvertChatCompletionsRequestRejectsNonBooleanStream(t *testing.T) {
 	assert.Contains(t, err.Error(), "stream is not a boolean")
 }
 
-// A plain patch names no requests, so the conversion parses whatever it is
-// given, even when nothing else would stop a pass-through.
-func TestConvertChatCompletionsRequestPlainPatchStopsPassThrough(t *testing.T) {
+// A conversion with a patch never passes anything through, even when
+// nothing else would stop it: whether a patch would change the request is
+// the knowledge of the caller, which leaves the patch out to say so.
+func TestConvertChatCompletionsRequestPatchStopsPassThrough(t *testing.T) {
 	t.Parallel()
 	gin.SetMode(gin.TestMode)
 
@@ -201,7 +220,7 @@ func TestConvertChatCompletionsRequestPlainPatchStopsPassThrough(t *testing.T) {
 		m,
 		req,
 		false,
-		ChatNodePatchFunc(func(node *ast.Node) error { return nil }),
+		func(node *ast.Node) error { return nil },
 	)
 	require.NoError(t, err)
 	assert.NotEqual(t, original, readConvertResultBody(t, result.Body))

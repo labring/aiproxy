@@ -479,7 +479,14 @@ func ConvertRequest(
 			return ConvertChatCompletionToResponsesRequest(meta, req)
 		}
 
-		return ConvertChatCompletionsRequest(meta, req, false, PatchOpenAIReasoningEffort(meta))
+		// The patch of the effort is the only change the conversion makes
+		// to a request without tools that keeps its model: a request that
+		// names no effort passes through it as it is.
+		if RequestCarriesReasoningEffort(req) {
+			return ConvertChatCompletionsRequest(meta, req, false, PatchOpenAIReasoningEffort(meta))
+		}
+
+		return ConvertChatCompletionsRequest(meta, req, false)
 	case mode.Anthropic:
 		// Check if model requires Responses API conversion
 		if IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {

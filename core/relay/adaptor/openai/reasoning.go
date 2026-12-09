@@ -2,11 +2,13 @@ package openai
 
 import (
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/bytedance/sonic/ast"
+	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
@@ -142,33 +144,33 @@ func applyReasoningToResponsesRequestForModel(
 	}
 }
 
-// ReasoningEffortPatch rewrites the effort of a request to the canonical
-// name of the model. It knows whether a request carries an effort at all,
-// read from the raw body: a conversion with the patch passes a request
-// without one through as it is.
-type ReasoningEffortPatch func(node *ast.Node) error
+// RequestCarriesReasoningEffort reports whether the raw body of a request
+// names a reasoning effort, without parsing it. A request without one has
+// nothing for PatchOpenAIReasoningEffort to rewrite, so the caller can
+// leave the patch out and let the conversion pass the request through.
+// A member that names no valid effort still reports true: the conversion
+// handles it the way it always did.
+func RequestCarriesReasoningEffort(req *http.Request) bool {
+	body, err := common.GetRequestBodyReusable(req)
+	if err != nil {
+		return true
+	}
 
-func (p ReasoningEffortPatch) PatchChatNode(node *ast.Node) error {
-	return p(node)
-}
+	// The distributor validated the body before the relay reached here.
+	searcher := ast.NewSearcher(conv.BytesToString(body))
+	searcher.ValidateJSON = false
 
-func (p ReasoningEffortPatch) PatchAppliesToRequest(body []byte) bool {
-	effortNode, err := ast.NewSearcher(
-		conv.BytesToString(body),
-	).GetByPath("reasoning_effort")
+	effortNode, err := searcher.GetByPath("reasoning_effort")
 	if err != nil {
 		return false
 	}
 
-	effortString, err := effortNode.String()
-	if err != nil {
-		return false
-	}
+	_, err = effortNode.String()
 
-	return relaymodel.NormalizeReasoningEffort(effortString) != ""
+	return err == nil
 }
 
-func PatchOpenAIReasoningEffort(m *meta.Meta) ReasoningEffortPatch {
+func PatchOpenAIReasoningEffort(m *meta.Meta) func(node *ast.Node) error {
 	return func(node *ast.Node) error {
 		if node == nil {
 			return nil

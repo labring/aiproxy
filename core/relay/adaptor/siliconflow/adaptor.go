@@ -120,7 +120,7 @@ func (a *Adaptor) ConvertRequest(
 			meta,
 			req,
 			false,
-			openai.ChatNodePatchFunc(patchChatMultimodalContent),
+			patchChatMultimodalContent,
 		)
 	case mode.Embeddings:
 		if isVLEmbeddingModel(meta) {

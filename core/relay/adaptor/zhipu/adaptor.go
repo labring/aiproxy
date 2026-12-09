@@ -92,7 +92,7 @@ func (a *Adaptor) ConvertRequest(
 			meta,
 			req,
 			false,
-			openai.ChatNodePatchFunc(patchReasoningFromNode),
+			patchReasoningFromNode,
 		)
 	case mode.Completions:
 		return openai.ConvertCompletionsRequest(meta, req)

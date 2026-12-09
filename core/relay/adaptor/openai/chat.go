@@ -481,34 +481,11 @@ func ConvertCompletionsRequest(
 	}, nil
 }
 
-// ChatNodePatch patches the node of a chat request while it is converted.
-type ChatNodePatch interface {
-	PatchChatNode(node *ast.Node) error
-}
-
-// ChatNodePatchFunc turns a plain patch into a ChatNodePatch. A plain patch
-// never names the requests it applies to, so a conversion with one always
-// parses the request.
-type ChatNodePatchFunc func(node *ast.Node) error
-
-func (f ChatNodePatchFunc) PatchChatNode(node *ast.Node) error {
-	return f(node)
-}
-
-// ChatNodePatchApplies is implemented by a patch that knows whether it
-// applies to the raw body of a request. A conversion whose patches all name
-// the request as out of scope, whose model needs no mapping, whose stream
-// options need no patching, and that carries no tools, passes through as
-// the body it came in.
-type ChatNodePatchApplies interface {
-	PatchAppliesToRequest(body []byte) bool
-}
-
 func ConvertChatCompletionsRequest(
 	meta *meta.Meta,
 	req *http.Request,
 	doNotPatchStreamOptionsIncludeUsage bool,
-	callback ...ChatNodePatch,
+	callback ...func(node *ast.Node) error,
 ) (adaptor.ConvertResult, error) {
 	if result, ok := passThroughChatRequest(
 		meta,
@@ -535,7 +512,7 @@ func ConvertChatCompletionsRequest(
 			continue
 		}
 
-		if err := callback.PatchChatNode(&node); err != nil {
+		if err := callback(&node); err != nil {
 			return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 		}
 	}
@@ -568,12 +545,15 @@ func ConvertChatCompletionsRequest(
 // passThroughChatRequest reports a conversion that wouldn't change the
 // request: its body passes through as it is, and nothing is parsed. The
 // members are looked up on the raw body, which the distributor validated
-// before the relay reached the conversion.
+// before the relay reached the conversion. A conversion with a patch never
+// passes through: whether a patch would change the request is its own
+// knowledge, and the callers that can name it leave the patch out and let
+// RequestCarriesReasoningEffort speak for it.
 func passThroughChatRequest(
 	meta *meta.Meta,
 	req *http.Request,
 	doNotPatchStreamOptionsIncludeUsage bool,
-	callback []ChatNodePatch,
+	callback []func(node *ast.Node) error,
 ) (adaptor.ConvertResult, bool) {
 	body, err := common.GetRequestBodyReusable(req)
 	if err != nil {
@@ -581,12 +561,7 @@ func passThroughChatRequest(
 	}
 
 	for _, patch := range callback {
-		if patch == nil {
-			continue
-		}
-
-		applies, ok := patch.(ChatNodePatchApplies)
-		if !ok || applies.PatchAppliesToRequest(body) {
+		if patch != nil {
 			return adaptor.ConvertResult{}, false
 		}
 	}

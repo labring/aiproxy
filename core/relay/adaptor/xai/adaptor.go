@@ -51,7 +51,7 @@ func (a *Adaptor) ConvertRequest(
 			req,
 			false,
 			openai.PatchOpenAIReasoningEffort(meta),
-			openai.ChatNodePatchFunc(removeUnsupportedParamsFromNode(meta)),
+			removeUnsupportedParamsFromNode(meta),
 		)
 	case mode.Anthropic:
 		if openai.IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {

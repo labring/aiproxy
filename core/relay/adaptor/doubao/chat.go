@@ -36,16 +36,11 @@ func ConvertChatCompletionsRequest(
 		callbacks = append(callbacks, patchDeepseekReasonerSystemPrompt)
 	}
 
-	patches := make([]openai.ChatNodePatch, 0, len(callbacks))
-	for _, callback := range callbacks {
-		patches = append(patches, openai.ChatNodePatchFunc(callback))
-	}
-
 	return openai.ConvertChatCompletionsRequest(
 		meta,
 		req,
 		false,
-		patches...,
+		callbacks...,
 	)
 }
 
