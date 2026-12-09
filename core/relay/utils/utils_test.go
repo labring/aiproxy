@@ -70,19 +70,19 @@ func TestNewStreamScannerBufferSize(t *testing.T) {
 			convey.So(sizer.sizes, convey.ShouldResemble, []int{utils.ScannerBufferSize})
 		})
 
-		convey.Convey("image models", func() {
+		convey.Convey("multimodal models", func() {
 			sizer := &readSizer{Reader: newLine()}
 			scanner := utils.NewStreamScanner(sizer, "gpt-image-1")
 
 			convey.So(scanner.Scan(), convey.ShouldBeTrue)
-			convey.So(sizer.sizes, convey.ShouldResemble, []int{utils.ImageScannerBufferSize})
+			convey.So(sizer.sizes, convey.ShouldResemble, []int{utils.MultimodalScannerBufferSize})
 		})
 	})
 }
 
 func TestNewStreamScannerAllowsImageSizedLineForAnyMappedModel(t *testing.T) {
 	convey.Convey(
-		"NewStreamScanner should allow image sized lines when origin or actual model is image",
+		"NewStreamScanner should allow multimodal sized lines when origin or actual model is multimodal",
 		t,
 		func() {
 			largeLine := bytes.Repeat([]byte("x"), utils.MaxScannerBufferSize+1)
@@ -128,8 +128,8 @@ func TestNewStreamScannerRejectsLineOverLimit(t *testing.T) {
 			convey.So(scanner.Err(), convey.ShouldBeError, bufio.ErrTooLong)
 		})
 
-		convey.Convey("image models", func() {
-			line := bytes.Repeat([]byte("x"), utils.MaxImageScannerBufferSize+1)
+		convey.Convey("multimodal models", func() {
+			line := bytes.Repeat([]byte("x"), utils.MaxMultimodalScannerBufferSize+1)
 			line = append(line, '\n')
 
 			scanner := utils.NewStreamScanner(bytes.NewReader(line), "gpt-image-1")
