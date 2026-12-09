@@ -179,11 +179,18 @@ func RerankHandler(
 	}
 
 	// Some channels report a failure with HTTP 200, as an error body in the
-	// place of the results.
-	if node, nodeErr := common.GetJSONNodeNoCopy(responseBody); nodeErr == nil &&
-		!hasArray(&node, "results") {
-		if upstreamErr := upstreamErrorFromNode(&node); upstreamErr != nil {
-			return adaptor.DoResponseResult{}, upstreamErr
+	// place of the results. The member is located in the cached bytes
+	// first: a response that carries its results passes through without
+	// the body being parsed for editing.
+	if resultsNode, resultsErr := common.GetJSONNodeNoCopy(
+		responseBody,
+		"results",
+	); resultsErr != nil ||
+		!hasNonEmptyArray(&resultsNode) {
+		if node, nodeErr := common.GetJSONNodeNoCopy(responseBody); nodeErr == nil {
+			if upstreamErr := upstreamErrorFromNode(&node); upstreamErr != nil {
+				return adaptor.DoResponseResult{}, upstreamErr
+			}
 		}
 	}
 

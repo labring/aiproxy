@@ -1025,7 +1025,11 @@ func completeUsage(
 // the text the upstream sent is [] when the array is empty, and the answer of
 // the embeddings API holds thousands of numbers in it.
 func hasArray(node *ast.Node, key string) bool {
-	list := node.Get(key)
+	return hasNonEmptyArray(node.Get(key))
+}
+
+// hasNonEmptyArray reports whether the node holds a non-empty array.
+func hasNonEmptyArray(list *ast.Node) bool {
 	if list == nil || list.TypeSafe() != ast.V_ARRAY {
 		return false
 	}
