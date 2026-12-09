@@ -1,8 +1,8 @@
 package utils
 
 var (
-	ScannerBufferSize         = scannerBufferSize
-	MaxScannerBufferSize      = maxScannerBufferSize
-	ImageScannerBufferSize    = imageScannerBufferSize
-	MaxImageScannerBufferSize = maxImageScannerBufferSize
+	ScannerBufferSize              = scannerBufferSize
+	MaxScannerBufferSize           = maxScannerBufferSize
+	MultimodalScannerBufferSize    = multimodalScannerBufferSize
+	MaxMultimodalScannerBufferSize = maxMultimodalScannerBufferSize
 )

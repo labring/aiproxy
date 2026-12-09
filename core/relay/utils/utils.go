@@ -217,19 +217,24 @@ func IsStreamResponseWithHeader(header http.Header) bool {
 
 const (
 	// scannerBufferSize is the initial buffer of a stream scanner, which grows
-	// on demand up to maxScannerBufferSize.
-	scannerBufferSize    = 8 * 1024
+	// on demand up to maxScannerBufferSize. The events of a text stream are
+	// small, so four kilobytes hold several of them.
+	scannerBufferSize    = 4 * 1024
 	maxScannerBufferSize = 8 * 1024 * 1024
 
-	// imageScannerBufferSize is the initial buffer of an image stream scanner,
-	// which grows up to maxImageScannerBufferSize.
-	imageScannerBufferSize    = 32 * 1024
-	maxImageScannerBufferSize = 50 * 1024 * 1024
+	// multimodalScannerBufferSize is the initial buffer of the scanner of a
+	// multimodal generation stream, whose events carry whole images or videos
+	// as base64 and are far larger than the events of a text stream. It grows
+	// up to maxMultimodalScannerBufferSize.
+	multimodalScannerBufferSize    = 16 * 1024
+	maxMultimodalScannerBufferSize = 50 * 1024 * 1024
 )
 
-// IsImageModel checks if the model name indicates an image generation model
-func IsImageModel(modelName string) bool {
-	return strings.Contains(modelName, "image")
+// IsMultimodalModel checks if the model name indicates a model whose stream
+// carries multimodal payloads, such as the images of an image generation or
+// the videos of a video generation.
+func IsMultimodalModel(modelName string) bool {
+	return strings.Contains(modelName, "image") || strings.Contains(modelName, "video")
 }
 
 // NewStreamScanner creates a bufio.Scanner whose buffer grows on demand, up to
@@ -237,8 +242,11 @@ func IsImageModel(modelName string) bool {
 func NewStreamScanner(r io.Reader, modelNames ...string) *bufio.Scanner {
 	scanner := bufio.NewScanner(r)
 
-	if FirstMatchingModelName(IsImageModel, modelNames...) != "" {
-		scanner.Buffer(make([]byte, imageScannerBufferSize), maxImageScannerBufferSize)
+	if FirstMatchingModelName(IsMultimodalModel, modelNames...) != "" {
+		scanner.Buffer(
+			make([]byte, multimodalScannerBufferSize),
+			maxMultimodalScannerBufferSize,
+		)
 
 		return scanner
 	}
