@@ -12,16 +12,23 @@ import (
 var (
 	tokenEncoderMap     = map[string]tokenizer.Codec{}
 	defaultTokenEncoder tokenizer.Codec
+	tokenEncoderOnce    sync.Once
 	tokenEncoderLock    sync.RWMutex
 )
 
-func init() {
-	gpt4oTokenEncoder, err := tokenizer.ForModel(tokenizer.GPT4o)
-	if err != nil {
-		log.Fatal("failed to get gpt-4o token encoder: " + err.Error())
-	}
+// defaultEncoder loads the fallback encoder on first use: a deployment that
+// counts tokens approximately never pays for loading it.
+func defaultEncoder() tokenizer.Codec {
+	tokenEncoderOnce.Do(func() {
+		gpt4oTokenEncoder, err := tokenizer.ForModel(tokenizer.GPT4o)
+		if err != nil {
+			log.Fatal("failed to get gpt-4o token encoder: " + err.Error())
+		}
 
-	defaultTokenEncoder = gpt4oTokenEncoder
+		defaultTokenEncoder = gpt4oTokenEncoder
+	})
+
+	return defaultTokenEncoder
 }
 
 func GetTokenEncoder(model string) tokenizer.Codec {
@@ -49,8 +56,8 @@ func GetTokenEncoder(model string) tokenizer.Codec {
 	if err != nil {
 		if errors.Is(err, tokenizer.ErrModelNotSupported) {
 			log.Warnf("model %s not supported, using default encoder (gpt-4o)", model)
-			tokenEncoderMap[model] = defaultTokenEncoder
-			return defaultTokenEncoder
+			tokenEncoderMap[model] = defaultEncoder()
+			return defaultEncoder()
 		}
 
 		log.Errorf(
@@ -58,9 +65,9 @@ func GetTokenEncoder(model string) tokenizer.Codec {
 			model,
 			err,
 		)
-		tokenEncoderMap[model] = defaultTokenEncoder
+		tokenEncoderMap[model] = defaultEncoder()
 
-		return defaultTokenEncoder
+		return defaultEncoder()
 	}
 
 	log.Infof("loaded encoding for model %s: %s", model, tokenEncoder.GetName())
