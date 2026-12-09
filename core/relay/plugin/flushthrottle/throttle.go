@@ -36,9 +36,11 @@ const (
 )
 
 // Config is the configuration of the plugin for one model. A model without
-// a configuration has the plugin enabled with the default interval.
+// a configuration has the plugin enabled with the default interval. Enable
+// is a pointer so a configuration that leaves it out keeps the default,
+// instead of turning the plugin off with the zero of the type.
 type Config struct {
-	Enable              bool   `json:"enable"`
+	Enable              *bool  `json:"enable"`
 	IntervalMillisecond uint32 `json:"interval_millisecond"`
 }
 
@@ -100,15 +102,16 @@ func (t *Throttle) DoResponse(
 }
 
 // intervalFor resolves the interval of a request and whether the plugin is
-// on for it. A configuration that cannot be read leaves the default
-// behavior in place.
+// on for it. A model without a configuration, and a configuration that
+// leaves the plugin out or cannot be read, have the plugin on with the
+// default interval.
 func (t *Throttle) intervalFor(meta *meta.Meta) (time.Duration, bool) {
-	cfg, err := t.configCache.Load(meta, PluginName, Config{Enable: true})
+	cfg, err := t.configCache.Load(meta, PluginName, Config{})
 	if err != nil {
 		return DefaultInterval, true
 	}
 
-	if !cfg.Enable {
+	if cfg.Enable != nil && !*cfg.Enable {
 		return 0, false
 	}
 
