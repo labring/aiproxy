@@ -280,7 +280,7 @@ func UnmarshalRequestReusable(req *http.Request, v any) error {
 	// The body is cached and immutable, so the decoded strings can refer to
 	// it: sonic.Unmarshal would copy the whole buffer instead, which for a
 	// request that carries an image is a copy of hundreds of kilobytes.
-	return sonic.ConfigDefault.UnmarshalFromString(
+	return sonic.UnmarshalString(
 		conv.BytesToString(requestBody),
 		v,
 	)
@@ -371,7 +371,7 @@ func UnmarshalResponse(resp *http.Response, v any) error {
 
 	// The body was read into its own buffer, so the decoded strings can
 	// refer to it without the copy sonic.Unmarshal would make.
-	return sonic.ConfigDefault.UnmarshalFromString(
+	return sonic.UnmarshalString(
 		conv.BytesToString(responseBody),
 		v,
 	)
