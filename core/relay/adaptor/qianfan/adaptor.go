@@ -154,12 +154,12 @@ func (a *Adaptor) ConvertRequest(
 			meta,
 			req,
 			false,
-			func(node *ast.Node) error {
+			func(node *ast.Node) (bool, error) {
 				return patchReasoningFromNode(meta, node)
 			},
 		)
 	case mode.Completions:
-		return openai.ConvertCompletionsRequest(meta, req, func(node *ast.Node) error {
+		return openai.ConvertCompletionsRequest(meta, req, func(node *ast.Node) (bool, error) {
 			return patchReasoningFromNode(meta, node)
 		})
 	case mode.Anthropic:
@@ -179,7 +179,7 @@ func (a *Adaptor) ConvertRequest(
 			},
 		)
 	case mode.Responses:
-		return openai.ConvertResponseRequest(meta, req, func(node *ast.Node) error {
+		return openai.ConvertResponseRequest(meta, req, func(node *ast.Node) (bool, error) {
 			return patchResponsesReasoningFromNode(meta, node)
 		})
 	default:
@@ -187,58 +187,58 @@ func (a *Adaptor) ConvertRequest(
 	}
 }
 
-func patchReasoningFromNode(meta *meta.Meta, node *ast.Node) error {
+func patchReasoningFromNode(meta *meta.Meta, node *ast.Node) (bool, error) {
 	if node == nil {
-		return nil
+		return false, nil
 	}
 
 	if node.Get("thinking").Exists() {
 		_, _ = node.Unset("reasoning_effort")
 		_, _ = node.Unset("enable_thinking")
 		_, _ = node.Unset("thinking_budget")
-		return nil
+		return true, nil
 	}
 
 	reasoning, err := utils.ParseOpenAIReasoningFromNode(node)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if !reasoning.Specified {
-		return nil
+		return false, nil
 	}
 
 	return applyQianfanReasoningToNode(meta, node, reasoning)
 }
 
-func patchResponsesReasoningFromNode(meta *meta.Meta, node *ast.Node) error {
+func patchResponsesReasoningFromNode(meta *meta.Meta, node *ast.Node) (bool, error) {
 	if node == nil {
-		return nil
+		return false, nil
 	}
 
 	if node.Get("thinking").Exists() {
 		_, _ = node.Unset("reasoning")
-		return nil
+		return true, nil
 	}
 
 	reasoningNode := node.Get("reasoning")
 	if !reasoningNode.Exists() || reasoningNode.TypeSafe() == ast.V_NULL {
-		return nil
+		return false, nil
 	}
 
 	effortNode := reasoningNode.Get("effort")
 	if !effortNode.Exists() {
-		return nil
+		return false, nil
 	}
 
 	effort, err := effortNode.String()
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	reasoning := parseReasoningEffort(effort)
 	if !reasoning.Specified {
-		return nil
+		return false, nil
 	}
 
 	return applyQianfanReasoningToNode(meta, node, reasoning)
@@ -283,7 +283,7 @@ func applyQianfanReasoningToNode(
 	meta *meta.Meta,
 	node *ast.Node,
 	reasoning relaymodel.NormalizedReasoning,
-) error {
+) (bool, error) {
 	_, _ = node.Unset("reasoning_effort")
 	_, _ = node.Unset("enable_thinking")
 	_, _ = node.Unset("thinking_budget")
@@ -295,33 +295,41 @@ func applyQianfanReasoningToNode(
 
 	if qianfanModelMatches(meta, qianfanSupportsReasoningEffort) {
 		if disabled {
-			return nil
+			return true, nil
 		}
 
 		if _, err := node.Set(
 			"reasoning_effort",
 			ast.NewString(qianfanReasoningEffort(reasoning)),
 		); err != nil {
-			return err
+			return false, err
 		}
 
 		if !qianfanModelMatches(meta, qianfanSupportsThinkingBudget) {
-			return nil
+			return true, nil
 		}
 
-		return setQianfanThinkingBudget(meta, node, reasoning)
+		if err := setQianfanThinkingBudget(meta, node, reasoning); err != nil {
+			return false, err
+		}
+
+		return true, nil
 	}
 
 	if qianfanModelMatches(meta, qianfanSupportsEnableThinking) {
 		if _, err := node.Set("enable_thinking", ast.NewBool(!disabled)); err != nil {
-			return err
+			return false, err
 		}
 
 		if disabled || !qianfanModelMatches(meta, qianfanSupportsThinkingBudget) {
-			return nil
+			return true, nil
 		}
 
-		return setQianfanThinkingBudget(meta, node, reasoning)
+		if err := setQianfanThinkingBudget(meta, node, reasoning); err != nil {
+			return false, err
+		}
+
+		return true, nil
 	}
 
 	if qianfanModelMatches(meta, qianfanSupportsThinking) {
@@ -334,21 +342,29 @@ func applyQianfanReasoningToNode(
 			"thinking",
 			relaymodel.ClaudeThinking{Type: thinkingType},
 		); err != nil {
-			return err
+			return false, err
 		}
 
 		if disabled || !qianfanModelMatches(meta, qianfanSupportsThinkingBudget) {
-			return nil
+			return true, nil
 		}
 
-		return setQianfanThinkingBudget(meta, node, reasoning)
+		if err := setQianfanThinkingBudget(meta, node, reasoning); err != nil {
+			return false, err
+		}
+
+		return true, nil
 	}
 
 	if disabled || !qianfanModelMatches(meta, qianfanSupportsThinkingBudget) {
-		return nil
+		return true, nil
 	}
 
-	return setQianfanThinkingBudget(meta, node, reasoning)
+	if err := setQianfanThinkingBudget(meta, node, reasoning); err != nil {
+		return false, err
+	}
+
+	return true, nil
 }
 
 func applyQianfanReasoningToRequest(
@@ -420,7 +436,9 @@ func setQianfanThinkingBudget(
 	reasoning relaymodel.NormalizedReasoning,
 ) error {
 	budget := qianfanThinkingBudget(meta, reasoning)
+
 	_, err := node.Set("thinking_budget", ast.NewNumber(strconv.Itoa(budget)))
+
 	return err
 }
 

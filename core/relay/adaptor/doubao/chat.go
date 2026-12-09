@@ -15,11 +15,11 @@ func ConvertChatCompletionsRequest(
 	meta *meta.Meta,
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
-	callbacks := []func(node *ast.Node) error{
-		func(node *ast.Node) error {
+	callbacks := []func(node *ast.Node) (bool, error){
+		func(node *ast.Node) (bool, error) {
 			reasoning, err := utils.ParseOpenAIReasoningFromNode(node)
 			if err != nil {
-				return err
+				return false, err
 			}
 
 			return utils.ApplyReasoningToDoubaoNode(node, reasoning)
@@ -44,10 +44,10 @@ func ConvertChatCompletionsRequest(
 	)
 }
 
-func patchDeepseekReasonerSystemPrompt(node *ast.Node) error {
+func patchDeepseekReasonerSystemPrompt(node *ast.Node) (bool, error) {
 	messagesNode := node.Get("messages")
 	if messagesNode.Check() != nil {
-		return nil
+		return false, nil
 	}
 
 	sysMessage := ast.NewObject([]ast.Pair{
@@ -57,7 +57,7 @@ func patchDeepseekReasonerSystemPrompt(node *ast.Node) error {
 
 	nodes, err := messagesNode.ArrayUseNode()
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	newMessages := make([]ast.Node, 0, len(nodes)+1)
@@ -66,7 +66,7 @@ func patchDeepseekReasonerSystemPrompt(node *ast.Node) error {
 
 	*messagesNode = ast.NewArray(newMessages)
 
-	return nil
+	return true, nil
 }
 
 func newHandlerPreHandler(websearchCount *int64) func(_ *meta.Meta, node *ast.Node) (bool, error) {

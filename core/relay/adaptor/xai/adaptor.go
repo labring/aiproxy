@@ -75,12 +75,20 @@ func (a *Adaptor) ConvertRequest(
 // https://docs.x.ai/docs/guides/reasoning
 var unsupportedPenaltyParams = []string{"presence_penalty", "frequency_penalty"}
 
-func removeUnsupportedParamsFromNode(mt *meta.Meta) func(node *ast.Node) error {
-	return func(node *ast.Node) error {
+func removeUnsupportedParamsFromNode(mt *meta.Meta) func(node *ast.Node) (bool, error) {
+	return func(node *ast.Node) (bool, error) {
+		changed := false
+
 		for _, key := range unsupportedPenaltyParams {
-			if _, err := node.Unset(key); err != nil {
-				return err
+			if !node.Get(key).Exists() {
+				continue
 			}
+
+			if _, err := node.Unset(key); err != nil {
+				return false, err
+			}
+
+			changed = true
 		}
 
 		var effort string
@@ -89,12 +97,16 @@ func removeUnsupportedParamsFromNode(mt *meta.Meta) func(node *ast.Node) error {
 		}
 
 		if isReasoningModel(mt.ActualModel, effort) {
-			if _, err := node.Unset("stop"); err != nil {
-				return err
+			if node.Get("stop").Exists() {
+				if _, err := node.Unset("stop"); err != nil {
+					return false, err
+				}
+
+				changed = true
 			}
 		}
 
-		return nil
+		return changed, nil
 	}
 }
 

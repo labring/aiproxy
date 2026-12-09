@@ -54,7 +54,7 @@ func storeImageGenerationFlag(m *meta.Meta, req *http.Request) {
 func ConvertResponseRequest(
 	meta *meta.Meta,
 	req *http.Request,
-	callback ...func(node *ast.Node) error,
+	callback ...func(node *ast.Node) (bool, error),
 ) (adaptor.ConvertResult, error) {
 	storeImageGenerationFlag(meta, req)
 
@@ -75,11 +75,12 @@ func ConvertResponseRequest(
 			continue
 		}
 
-		changed = true
-
-		if err := callback(&node); err != nil {
+		callbackChanged, err := callback(&node)
+		if err != nil {
 			return adaptor.ConvertResult{}, err
 		}
+
+		changed = changed || callbackChanged
 	}
 
 	normalized, err := normalizeResponsesInputSystemRole(&node)
@@ -138,11 +139,26 @@ func ConvertResponseCompactRequest(
 		return adaptor.ConvertResult{}, err
 	}
 
-	if _, err = node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
-		return adaptor.ConvertResult{}, err
+	if !hasModel(&node, meta.ActualModel) {
+		if _, err := node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		jsonData, err := node.MarshalJSON()
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		return adaptor.ConvertResult{
+			Header: http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {strconv.Itoa(len(jsonData))},
+			},
+			Body: bytes.NewReader(jsonData),
+		}, nil
 	}
 
-	jsonData, err := node.MarshalJSON()
+	body, err := common.GetRequestBodyReusable(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
@@ -150,9 +166,9 @@ func ConvertResponseCompactRequest(
 	return adaptor.ConvertResult{
 		Header: http.Header{
 			"Content-Type":   {"application/json"},
-			"Content-Length": {strconv.Itoa(len(jsonData))},
+			"Content-Length": {strconv.Itoa(len(body))},
 		},
-		Body: bytes.NewReader(jsonData),
+		Body: bytes.NewReader(body),
 	}, nil
 }
 

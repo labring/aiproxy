@@ -14,105 +14,123 @@ func ConvertEmbeddingsRequest(
 	meta *meta.Meta,
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
-	return openai.ConvertEmbeddingsRequest(meta, req, true, func(node *ast.Node) error {
+	return openai.ConvertEmbeddingsRequest(meta, req, true, func(node *ast.Node) (bool, error) {
+		changed := false
+
 		encodingFormat, _ := node.Get("encoding_format").StrictString()
 		if encodingFormat == "base64" && !node.Get("embedding_type").Exists() {
 			if _, err := node.Set("embedding_type", ast.NewString("base64")); err != nil {
-				return err
+				return false, err
 			}
+
+			changed = true
 		}
 
 		if _, err := node.Unset("encoding_format"); err != nil {
-			return err
+			return false, err
 		}
 
-		return patchEmbeddingsInput(node)
+		inputChanged, err := patchEmbeddingsInput(node)
+		if err != nil {
+			return false, err
+		}
+
+		return changed || inputChanged || encodingFormat != "", nil
 	})
 }
 
-func patchEmbeddingsInput(node *ast.Node) error {
+func patchEmbeddingsInput(node *ast.Node) (bool, error) {
 	inputNode := node.Get("input")
 	if !inputNode.Exists() {
-		return nil
+		return false, nil
 	}
 
 	switch inputNode.TypeSafe() {
 	case ast.V_STRING:
 		text, err := inputNode.String()
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		*inputNode = ast.NewArray([]ast.Node{newJinaTextInput(text)})
 
-		return nil
+		return true, nil
 	case ast.V_ARRAY:
-		var patchErr error
+		changed := false
 
 		err := inputNode.ForEach(func(_ ast.Sequence, item *ast.Node) bool {
-			patchErr = patchEmbeddingsInputItem(item)
-			return patchErr == nil
+			itemChanged, itemErr := patchEmbeddingsInputItem(item)
+			if itemErr != nil {
+				return false
+			}
+
+			changed = changed || itemChanged
+
+			return true
 		})
 		if err != nil {
-			return err
+			return false, err
 		}
 
-		return patchErr
+		return changed, nil
 	default:
-		return nil
+		return false, nil
 	}
 }
 
-func patchEmbeddingsInputItem(item *ast.Node) error {
+func patchEmbeddingsInputItem(item *ast.Node) (bool, error) {
 	switch item.TypeSafe() {
 	case ast.V_STRING:
 		text, err := item.String()
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		*item = newJinaTextInput(text)
 
-		return nil
+		return true, nil
 	case ast.V_OBJECT:
 		imageURL, ok, err := openAIImageURL(item)
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		if ok {
 			*item = newJinaImageInput(imageURL)
-			return nil
+			return true, nil
 		}
 
 		imageNode := item.Get("image")
 		if imageNode.Exists() && imageNode.TypeSafe() == ast.V_STRING {
 			image, err := imageNode.String()
 			if err != nil {
-				return err
+				return false, err
 			}
 
 			normalizedImage := normalizeJinaImage(image)
 			if normalizedImage != image || item.Get("type").Exists() {
 				*item = newJinaImageInput(normalizedImage)
+				return true, nil
 			}
 
-			return nil
+			return false, nil
 		}
 
 		textNode := item.Get("text")
 		if textNode.Exists() && textNode.TypeSafe() == ast.V_STRING && item.Get("type").Exists() {
 			text, err := textNode.String()
 			if err != nil {
-				return err
+				return false, err
 			}
 
 			*item = newJinaTextInput(text)
+
+			return true, nil
 		}
 
-		return nil
+		return false, nil
 	default:
-		return nil
+		return false, nil
 	}
 }
 

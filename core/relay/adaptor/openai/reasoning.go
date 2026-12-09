@@ -2,13 +2,11 @@ package openai
 
 import (
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/bytedance/sonic/ast"
-	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/labring/aiproxy/core/relay/utils"
@@ -143,73 +141,76 @@ func applyReasoningToResponsesRequestForModel(
 	}
 }
 
-func PatchOpenAIReasoningEffort(m *meta.Meta) func(node *ast.Node) error {
-	return func(node *ast.Node) error {
+func PatchOpenAIReasoningEffort(m *meta.Meta) func(node *ast.Node) (bool, error) {
+	return func(node *ast.Node) (bool, error) {
 		if node == nil {
-			return nil
+			return false, nil
 		}
 
 		effortNode := node.Get("reasoning_effort")
 		if !effortNode.Exists() {
-			return nil
+			return false, nil
 		}
 
 		effortString, err := effortNode.String()
 		if err != nil {
-			return nil
+			return false, nil
 		}
 
 		effort := relaymodel.NormalizeReasoningEffort(effortString)
 		if effort == "" {
-			return nil
+			return false, nil
 		}
 
-		_, err = node.Set(
-			"reasoning_effort",
-			ast.NewString(openAIReasoningEffortForMeta(m, effort)),
-		)
+		mapped := openAIReasoningEffortForMeta(m, effort)
+		if mapped == effort && effortString == mapped {
+			return false, nil
+		}
 
-		return err
+		if _, err := node.Set("reasoning_effort", ast.NewString(mapped)); err != nil {
+			return false, err
+		}
+
+		return true, nil
 	}
 }
 
-func patchOpenAIResponsesReasoningEffort(m *meta.Meta) func(node *ast.Node) error {
-	return func(node *ast.Node) error {
+func patchOpenAIResponsesReasoningEffort(m *meta.Meta) func(node *ast.Node) (bool, error) {
+	return func(node *ast.Node) (bool, error) {
 		if node == nil {
-			return nil
+			return false, nil
 		}
 
 		reasoningNode := node.Get("reasoning")
 		if !reasoningNode.Exists() {
-			return nil
+			return false, nil
 		}
 
 		effortNode := reasoningNode.Get("effort")
 		if !effortNode.Exists() {
-			return nil
+			return false, nil
 		}
 
 		effortString, err := effortNode.String()
 		if err != nil {
-			return nil
+			return false, nil
 		}
 
 		effort := relaymodel.NormalizeReasoningEffort(effortString)
 		if effort == "" {
-			return nil
+			return false, nil
 		}
 
-		_, err = reasoningNode.Set(
-			"effort",
-			ast.NewString(openAIReasoningEffortForMeta(m, effort)),
-		)
-		if err != nil {
-			return err
+		mapped := openAIReasoningEffortForMeta(m, effort)
+		if mapped == effort && effortString == mapped {
+			return false, nil
 		}
 
-		_, err = node.Set("reasoning", *reasoningNode)
+		if _, err := reasoningNode.Set("effort", ast.NewString(mapped)); err != nil {
+			return false, err
+		}
 
-		return err
+		return true, nil
 	}
 }
 
@@ -446,43 +447,4 @@ func absInt(value int) int {
 	}
 
 	return value
-}
-
-// RequestCarriesReasoningEffort reports whether the body of a request names
-// a reasoning effort, read from the lazy node of the body: the member is
-// the only thing PatchOpenAIReasoningEffort rewrites, so a request without
-// one can go to the conversion without the patch and leave as it came in.
-// A member that names no valid effort still reports true: the conversion
-// handles it the way it always did.
-func RequestCarriesReasoningEffort(req *http.Request) bool {
-	body, err := common.GetRequestBodyReusable(req)
-	if err != nil {
-		return true
-	}
-
-	// The distributor validated the body before the relay reached here.
-	effortNode, err := common.GetJSONNodeNoCopy(body, "reasoning_effort")
-	if err != nil {
-		return false
-	}
-
-	return effortNode.Exists()
-}
-
-// RequestCarriesResponsesReasoningEffort reports whether the body of a
-// response creation request names the effort of its reasoning: the member
-// is the only thing the effort patch of the conversion rewrites.
-func RequestCarriesResponsesReasoningEffort(req *http.Request) bool {
-	body, err := common.GetRequestBodyReusable(req)
-	if err != nil {
-		return true
-	}
-
-	// The distributor validated the body before the relay reached here.
-	effortNode, err := common.GetJSONNodeNoCopy(body, "reasoning", "effort")
-	if err != nil {
-		return false
-	}
-
-	return effortNode.Exists()
 }

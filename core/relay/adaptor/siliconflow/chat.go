@@ -7,11 +7,13 @@ import (
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 )
 
-func patchChatMultimodalContent(node *ast.Node) error {
+func patchChatMultimodalContent(node *ast.Node) (bool, error) {
 	messagesNode := node.Get("messages")
 	if !messagesNode.Exists() || messagesNode.TypeSafe() != ast.V_ARRAY {
-		return nil
+		return false, nil
 	}
+
+	changed := false
 
 	var patchErr error
 
@@ -21,15 +23,22 @@ func patchChatMultimodalContent(node *ast.Node) error {
 			return true
 		}
 
-		patchErr = patchChatContentItems(contentNode)
+		contentChanged, contentErr := patchChatContentItems(contentNode)
+		if contentErr != nil {
+			patchErr = contentErr
 
-		return patchErr == nil
+			return false
+		}
+
+		changed = changed || contentChanged
+
+		return true
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 
-	return patchErr
+	return changed, patchErr
 }
 
 func patchSiliconFlowMultimodalContent(openAIReq *relaymodel.GeneralOpenAIRequest) error {
@@ -94,8 +103,10 @@ func patchSiliconFlowMessageContent(message *relaymodel.Message) {
 	message.Content = patchedParts
 }
 
-func patchChatContentItems(contentNode *ast.Node) error {
-	return contentNode.ForEach(func(_ ast.Sequence, item *ast.Node) bool {
+func patchChatContentItems(contentNode *ast.Node) (bool, error) {
+	changed := false
+
+	err := contentNode.ForEach(func(_ ast.Sequence, item *ast.Node) bool {
 		if item == nil || item.TypeSafe() != ast.V_OBJECT {
 			return true
 		}
@@ -116,10 +127,13 @@ func patchChatContentItems(contentNode *ast.Node) error {
 
 		if ok {
 			*item = newSiliconFlowAudioURLContent(audioURL)
+			changed = true
 		}
 
 		return true
 	})
+
+	return changed, err
 }
 
 func chatContentType(item *ast.Node) (string, bool, error) {

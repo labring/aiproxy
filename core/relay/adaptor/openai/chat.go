@@ -444,26 +444,49 @@ func (s *chatCompletionStreamState) handleResponseCompleted(
 func ConvertCompletionsRequest(
 	meta *meta.Meta,
 	req *http.Request,
-	callback ...func(node *ast.Node) error,
+	callback ...func(node *ast.Node) (bool, error),
 ) (adaptor.ConvertResult, error) {
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 	}
 
+	changed := false
+
 	for _, callback := range callback {
 		if callback == nil {
 			continue
 		}
 
-		if err := callback(&node); err != nil {
+		callbackChanged, err := callback(&node)
+		if err != nil {
 			return adaptor.ConvertResult{}, err
 		}
+
+		changed = changed || callbackChanged
 	}
 
-	_, err = node.Set("model", ast.NewString(meta.ActualModel))
-	if err != nil {
-		return adaptor.ConvertResult{}, err
+	if !hasModel(&node, meta.ActualModel) {
+		if _, err := node.Set("model", ast.NewString(meta.ActualModel)); err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		changed = true
+	}
+
+	if !changed {
+		body, err := common.GetRequestBodyReusable(req)
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		return adaptor.ConvertResult{
+			Header: http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {strconv.Itoa(len(body))},
+			},
+			Body: bytes.NewReader(body),
+		}, nil
 	}
 
 	jsonData, err := node.MarshalJSON()
@@ -484,7 +507,7 @@ func ConvertChatCompletionsRequest(
 	meta *meta.Meta,
 	req *http.Request,
 	doNotPatchStreamOptionsIncludeUsage bool,
-	callback ...func(node *ast.Node) error,
+	callback ...func(node *ast.Node) (bool, error),
 ) (adaptor.ConvertResult, error) {
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
@@ -513,11 +536,12 @@ func ConvertChatCompletionsRequest(
 			continue
 		}
 
-		changed = true
-
-		if err := callback(&node); err != nil {
+		callbackChanged, err := callback(&node)
+		if err != nil {
 			return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 		}
+
+		changed = changed || callbackChanged
 	}
 
 	if !doNotPatchStreamOptionsIncludeUsage {

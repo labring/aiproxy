@@ -86,7 +86,7 @@ func (a *Adaptor) ConvertRequest(
 			meta,
 			req,
 			false,
-			func(node *ast.Node) error {
+			func(node *ast.Node) (bool, error) {
 				return patchReasoningFromNode(meta, node)
 			},
 		)
@@ -111,19 +111,26 @@ func (a *Adaptor) ConvertRequest(
 	}
 }
 
-func patchReasoningFromNode(meta *meta.Meta, node *ast.Node) error {
+func patchReasoningFromNode(meta *meta.Meta, node *ast.Node) (bool, error) {
+	changed := false
+
 	if node != nil && hasFixedSamplingParams(meta) {
 		for _, key := range fixedSamplingParamKeys {
-			_, _ = node.Unset(key)
+			if node.Get(key).Exists() {
+				_, _ = node.Unset(key)
+				changed = true
+			}
 		}
 	}
 
 	reasoning, err := utils.ParseOpenAIReasoningFromNode(node)
 	if err != nil {
-		return err
+		return changed, err
 	}
 
-	return applyReasoningToMoonshotNode(meta, node, reasoning)
+	reasoningChanged, err := applyReasoningToMoonshotNode(meta, node, reasoning)
+
+	return changed || reasoningChanged, err
 }
 
 func patchReasoningRequest(meta *meta.Meta, openAIReq *relaymodel.GeneralOpenAIRequest) error {
@@ -144,16 +151,16 @@ func applyReasoningToMoonshotNode(
 	meta *meta.Meta,
 	node *ast.Node,
 	reasoning relaymodel.NormalizedReasoning,
-) error {
+) (bool, error) {
 	if node == nil || !reasoning.Specified {
-		return nil
+		return false, nil
 	}
 
 	_, _ = node.Unset("reasoning_effort")
 
 	if !supportsThinkingToggle(meta) {
 		_, _ = node.Unset("thinking")
-		return nil
+		return true, nil
 	}
 
 	thinkingType := relaymodel.ClaudeThinkingTypeEnabled
@@ -162,9 +169,14 @@ func applyReasoningToMoonshotNode(
 		thinkingType = relaymodel.ClaudeThinkingTypeDisabled
 	}
 
-	_, err := node.SetAny("thinking", relaymodel.ClaudeThinking{Type: thinkingType})
+	if _, err := node.SetAny(
+		"thinking",
+		relaymodel.ClaudeThinking{Type: thinkingType},
+	); err != nil {
+		return false, err
+	}
 
-	return err
+	return true, nil
 }
 
 func applyReasoningToMoonshotRequest(

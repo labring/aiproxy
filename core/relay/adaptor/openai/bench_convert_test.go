@@ -39,14 +39,20 @@ func BenchmarkConvertChatCompletionsRequest(b *testing.B) {
 	}
 
 	// The request names the upstream model and carries nothing the
-	// conversion would change: it leaves as it came in.
+	// conversion would change: it leaves as it came in. The effort patch is
+	// passed the way the adaptor passes it, and reports no change.
 	unchanged := &meta.Meta{OriginModel: "gpt-4o", ActualModel: "gpt-4o"}
 
 	b.Run("model-unchanged", func(b *testing.B) {
 		b.ReportAllocs()
 
 		for range b.N {
-			result, err := ConvertChatCompletionsRequest(unchanged, req, false)
+			result, err := ConvertChatCompletionsRequest(
+				unchanged,
+				req,
+				false,
+				PatchOpenAIReasoningEffort(unchanged),
+			)
 			if err != nil {
 				b.Fatal(err)
 			}

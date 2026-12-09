@@ -27,55 +27,61 @@ func isVLEmbeddingModelName(modelName string) bool {
 		(strings.Contains(modelName, "vl") && strings.Contains(modelName, "embedding"))
 }
 
-func patchVLEmbeddingsInput(node *ast.Node) error {
+func patchVLEmbeddingsInput(node *ast.Node) (bool, error) {
 	inputNode := node.Get("input")
 	if !inputNode.Exists() {
-		return nil
+		return false, nil
 	}
 
 	switch inputNode.TypeSafe() {
 	case ast.V_ARRAY:
-		var patchErr error
+		changed := false
 
 		err := inputNode.ForEach(func(_ ast.Sequence, item *ast.Node) bool {
-			patchErr = patchVLEmbeddingsInputItem(item)
-			return patchErr == nil
+			itemChanged, itemErr := patchVLEmbeddingsInputItem(item)
+			if itemErr != nil {
+				return false
+			}
+
+			changed = changed || itemChanged
+
+			return true
 		})
 		if err != nil {
-			return err
+			return false, err
 		}
 
-		return patchErr
+		return changed, nil
 	case ast.V_OBJECT:
 		return patchVLEmbeddingsInputItem(inputNode)
 	default:
-		return nil
+		return false, nil
 	}
 }
 
-func patchVLEmbeddingsInputItem(item *ast.Node) error {
+func patchVLEmbeddingsInputItem(item *ast.Node) (bool, error) {
 	if item.TypeSafe() != ast.V_OBJECT {
-		return nil
+		return false, nil
 	}
 
 	imageURL, ok, err := openAIEmbeddingImageURL(item)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if ok {
 		*item = newVLEmbeddingImageInput(imageURL)
-		return nil
+		return true, nil
 	}
 
 	typeNode := item.Get("type")
 	if !typeNode.Exists() {
-		return nil
+		return false, nil
 	}
 
 	contentType, err := typeNode.String()
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	switch contentType {
@@ -84,24 +90,28 @@ func patchVLEmbeddingsInputItem(item *ast.Node) error {
 		if textNode.Exists() && textNode.TypeSafe() == ast.V_STRING {
 			text, err := textNode.String()
 			if err != nil {
-				return err
+				return false, err
 			}
 
 			*item = newVLEmbeddingTextInput(text)
+
+			return true, nil
 		}
 	case "image":
 		imageNode := item.Get("image")
 		if imageNode.Exists() && imageNode.TypeSafe() == ast.V_STRING {
 			image, err := imageNode.String()
 			if err != nil {
-				return err
+				return false, err
 			}
 
 			*item = newVLEmbeddingImageInput(image)
+
+			return true, nil
 		}
 	}
 
-	return nil
+	return false, nil
 }
 
 func openAIEmbeddingImageURL(item *ast.Node) (string, bool, error) {
