@@ -12,6 +12,7 @@ import (
 	"github.com/bytedance/sonic/ast"
 	"github.com/klauspost/compress/zstd"
 	"github.com/labring/aiproxy/core/common/config"
+	"github.com/labring/aiproxy/core/common/conv"
 )
 
 type reusableRequestBody struct {
@@ -276,7 +277,13 @@ func UnmarshalRequestReusable(req *http.Request, v any) error {
 		return err
 	}
 
-	return sonic.Unmarshal(requestBody, &v)
+	// The body is cached and immutable, so the decoded strings can refer to
+	// it: sonic.Unmarshal would copy the whole buffer instead, which for a
+	// request that carries an image is a copy of hundreds of kilobytes.
+	return sonic.UnmarshalString(
+		conv.BytesToString(requestBody),
+		v,
+	)
 }
 
 // UnmarshalRequest2ValidatedNode validates the whole body before returning an
@@ -362,7 +369,12 @@ func UnmarshalResponse(resp *http.Response, v any) error {
 		return err
 	}
 
-	return sonic.Unmarshal(responseBody, &v)
+	// The body was read into its own buffer, so the decoded strings can
+	// refer to it without the copy sonic.Unmarshal would make.
+	return sonic.UnmarshalString(
+		conv.BytesToString(responseBody),
+		v,
+	)
 }
 
 // UnmarshalResponse2Node reads the response body into an editable AST node.
