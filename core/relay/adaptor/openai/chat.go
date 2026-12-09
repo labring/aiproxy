@@ -13,6 +13,7 @@ import (
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
@@ -480,12 +481,44 @@ func ConvertCompletionsRequest(
 	}, nil
 }
 
+// ChatNodePatch patches the node of a chat request while it is converted.
+type ChatNodePatch interface {
+	PatchChatNode(node *ast.Node) error
+}
+
+// ChatNodePatchFunc turns a plain patch into a ChatNodePatch. A plain patch
+// never names the requests it applies to, so a conversion with one always
+// parses the request.
+type ChatNodePatchFunc func(node *ast.Node) error
+
+func (f ChatNodePatchFunc) PatchChatNode(node *ast.Node) error {
+	return f(node)
+}
+
+// ChatNodePatchApplies is implemented by a patch that knows whether it
+// applies to the raw body of a request. A conversion whose patches all name
+// the request as out of scope, whose model needs no mapping, whose stream
+// options need no patching, and that carries no tools, passes through as
+// the body it came in.
+type ChatNodePatchApplies interface {
+	PatchAppliesToRequest(body []byte) bool
+}
+
 func ConvertChatCompletionsRequest(
 	meta *meta.Meta,
 	req *http.Request,
 	doNotPatchStreamOptionsIncludeUsage bool,
-	callback ...func(node *ast.Node) error,
+	callback ...ChatNodePatch,
 ) (adaptor.ConvertResult, error) {
+	if result, ok := passThroughChatRequest(
+		meta,
+		req,
+		doNotPatchStreamOptionsIncludeUsage,
+		callback,
+	); ok {
+		return result, nil
+	}
+
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
@@ -502,7 +535,7 @@ func ConvertChatCompletionsRequest(
 			continue
 		}
 
-		if err := callback(&node); err != nil {
+		if err := callback.PatchChatNode(&node); err != nil {
 			return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, err.Error())
 		}
 	}
@@ -530,6 +563,85 @@ func ConvertChatCompletionsRequest(
 		},
 		Body: bytes.NewReader(jsonData),
 	}, nil
+}
+
+// passThroughChatRequest reports a conversion that wouldn't change the
+// request: its body passes through as it is, and nothing is parsed. The
+// members are looked up on the raw body, which the distributor validated
+// before the relay reached the conversion.
+func passThroughChatRequest(
+	meta *meta.Meta,
+	req *http.Request,
+	doNotPatchStreamOptionsIncludeUsage bool,
+	callback []ChatNodePatch,
+) (adaptor.ConvertResult, bool) {
+	body, err := common.GetRequestBodyReusable(req)
+	if err != nil {
+		return adaptor.ConvertResult{}, false
+	}
+
+	for _, patch := range callback {
+		if patch == nil {
+			continue
+		}
+
+		applies, ok := patch.(ChatNodePatchApplies)
+		if !ok || applies.PatchAppliesToRequest(body) {
+			return adaptor.ConvertResult{}, false
+		}
+	}
+
+	searcher := ast.NewSearcher(conv.BytesToString(body))
+	searcher.ValidateJSON = false
+
+	modelNode, err := searcher.GetByPath("model")
+	if err != nil {
+		return adaptor.ConvertResult{}, false
+	}
+
+	model, err := modelNode.String()
+	if err != nil || model != meta.ActualModel {
+		return adaptor.ConvertResult{}, false
+	}
+
+	// The cleaning of tool parameters only reaches members under tools.
+	if toolsNode, err := searcher.GetByPath("tools"); err == nil &&
+		toolsNode.TypeSafe() != ast.V_NULL {
+		return adaptor.ConvertResult{}, false
+	}
+
+	if !doNotPatchStreamOptionsIncludeUsage {
+		streamNode, err := searcher.GetByPath("stream")
+		if err == nil {
+			stream, err := streamNode.Bool()
+			if err != nil {
+				return adaptor.ConvertResult{}, false
+			}
+
+			if stream {
+				// A stream gets its stream_options.include_usage from the
+				// patch, so only a request that already carries it passes
+				// through.
+				includeUsageNode, err := searcher.GetByPath("stream_options", "include_usage")
+				if err != nil {
+					return adaptor.ConvertResult{}, false
+				}
+
+				includeUsage, err := includeUsageNode.Bool()
+				if err != nil || !includeUsage {
+					return adaptor.ConvertResult{}, false
+				}
+			}
+		}
+	}
+
+	return adaptor.ConvertResult{
+		Header: http.Header{
+			"Content-Type":   {"application/json"},
+			"Content-Length": {strconv.Itoa(len(body))},
+		},
+		Body: bytes.NewReader(body),
+	}, true
 }
 
 func patchStreamOptions(node *ast.Node) error {

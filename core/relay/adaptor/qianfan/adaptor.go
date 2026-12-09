@@ -154,9 +154,9 @@ func (a *Adaptor) ConvertRequest(
 			meta,
 			req,
 			false,
-			func(node *ast.Node) error {
+			openai.ChatNodePatchFunc(func(node *ast.Node) error {
 				return patchReasoningFromNode(meta, node)
-			},
+			}),
 		)
 	case mode.Completions:
 		return openai.ConvertCompletionsRequest(meta, req, func(node *ast.Node) error {

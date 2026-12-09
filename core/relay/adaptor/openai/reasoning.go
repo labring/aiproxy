@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic/ast"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/labring/aiproxy/core/relay/utils"
@@ -141,7 +142,33 @@ func applyReasoningToResponsesRequestForModel(
 	}
 }
 
-func PatchOpenAIReasoningEffort(m *meta.Meta) func(node *ast.Node) error {
+// ReasoningEffortPatch rewrites the effort of a request to the canonical
+// name of the model. It knows whether a request carries an effort at all,
+// read from the raw body: a conversion with the patch passes a request
+// without one through as it is.
+type ReasoningEffortPatch func(node *ast.Node) error
+
+func (p ReasoningEffortPatch) PatchChatNode(node *ast.Node) error {
+	return p(node)
+}
+
+func (p ReasoningEffortPatch) PatchAppliesToRequest(body []byte) bool {
+	effortNode, err := ast.NewSearcher(
+		conv.BytesToString(body),
+	).GetByPath("reasoning_effort")
+	if err != nil {
+		return false
+	}
+
+	effortString, err := effortNode.String()
+	if err != nil {
+		return false
+	}
+
+	return relaymodel.NormalizeReasoningEffort(effortString) != ""
+}
+
+func PatchOpenAIReasoningEffort(m *meta.Meta) ReasoningEffortPatch {
 	return func(node *ast.Node) error {
 		if node == nil {
 			return nil

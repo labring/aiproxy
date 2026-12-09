@@ -116,7 +116,7 @@ func (a *Adaptor) ConvertRequest(
 			meta,
 			req,
 			false,
-			patchReasoningFromNode,
+			openai.ChatNodePatchFunc(patchReasoningFromNode),
 		)
 	case mode.Gemini:
 		return openai.ConvertGeminiRequest(meta, req, patchReasoningRequest)
