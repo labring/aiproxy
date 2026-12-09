@@ -12,6 +12,7 @@ import (
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
@@ -22,48 +23,30 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// metaOpenAIResponsesImageGeneration marks a request whose tools include the
-// image generation tool: the events of its stream carry whole images as
-// base64, so its scanner gets the buffers of a multimodal stream. The flag
-// is stored by the conversion of the request.
+// metaOpenAIResponsesImageGeneration marks a request that may stream the
+// images of the image generation tool of the Responses API: its events carry
+// whole images as base64, so its scanner gets the buffers of a multimodal
+// stream. The flag is stored by the conversion of the request.
 const metaOpenAIResponsesImageGeneration = "openai_responses_image_generation"
 
 // responsesImageGenerationTool is the type of the image generation tool of
 // the Responses API.
 const responsesImageGenerationTool = "image_generation"
 
-// storeImageGenerationFlag stores metaOpenAIResponsesImageGeneration when
-// the tools of a request include the image generation tool.
-func storeImageGenerationFlag(m *meta.Meta, node *ast.Node) {
-	tools := node.Get("tools")
-	if !tools.Exists() || tools.TypeSafe() != ast.V_ARRAY {
+// storeImageGenerationFlag stores metaOpenAIResponsesImageGeneration when a
+// request mentions the image generation tool. The body is scanned as bytes:
+// the tool carries its type as a string, so a miss names the type, and a
+// hit on a name that merely mentions the tool only widens the buffers of
+// the scanner. Parsing the tools of the request would load the nodes of
+// every tool, whose schemas can be large.
+func storeImageGenerationFlag(m *meta.Meta, req *http.Request) {
+	body, err := common.GetRequestBodyReusable(req)
+	if err != nil {
 		return
 	}
 
-	// The length of a lazy array is the number of the children it has
-	// parsed so far, so the tools are visited by index until the array
-	// runs out of them.
-	for i := 0; ; i++ {
-		tool := tools.Index(i)
-		if tool == nil || !tool.Exists() {
-			break
-		}
-
-		if tool.TypeSafe() != ast.V_OBJECT {
-			continue
-		}
-
-		toolType := tool.Get("type")
-		if !toolType.Exists() || toolType.TypeSafe() != ast.V_STRING {
-			continue
-		}
-
-		typeName, typeErr := toolType.String()
-		if typeErr == nil && typeName == responsesImageGenerationTool {
-			m.Set(metaOpenAIResponsesImageGeneration, true)
-
-			return
-		}
+	if bytes.Contains(body, conv.StringToBytes(responsesImageGenerationTool)) {
+		m.Set(metaOpenAIResponsesImageGeneration, true)
 	}
 }
 
@@ -73,12 +56,12 @@ func ConvertResponseRequest(
 	req *http.Request,
 	callback ...func(node *ast.Node) error,
 ) (adaptor.ConvertResult, error) {
+	storeImageGenerationFlag(meta, req)
+
 	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
-
-	storeImageGenerationFlag(meta, &node)
 
 	for _, callback := range callback {
 		if callback == nil {

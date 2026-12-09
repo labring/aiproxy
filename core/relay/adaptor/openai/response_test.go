@@ -1383,8 +1383,10 @@ func TestVideosGetHandlerRewritesModelToOriginModel(t *testing.T) {
 	assert.NotContains(t, recorder.Body.String(), "mapped-sora-2")
 }
 
-// A request whose tools include the image generation tool marks its meta:
-// the events of its stream carry whole images as base64.
+// A request that mentions the image generation tool marks its meta: the
+// events of its stream carry whole images as base64. A name that merely
+// mentions the tool is a hit on purpose: it only widens the buffers of the
+// scanner.
 func TestConvertResponseRequestStoresImageGenerationFlag(t *testing.T) {
 	t.Parallel()
 	gin.SetMode(gin.TestMode)
@@ -1408,6 +1410,11 @@ func TestConvertResponseRequestStoresImageGenerationFlag(t *testing.T) {
 			name: "no tools",
 			body: `{"model":"gpt-5","input":"hi"}`,
 			flag: false,
+		},
+		{
+			name: "a name that mentions the tool",
+			body: `{"model":"gpt-5","input":"hi","tools":[{"type":"function","name":"search_image_generation_docs","parameters":{}}]}`,
+			flag: true,
 		},
 	}
 
