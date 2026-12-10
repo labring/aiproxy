@@ -514,3 +514,46 @@ func TestConvertEmbeddingRequest_DimensionsOmittedWhenAbsent(t *testing.T) {
 	_, sent := got["dimensions"]
 	assert.False(t, sent, "dimensions must stay absent, got %v", got)
 }
+
+func TestConvertRequest_ToolResultName(t *testing.T) {
+	meta := meta.NewMeta(
+		&model.Channel{Type: model.ChannelTypeOllama},
+		0,
+		"llama3.2",
+		model.ModelConfig{},
+	)
+	body := `{"messages":[
+		{"role":"user","content":"Weather and time in Paris?"},
+		{"role":"assistant","tool_calls":[
+			{"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{}"}},
+			{"id":"call_2","type":"function","function":{"name":"get_time","arguments":"{}"}}
+		]},
+		{"role":"tool","tool_call_id":"call_2","content":"12:00"},
+		{"role":"tool","tool_call_id":"call_1","content":"sunny"},
+		{"role":"tool","tool_call_id":"call_9","name":"get_date","content":"today"}
+	]}`
+	req := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/api/chat",
+		strings.NewReader(body),
+	)
+
+	result, err := ollama.ConvertRequest(meta, req)
+	require.NoError(t, err)
+
+	data, err := io.ReadAll(result.Body)
+	require.NoError(t, err)
+
+	var converted struct {
+		Messages []struct {
+			ToolName string `json:"tool_name"`
+		} `json:"messages"`
+	}
+
+	require.NoError(t, json.Unmarshal(data, &converted))
+	require.Len(t, converted.Messages, 5)
+	assert.Equal(t, "get_time", converted.Messages[2].ToolName)
+	assert.Equal(t, "get_weather", converted.Messages[3].ToolName)
+	assert.Equal(t, "get_date", converted.Messages[4].ToolName)
+}
