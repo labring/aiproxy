@@ -13,7 +13,7 @@ require (
 	github.com/go-shiori/go-readability v0.0.0-20251205110129-5db1dc9836f0
 	github.com/labring/aiproxy/core v0.0.0-20261204075846-c6bfbb888ad8
 	github.com/labring/aiproxy/openapi-mcp v0.0.0-20261204074725-183dd608401a
-	github.com/mark3labs/mcp-go v1.7.0
+	github.com/mark3labs/mcp-go v1.8.0
 	github.com/stretchr/testify v1.12.1
 	github.com/temoto/robotstxt v1.1.2
 	golang.org/x/text v0.44.0
