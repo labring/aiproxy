@@ -610,3 +610,59 @@ func TestPrepareAndDoRequestClosesConvertedRequestBodyWhenGetRequestURLFails(t *
 	require.Contains(t, err.Error(), "get request url failed: bad url")
 	require.Equal(t, 1, closeCounter.closed)
 }
+
+// A detail that views its capture buffer must survive later requests: the
+// advisory reports pooled buffers overwriting the views that outlive them.
+func TestHandleBodyDetailStaysValidAcrossRequests(t *testing.T) {
+	capture := func(responseBody string) *BodyDetail {
+		c, relayMeta := newTestRelayContext()
+
+		return Handle(
+			testAdaptor{
+				convertRequest: func(
+					_ *meta.Meta,
+					_ adaptor.Store,
+					_ *http.Request,
+				) (adaptor.ConvertResult, error) {
+					return adaptor.ConvertResult{Body: http.NoBody}, nil
+				},
+				doRequest: func(
+					_ *meta.Meta,
+					_ adaptor.Store,
+					_ *gin.Context,
+					_ *http.Request,
+				) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader("upstream")),
+						Header:     make(http.Header),
+					}, nil
+				},
+				doResponse: func(
+					_ *meta.Meta,
+					_ adaptor.Store,
+					c *gin.Context,
+					_ *http.Response,
+				) (adaptor.DoResponseResult, adaptor.Error) {
+					_, _ = c.Writer.WriteString(responseBody)
+					return adaptor.DoResponseResult{}, nil
+				},
+			},
+			c,
+			relayMeta,
+			nil,
+			BodyDetailOption{
+				IncludeResponseBody: true,
+				MaxResponseBodySize: 0,
+			},
+		).BodyDetail
+	}
+
+	first := capture(`{"answer":"first"}`)
+	second := capture(`{"answer":"second which is longer entirely"}`)
+
+	require.NotNil(t, first)
+	require.NotNil(t, second)
+	assert.Equal(t, `{"answer":"first"}`, first.ResponseBody)
+	assert.Equal(t, `{"answer":"second which is longer entirely"}`, second.ResponseBody)
+}
