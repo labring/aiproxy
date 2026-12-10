@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -52,36 +50,6 @@ func (rw *responseWriter) Write(b []byte) (int, error) {
 
 func (rw *responseWriter) WriteString(s string) (int, error) {
 	return rw.Write(conv.StringToBytes(s))
-}
-
-var bufferPool = sync.Pool{
-	New: func() any {
-		return new(bytes.Buffer)
-	},
-}
-
-// getBuffer returns a buffer that holds size bytes without growing.
-func getBuffer(size int) *bytes.Buffer {
-	v, ok := bufferPool.Get().(*bytes.Buffer)
-	if !ok {
-		panic(fmt.Sprintf("buffer type error: %T, %v", v, v))
-	}
-
-	if v.Cap() < size {
-		return bytes.NewBuffer(make([]byte, 0, size))
-	}
-
-	return v
-}
-
-func putBuffer(buf *bytes.Buffer) {
-	buf.Reset()
-
-	if buf.Cap() > maxBufferSize {
-		return
-	}
-
-	bufferPool.Put(buf)
 }
 
 type BodyDetail struct {
@@ -343,8 +311,9 @@ func handleResponse(
 	bodyLimit = responseBodyCaptureLimit(opt)
 
 	if bodyLimit > 0 {
-		buf = getBuffer(bodyLimit)
-		defer putBuffer(buf)
+		// A fresh buffer per request: its storage is never reused, so the
+		// detail strings that view it stay valid after the request ends.
+		buf = new(bytes.Buffer)
 	}
 
 	rawWriter := c.Writer
@@ -407,7 +376,7 @@ func bodyDetailFromBytes(body []byte, maxSize int64) string {
 		return ""
 	}
 
-	return limitBodyDetailString(string(limitBodyDetailBytes(body, maxSize)))
+	return limitBodyDetailString(conv.BytesToString(limitBodyDetailBytes(body, maxSize)))
 }
 
 func responseBodyDetail(body []byte, maxSize int64) string {

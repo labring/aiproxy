@@ -889,7 +889,9 @@ func chunkID(node *ast.Node) string {
 		return ""
 	}
 
-	return id
+	// The node views the scanner buffer, which the next Scan overwrites
+	// before the ID is logged: the string must own its bytes.
+	return strings.Clone(id)
 }
 
 func GetUsageOrChoicesResponseFromNode(
