@@ -88,7 +88,12 @@ func TestConvertRequestNormalizesChatParams(t *testing.T) {
 			rawBody, err := json.Marshal(tc.body)
 			require.NoError(t, err)
 
-			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(rawBody))
+			req := httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/chat/completions",
+				bytes.NewReader(rawBody),
+			)
 			req.Header.Set("Content-Type", "application/json")
 
 			m := &meta.Meta{
