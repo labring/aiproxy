@@ -33,10 +33,20 @@ func (a *Adaptor) ConvertRequest(
 ) (adaptor.ConvertResult, error) {
 	switch meta.Mode {
 	case mode.ChatCompletions:
+		useResponses, err := openai.ShouldUseResponsesAPI(meta)
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		if useResponses {
+			return openai.ConvertChatCompletionToResponsesRequest(meta, req)
+		}
+
 		return openai.ConvertChatCompletionsRequest(
 			meta,
 			req,
 			false,
+			openai.PatchOpenAIReasoningEffort(meta),
 			normalizeChatRequestNode,
 		)
 	default:
