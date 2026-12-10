@@ -356,8 +356,20 @@ type GeminiStreamState struct {
 }
 
 type ToolCallState struct {
+	ID        string
 	Name      string
 	Arguments string
+
+	// previous holds the earlier calls which were sent with the same index
+	previous []*ToolCallState
+}
+
+// startsNewToolCall reports whether a delta opens another call on an index
+// that is already in use. Some OpenAI-compatible servers send every parallel
+// call with the same index, so only the id tells them apart.
+func startsNewToolCall(currentID string, delta relaymodel.ToolCall) bool {
+	return currentID != "" && delta.ID != "" && delta.ID != currentID &&
+		delta.Function.Name != ""
 }
 
 func NewGeminiStreamState() *GeminiStreamState {
@@ -421,6 +433,13 @@ func (s *GeminiStreamState) ConvertOpenAIStreamToGemini(
 			if !ok {
 				state = &ToolCallState{}
 				s.ToolCallBuffer[key] = state
+			} else if startsNewToolCall(state.ID, toolCall) {
+				state = &ToolCallState{previous: append(state.previous, state)}
+				s.ToolCallBuffer[key] = state
+			}
+
+			if toolCall.ID != "" {
+				state.ID = toolCall.ID
 			}
 
 			if toolCall.Function.Name != "" {
@@ -479,19 +498,22 @@ func (s *GeminiStreamState) ConvertOpenAIStreamToGemini(
 			})
 
 			for _, item := range items {
-				var args map[string]any
+				for _, call := range append(item.State.previous, item.State) {
+					var args map[string]any
 
-				_ = utils.UnmarshalToolArguments(item.State.Arguments, &args)
+					_ = utils.UnmarshalToolArguments(call.Arguments, &args)
 
-				candidate.Content.Parts = append(
-					candidate.Content.Parts,
-					&relaymodel.GeminiPart{
-						FunctionCall: &relaymodel.GeminiFunctionCall{
-							Name: item.State.Name,
-							Args: args,
+					candidate.Content.Parts = append(
+						candidate.Content.Parts,
+						&relaymodel.GeminiPart{
+							FunctionCall: &relaymodel.GeminiFunctionCall{
+								Name: call.Name,
+								Args: args,
+							},
 						},
-					},
-				)
+					)
+				}
+
 				hasContent = true
 				// Remove from buffer
 				delete(s.ToolCallBuffer, item.Key)
