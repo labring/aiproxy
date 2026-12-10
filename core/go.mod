@@ -24,7 +24,7 @@ require (
 	github.com/labring/aiproxy/mcp-servers v0.0.0-20261204075846-c6bfbb888ad8
 	github.com/labring/aiproxy/openapi-mcp v0.0.0-20261204074725-183dd608401a
 	github.com/larksuite/oapi-sdk-go/v3 v3.14.0
-	github.com/mark3labs/mcp-go v1.7.0
+	github.com/mark3labs/mcp-go v1.8.0
 	github.com/maruel/natural v1.3.0
 	github.com/mattn/go-isatty v0.0.24
 	github.com/patrickmn/go-cache v2.1.0+incompatible
