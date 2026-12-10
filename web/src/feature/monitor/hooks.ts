@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { dashboardApi } from '@/api/dashboard'
 import { DashboardFilters, DashboardV2Response, TimeSeriesPoint, ModelSummary, ChartDataPoint, SummaryDataSet } from '@/types/dashboard'
+import { DEFAULT_TIMEZONE, unixMsToZonedDate, zonedBoundaryToUnix } from '@/utils/timezone'
 
 export interface DashboardAggregates {
     request_count: number
@@ -107,32 +108,35 @@ function withSummaryDefaults(summary?: ModelSummary): ModelSummary {
     }
 }
 
-function alignTimestamp(timestamp: number, timespan: string): number {
-    const d = new Date(timestamp * 1000)
-    if (timespan === 'month') {
-        d.setDate(1)
-        d.setHours(0, 0, 0, 0)
-    } else if (timespan === 'day') {
-        d.setHours(0, 0, 0, 0)
-    } else if (timespan === 'hour') {
-        d.setMinutes(0, 0, 0)
-    } else if (timespan === 'minute') {
-        d.setSeconds(0, 0)
+// The backend groups days and months at midnight in the selected time zone,
+// while hour and minute buckets are whole epoch hours and minutes.
+function periodStarts(start: number, end: number, timespan: string, timeZone: string): number[] {
+    const starts: number[] = []
+
+    if (timespan === 'day' || timespan === 'month') {
+        // Step through calendar dates, since a day is not always 86400 seconds.
+        const date = unixMsToZonedDate(start * 1000, timeZone)
+        if (timespan === 'month') date.setDate(1)
+
+        for (let t = zonedBoundaryToUnix(date, timeZone); t <= end; t = zonedBoundaryToUnix(date, timeZone)) {
+            starts.push(t)
+            if (timespan === 'month') {
+                date.setMonth(date.getMonth() + 1)
+            } else {
+                date.setDate(date.getDate() + 1)
+            }
+        }
+        return starts
     }
-    return Math.floor(d.getTime() / 1000)
+
+    const step = timespan === 'minute' ? 60 : 3600
+    for (let t = Math.ceil(start / step) * step; t <= end; t += step) {
+        starts.push(t)
+    }
+    return starts
 }
 
-function nextPeriod(timestamp: number, timespan: string): number {
-    if (timespan === 'month') {
-        const d = new Date(timestamp * 1000)
-        d.setMonth(d.getMonth() + 1)
-        return Math.floor(d.getTime() / 1000)
-    }
-    const stepSeconds = timespan === 'day' ? 86400 : timespan === 'minute' ? 60 : 3600
-    return timestamp + stepSeconds
-}
-
-function fillMissingPeriods(
+export function fillMissingPeriods(
     timeSeries: TimeSeriesPoint[],
     filters?: DashboardFilters,
 ): TimeSeriesPoint[] {
@@ -141,8 +145,8 @@ function fillMissingPeriods(
     }
 
     const timespan = filters.timespan || 'hour'
+    const timeZone = filters.timezone || DEFAULT_TIMEZONE
 
-    const start = alignTimestamp(filters.start_timestamp, timespan)
     const now = Math.floor(Date.now() / 1000)
     const end = Math.min(filters.end_timestamp, now)
 
@@ -151,12 +155,8 @@ function fillMissingPeriods(
         existingMap.set(ts?.timestamp || 0, { timestamp: ts?.timestamp || 0, summary: ts?.summary || [] })
     }
 
-    const result: TimeSeriesPoint[] = []
-    for (let t = start; t <= end; t = nextPeriod(t, timespan)) {
-        result.push(existingMap.get(t) || { timestamp: t, summary: [] })
-    }
-
-    return result
+    return periodStarts(filters.start_timestamp, end, timespan, timeZone)
+        .map((t) => existingMap.get(t) || { timestamp: t, summary: [] })
 }
 
 function toChartData(timeSeries: TimeSeriesPoint[], timespan?: string, hasModelFilter?: boolean): ChartDataPoint[] {
