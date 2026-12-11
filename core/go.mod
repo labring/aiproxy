@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	cloud.google.com/go/iam v1.15.1
 	github.com/aws/aws-sdk-go-v2 v1.49.0
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.7
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.8
 	github.com/aws/aws-sdk-go-v2/service/bedrockruntime v1.64.3
 	github.com/aws/smithy-go v1.28.13
 	github.com/bytedance/sonic v1.16.0
