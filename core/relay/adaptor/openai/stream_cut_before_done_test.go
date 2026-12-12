@@ -20,7 +20,7 @@ const (
 	streamStopChunk = `data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"content":"Hel"},"finish_reason":"stop"}]}`
 )
 
-func runOpenAIChatStream(t *testing.T, body string) *httptest.ResponseRecorder {
+func runOpenAIChatStream(t *testing.T, model, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
@@ -42,8 +42,8 @@ func runOpenAIChatStream(t *testing.T, body string) *httptest.ResponseRecorder {
 	_, err := openai.StreamHandler(
 		&meta.Meta{
 			Mode:        mode.ChatCompletions,
-			OriginModel: "gpt-4o",
-			ActualModel: "gpt-4o",
+			OriginModel: model,
+			ActualModel: model,
 		},
 		c,
 		resp,
@@ -55,7 +55,7 @@ func runOpenAIChatStream(t *testing.T, body string) *httptest.ResponseRecorder {
 }
 
 func TestStreamHandlerCutBeforeDoneWithoutFinishReason(t *testing.T) {
-	w := runOpenAIChatStream(t, streamCutChunk+"\n\n")
+	w := runOpenAIChatStream(t, "gpt-4o", streamCutChunk+"\n\n")
 
 	out := w.Body.String()
 	assert.Contains(t, out, "Hel")
@@ -64,7 +64,7 @@ func TestStreamHandlerCutBeforeDoneWithoutFinishReason(t *testing.T) {
 }
 
 func TestStreamHandlerFinishReasonWithoutDone(t *testing.T) {
-	w := runOpenAIChatStream(t, streamStopChunk+"\n\n")
+	w := runOpenAIChatStream(t, "gpt-4o", streamStopChunk+"\n\n")
 
 	out := w.Body.String()
 	assert.Contains(t, out, "Hel")
@@ -73,10 +73,25 @@ func TestStreamHandlerFinishReasonWithoutDone(t *testing.T) {
 }
 
 func TestStreamHandlerDoneWithoutFinishReason(t *testing.T) {
-	w := runOpenAIChatStream(t, streamCutChunk+"\n\ndata: [DONE]\n\n")
+	w := runOpenAIChatStream(t, "gpt-4o", streamCutChunk+"\n\ndata: [DONE]\n\n")
 
 	out := w.Body.String()
 	assert.Contains(t, out, "Hel")
+	assert.Contains(t, out, "data: [DONE]")
+	assert.NotContains(t, out, "before [DONE]")
+}
+
+func TestStreamHandlerUsageFinishReasonWithoutDone(t *testing.T) {
+	// include_usage puts finish_reason and usage on the same chunk, then some
+	// servers close without [DONE]. That chunk must still complete the stream.
+	w := runOpenAIChatStream(
+		t,
+		"deepseek-chat",
+		streamContentChunk+"\n\n"+streamUsageChunk+"\n\n",
+	)
+
+	out := w.Body.String()
+	assert.Contains(t, out, streamUsageChunk)
 	assert.Contains(t, out, "data: [DONE]")
 	assert.NotContains(t, out, "before [DONE]")
 }
