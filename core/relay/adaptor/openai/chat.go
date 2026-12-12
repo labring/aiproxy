@@ -699,6 +699,8 @@ func StreamHandler(
 		upstreamID string
 		writed     bool
 		failed     bool
+		sawDone    bool
+		sawFinish  bool
 	)
 
 	for scanner.Scan() {
@@ -709,6 +711,8 @@ func StreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
+			sawDone = true
+
 			break
 		}
 
@@ -780,6 +784,10 @@ func StreamHandler(
 				continue
 			}
 
+			if choice.FinishReason != "" {
+				sawFinish = true
+			}
+
 			if usage.TotalTokens == 0 {
 				if choice.Text != "" {
 					responseText.WriteString(choice.Text)
@@ -823,6 +831,17 @@ func StreamHandler(
 	// ending the stream as a success.
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
+
+		_ = render.OpenaiObjectData(c, streamReadError(meta, err))
+		failed = true
+	}
+
+	// A clean EOF is not a completed reply. OpenAI-compatible servers signal
+	// the end with [DONE], or with a finish_reason when they omit it. Without
+	// either, emitting [DONE] would present a cut stream as done.
+	if !failed && !sawDone && !sawFinish {
+		err := errors.New("stream ended before [DONE] without finish_reason")
+		log.Error(err.Error())
 
 		_ = render.OpenaiObjectData(c, streamReadError(meta, err))
 		failed = true
