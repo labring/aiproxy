@@ -1,0 +1,97 @@
+package openai_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/labring/aiproxy/core/relay/adaptor/openai"
+	"github.com/labring/aiproxy/core/relay/meta"
+	"github.com/labring/aiproxy/core/relay/mode"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	streamCutChunk  = `data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"content":"Hel"},"finish_reason":null}]}`
+	streamStopChunk = `data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"content":"Hel"},"finish_reason":"stop"}]}`
+)
+
+func runOpenAIChatStream(t *testing.T, model, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/chat/completions",
+		nil,
+	)
+
+	_, err := openai.StreamHandler(
+		&meta.Meta{
+			Mode:        mode.ChatCompletions,
+			OriginModel: model,
+			ActualModel: model,
+		},
+		c,
+		resp,
+		nil,
+	)
+	require.Nil(t, err)
+
+	return w
+}
+
+func TestStreamHandlerCutBeforeDoneWithoutFinishReason(t *testing.T) {
+	w := runOpenAIChatStream(t, "gpt-4o", streamCutChunk+"\n\n")
+
+	out := w.Body.String()
+	assert.Contains(t, out, "Hel")
+	assert.Contains(t, out, "before [DONE]")
+	assert.NotContains(t, out, "data: [DONE]")
+}
+
+func TestStreamHandlerFinishReasonWithoutDone(t *testing.T) {
+	w := runOpenAIChatStream(t, "gpt-4o", streamStopChunk+"\n\n")
+
+	out := w.Body.String()
+	assert.Contains(t, out, "Hel")
+	assert.Contains(t, out, "data: [DONE]")
+	assert.NotContains(t, out, "before [DONE]")
+}
+
+func TestStreamHandlerDoneWithoutFinishReason(t *testing.T) {
+	w := runOpenAIChatStream(t, "gpt-4o", streamCutChunk+"\n\ndata: [DONE]\n\n")
+
+	out := w.Body.String()
+	assert.Contains(t, out, "Hel")
+	assert.Contains(t, out, "data: [DONE]")
+	assert.NotContains(t, out, "before [DONE]")
+}
+
+func TestStreamHandlerUsageFinishReasonWithoutDone(t *testing.T) {
+	// include_usage puts finish_reason and usage on the same chunk, then some
+	// servers close without [DONE]. That chunk must still complete the stream.
+	w := runOpenAIChatStream(
+		t,
+		"deepseek-chat",
+		streamContentChunk+"\n\n"+streamUsageChunk+"\n\n",
+	)
+
+	out := w.Body.String()
+	assert.Contains(t, out, streamUsageChunk)
+	assert.Contains(t, out, "data: [DONE]")
+	assert.NotContains(t, out, "before [DONE]")
+}

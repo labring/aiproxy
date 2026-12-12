@@ -670,6 +670,51 @@ func GetUsageOrChatChoicesResponseFromNode(
 	return nil, choices, nil
 }
 
+// chatStreamChoices is what the stream loop reads. A chunk that carries usage
+// is parsed without its choices, so a finish_reason on that same chunk never
+// reaches the loop. Only those reasons are supplied here. Usage, text and
+// error parsing keep the values already decoded.
+func chatStreamChoices(
+	choices []*relaymodel.ChatCompletionsStreamResponseChoice,
+	usage *relaymodel.ChatUsage,
+	node *ast.Node,
+) []*relaymodel.ChatCompletionsStreamResponseChoice {
+	if usage == nil || len(choices) > 0 {
+		return choices
+	}
+
+	choicesNode := node.Get("choices")
+	if choicesNode == nil || !choicesNode.Exists() || choicesNode.TypeSafe() == ast.V_NULL {
+		return choices
+	}
+
+	raw, err := choicesNode.Raw()
+	if err != nil {
+		return choices
+	}
+
+	var parsed []*relaymodel.ChatCompletionsStreamResponseChoice
+	if sonic.UnmarshalString(raw, &parsed) != nil {
+		return choices
+	}
+
+	reasons := make([]*relaymodel.ChatCompletionsStreamResponseChoice, 0, len(parsed))
+
+	for _, choice := range parsed {
+		// "error" is a failed stream, not a completed one. Leaving it out keeps
+		// a usage chunk that failed from being closed with [DONE].
+		if choice == nil || choice.FinishReason == "" || choice.FinishReason == "error" {
+			continue
+		}
+
+		reasons = append(reasons, &relaymodel.ChatCompletionsStreamResponseChoice{
+			FinishReason: choice.FinishReason,
+		})
+	}
+
+	return reasons
+}
+
 // PreHandler may rewrite a response node before it is sent to the client. It
 // reports whether the response has to be re-serialized, and must do so
 // whenever it changed the node. When it reports false and the upstream already
@@ -699,6 +744,8 @@ func StreamHandler(
 		upstreamID string
 		writed     bool
 		failed     bool
+		sawDone    bool
+		sawFinish  bool
 	)
 
 	for scanner.Scan() {
@@ -709,6 +756,8 @@ func StreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
+			sawDone = true
+
 			break
 		}
 
@@ -775,9 +824,13 @@ func StreamHandler(
 			break
 		}
 
-		for _, choice := range ch {
+		for _, choice := range chatStreamChoices(ch, u, &node) {
 			if choice == nil {
 				continue
+			}
+
+			if choice.FinishReason != "" {
+				sawFinish = true
 			}
 
 			if usage.TotalTokens == 0 {
@@ -823,6 +876,17 @@ func StreamHandler(
 	// ending the stream as a success.
 	if err := scanner.Err(); err != nil {
 		log.Error("error reading stream: " + err.Error())
+
+		_ = render.OpenaiObjectData(c, streamReadError(meta, err))
+		failed = true
+	}
+
+	// A clean EOF is not a completed reply. OpenAI-compatible servers signal
+	// the end with [DONE], or with a finish_reason when they omit it. Without
+	// either, emitting [DONE] would present a cut stream as done.
+	if !failed && !sawDone && !sawFinish {
+		err := errors.New("stream ended before [DONE] without finish_reason")
+		log.Error(err.Error())
 
 		_ = render.OpenaiObjectData(c, streamReadError(meta, err))
 		failed = true
