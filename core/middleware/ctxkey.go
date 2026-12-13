@@ -15,6 +15,7 @@ const (
 	RequestMetadata             = "request_metadata"
 	PromptCacheKey              = "prompt_cache_key"
 	RequestServiceTier          = "request_service_tier"
+	XForwardedFor               = "x_forwarded_for"
 	GroupChannelMode            = "group_channel_mode"
 	RequestAt                   = "request_at"
 	RequestID                   = "request_id"

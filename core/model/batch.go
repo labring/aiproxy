@@ -560,6 +560,7 @@ func BatchRecordLogs(
 	content string,
 	mode int,
 	ip string,
+	xForwardedFor string,
 	retryTimes int,
 	requestDetail *RequestDetail,
 	downstreamResult bool,
@@ -594,16 +595,16 @@ func BatchRecordLogs(
 			if channelScope == ChannelScopeGroup {
 				err = RecordGroupChannelConsumeLog(
 					requestID, now, requestAt, retryAt, firstByteAt, group, code, channelID,
-					modelName, tokenID, tokenName, endpoint, content, mode, ip, retryTimes,
-					requestDetail, usage, usageContext, modelPrice, amount, user, metadata,
-					promptCacheKey, upstreamID, asyncUsageStatus,
+					modelName, tokenID, tokenName, endpoint, content, mode, ip, xForwardedFor,
+					retryTimes, requestDetail, usage, usageContext, modelPrice, amount, user,
+					metadata, promptCacheKey, upstreamID, asyncUsageStatus,
 				)
 			} else {
 				err = RecordConsumeLog(
 					requestID, now, requestAt, retryAt, firstByteAt, group, code, channelID,
-					modelName, tokenID, tokenName, endpoint, content, mode, ip, retryTimes,
-					requestDetail, usage, usageContext, modelPrice, amount, user, metadata,
-					promptCacheKey, upstreamID, asyncUsageStatus,
+					modelName, tokenID, tokenName, endpoint, content, mode, ip, xForwardedFor,
+					retryTimes, requestDetail, usage, usageContext, modelPrice, amount, user,
+					metadata, promptCacheKey, upstreamID, asyncUsageStatus,
 				)
 			}
 		}

@@ -813,6 +813,7 @@ func NewMetaByContext(c *gin.Context,
 		meta.WithPromptCacheKey(promptCacheKey),
 		meta.WithUser(user),
 		meta.WithRequestServiceTier(requestServiceTier),
+		meta.WithXForwardedFor(GetXForwardedFor(c)),
 	)
 
 	return meta.NewMeta(

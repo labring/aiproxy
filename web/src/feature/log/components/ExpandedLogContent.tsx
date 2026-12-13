@@ -183,6 +183,7 @@ export const ExpandedLogContent = ({ log, channelInfo, typeMetas }: ExpandedLogC
                         <div><span className="font-medium">{t('log.statusCode')}:</span> {log.code || '-'}</div>
                         <div><span className="font-medium">{t('log.user')}:</span> {log.user || '-'}</div>
                         <div><span className="font-medium">{t('log.ip')}:</span> {log.ip || '-'}</div>
+                        {log.x_forwarded_for && <div><span className="font-medium">{t('log.xForwardedFor')}:</span> <span className="break-words">{log.x_forwarded_for}</span></div>}
                         <div><span className="font-medium">{t('log.endpoint')}:</span> {log.endpoint || '-'}</div>
                         {log.content && <div><span className="font-medium">{t('log.content')}:</span> {log.content}</div>}
                     </div>

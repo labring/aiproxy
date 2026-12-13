@@ -28,6 +28,7 @@ type GroupChannelLog struct {
 	Code             int                        `gorm:"index"                                                          json:"code,omitempty"`
 	Mode             int                        `                                                                      json:"mode,omitempty"`
 	IP               EmptyNullString            `gorm:"size:45;index:,where:ip is not null"                            json:"ip,omitempty"`
+	XForwardedFor    EmptyNullString            `gorm:"type:varchar(1024)"                                             json:"x_forwarded_for,omitempty"`
 	RetryTimes       ZeroNullInt64              `                                                                      json:"retry_times,omitempty"`
 	Price            Price                      `gorm:"embedded"                                                       json:"price,omitempty"`
 	Usage            Usage                      `gorm:"embedded"                                                       json:"usage,omitempty"`
@@ -202,6 +203,7 @@ func RecordGroupChannelConsumeLog(
 	content string,
 	mode int,
 	ip string,
+	xForwardedFor string,
 	retryTimes int,
 	requestDetail *RequestDetail,
 	usage Usage,
@@ -231,6 +233,10 @@ func RecordGroupChannelConsumeLog(
 		upstreamID = upstreamID[:maxUpstreamIDLength]
 	}
 
+	if len(xForwardedFor) > MaxXForwardedForLength {
+		xForwardedFor = common.TruncateByRune(xForwardedFor, MaxXForwardedForLength)
+	}
+
 	log := &GroupChannelLog{
 		RequestID:        EmptyNullString(requestID),
 		RequestAt:        requestAt,
@@ -244,6 +250,7 @@ func RecordGroupChannelConsumeLog(
 		Model:            modelName,
 		Mode:             mode,
 		IP:               EmptyNullString(ip),
+		XForwardedFor:    EmptyNullString(xForwardedFor),
 		GroupChannelID:   groupChannelID,
 		Endpoint:         EmptyNullString(endpoint),
 		Content:          EmptyNullString(content),

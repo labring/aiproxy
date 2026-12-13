@@ -824,6 +824,7 @@
     "group": "组别",
     "user": "用户",
     "ip": "IP",
+    "xForwardedFor": "X-Forwarded-For",
     "endpoint": "端点",
     "mode": "模式",
     "serviceTier": "服务层级",

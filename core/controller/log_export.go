@@ -281,6 +281,7 @@ func groupChannelLogToLogForExport(logItem *model.GroupChannelLog) *model.Log {
 		Code:             logItem.Code,
 		Mode:             logItem.Mode,
 		IP:               logItem.IP,
+		XForwardedFor:    logItem.XForwardedFor,
 		RetryTimes:       logItem.RetryTimes,
 		Price:            logItem.Price,
 		Usage:            logItem.Usage,

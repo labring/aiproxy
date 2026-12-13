@@ -836,6 +836,7 @@
     "group": "Group",
     "user": "User",
     "ip": "IP",
+    "xForwardedFor": "X-Forwarded-For",
     "endpoint": "Endpoint",
     "mode": "Mode",
     "serviceTier": "Service Tier",
