@@ -292,7 +292,6 @@ func HTMLTable2Md(content string) string {
 
 		var tableData [][]string
 
-		maxColumns := 0
 		for rowIndex, row := range rows {
 			for len(tableData) <= rowIndex {
 				tableData = append(tableData, []string{})
@@ -301,11 +300,13 @@ func HTMLTable2Md(content string) string {
 			colIndex := 0
 
 			cells := cellRegex.FindAllString(row, -1)
-			if len(cells) > maxColumns {
-				maxColumns = len(cells)
-			}
 
 			for _, cell := range cells {
+				// skip the columns taken by a rowspan from a row above
+				for colIndex < len(tableData[rowIndex]) && tableData[rowIndex][colIndex] == "^^" {
+					colIndex++
+				}
+
 				colspan := 1
 				if matches := colspanRegex.FindStringSubmatch(cell); len(matches) > 1 {
 					colspan, _ = strconv.Atoi(matches[1])
@@ -337,6 +338,11 @@ func HTMLTable2Md(content string) string {
 
 				colIndex += colspan
 			}
+		}
+
+		maxColumns := 0
+		for _, row := range tableData {
+			maxColumns = max(maxColumns, len(row))
 		}
 
 		for i := range tableData {

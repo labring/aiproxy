@@ -118,6 +118,20 @@ func TestHTMLTable2Md(t *testing.T) {
 | --- | --- |
 |  |  |`,
 		},
+		{
+			name: "rowspan keeps later cells in their column",
+			html: `<table><tr><td rowspan="2">A</td><td>1</td></tr><tr><td>2</td></tr></table>`,
+			expected: `| A | 1 |
+| --- | --- |
+| ^^ | 2 |`,
+		},
+		{
+			name: "rowspan widens the table",
+			html: `<table><tr><td rowspan="2">A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table>`,
+			expected: `| A | B |   |
+| --- | --- | --- |
+| ^^ | C | D |`,
+		},
 	}
 
 	for _, tc := range tables {
