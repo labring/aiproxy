@@ -292,6 +292,8 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
 
 data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}
 
+data: {"type":"message_stop"}
+
 `
 
 	recorder := httptest.NewRecorder()

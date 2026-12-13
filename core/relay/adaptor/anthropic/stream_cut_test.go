@@ -26,8 +26,10 @@ func TestOpenAIStreamHandlerCleanEOF(t *testing.T) {
 		complete bool
 	}{
 		{name: "cut mid answer", stream: claudeStreamPartial},
-		{name: "stop reason without message_stop", stream: claudeStreamPartial + stopReason, complete: true},
-		{name: "done without stop reason", stream: claudeStreamPartial + "data: [DONE]\n\n", complete: true},
+		// message_stop is the end marker of a Claude stream: a stop reason
+		// or a [DONE] without it is a cut one.
+		{name: "stop reason without message_stop", stream: claudeStreamPartial + stopReason},
+		{name: "done without stop reason", stream: claudeStreamPartial + "data: [DONE]\n\n"},
 		{name: "message_stop", stream: claudeStreamCompleted, complete: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -43,7 +45,11 @@ func TestOpenAIStreamHandlerCleanEOF(t *testing.T) {
 			)
 
 			_, err := anthropic.OpenAIStreamHandler(
-				&meta.Meta{Mode: mode.ChatCompletions, OriginModel: "claude", ActualModel: "claude"},
+				&meta.Meta{
+					Mode:        mode.ChatCompletions,
+					OriginModel: "claude",
+					ActualModel: "claude",
+				},
 				c,
 				&http.Response{
 					StatusCode: http.StatusOK,

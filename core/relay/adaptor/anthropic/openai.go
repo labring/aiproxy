@@ -692,7 +692,6 @@ func OpenAIStreamHandler(
 		writed     bool
 		failed     bool
 		finished   bool
-		ended      bool
 		upstreamID string
 	)
 
@@ -706,8 +705,6 @@ func OpenAIStreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
-			ended = true
-
 			break
 		}
 
@@ -781,12 +778,6 @@ func OpenAIStreamHandler(
 			responseText.Reset()
 		}
 
-		for _, choice := range response.Choices {
-			if choice.FinishReason != "" {
-				ended = true
-			}
-		}
-
 		_ = render.OpenaiObjectData(c, response)
 		writed = true
 	}
@@ -800,13 +791,8 @@ func OpenAIStreamHandler(
 
 	// A read failure (e.g. the upstream connection dropped) must not be
 	// reported to the client as a completed stream, and neither must a clean
-	// EOF before the answer ended.
-	err := scanner.Err()
-	if err == nil && !ended && !finished {
-		err = errors.New("stream ended before message_stop")
-	}
-
-	if err != nil && !failed && !finished {
+	// EOF before the message_stop that ends the answer.
+	if err := streamCutError(scanner.Err(), finished); err != nil && !failed {
 		log.Error("error reading stream: " + err.Error())
 
 		_ = render.OpenaiObjectData(c, relaymodel.WrapperError(
@@ -901,4 +887,19 @@ func OpenAIHandler(
 		Usage:      fullTextResponse.Usage.ToModelUsage(),
 		UpstreamID: fullTextResponse.ID,
 	}, nil
+}
+
+// streamCutError reports the read that ended a stream before the marker
+// closing its answer: the read failure itself, or a clean EOF, which is a
+// stream the upstream cut.
+func streamCutError(readErr error, finished bool) error {
+	if finished {
+		return nil
+	}
+
+	if readErr != nil {
+		return readErr
+	}
+
+	return errors.New("stream ended before message_stop")
 }

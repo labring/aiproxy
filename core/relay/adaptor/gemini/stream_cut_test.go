@@ -25,16 +25,22 @@ func TestStreamHandlerCleanEOF(t *testing.T) {
 				"\n\n",
 			complete: true,
 		},
+		// finishReason is the end marker of a Gemini stream: a blocked
+		// prompt or a [DONE] without it is a cut one.
 		{
 			name: "prompt blocked",
 			stream: partial + `data: {"promptFeedback":{"blockReason":"SAFETY"}}` +
 				"\n\n",
-			complete: true,
 		},
-		{name: "done without finish reason", stream: partial + "data: [DONE]\n\n", complete: true},
+		{name: "done without finish reason", stream: partial + "data: [DONE]\n\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			recorder, err := runGeminiStream(t, gemini.StreamHandler, mode.ChatCompletions, tt.stream)
+			recorder, err := runGeminiStream(
+				t,
+				gemini.StreamHandler,
+				mode.ChatCompletions,
+				tt.stream,
+			)
 			require.NoError(t, err)
 
 			body := recorder.Body.String()

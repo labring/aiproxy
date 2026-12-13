@@ -1743,7 +1743,7 @@ func StreamHandler(
 	webSearchGemini3 := isGemini3Meta(meta)
 	toolCallIndexes := make(map[int]int)
 
-	var writed, failed, finished, ended bool
+	var writed, failed, finished bool
 
 	for scanner.Scan() {
 		data := scanner.Bytes()
@@ -1753,8 +1753,6 @@ func StreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
-			ended = true
-
 			break
 		}
 
@@ -1796,11 +1794,6 @@ func StreamHandler(
 		}
 
 		for _, choice := range response.Choices {
-			// a blocked prompt ends the answer too
-			if choice.FinishReason != "" {
-				ended = true
-			}
-
 			if choice.FinishReason == relaymodel.FinishReasonStop &&
 				toolCallIndexes[choice.Index] > 0 {
 				choice.FinishReason = relaymodel.FinishReasonToolCalls
@@ -1821,10 +1814,10 @@ func StreamHandler(
 	}
 
 	// A read failure must not be reported to the client as a completed stream,
-	// and neither must a clean EOF before the answer ended. A stream that
-	// already failed or ended has nothing to report.
+	// and neither must a clean EOF before the finishReason that ends the
+	// answer. A stream that already ended has nothing to report.
 	err := scanner.Err()
-	if err == nil && writed && !failed && !ended {
+	if err == nil && writed && !finished {
 		err = errors.New("stream ended before finishReason")
 	}
 
