@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -789,8 +790,9 @@ func OpenAIStreamHandler(
 	}
 
 	// A read failure (e.g. the upstream connection dropped) must not be
-	// reported to the client as a completed stream.
-	if err := scanner.Err(); err != nil && !failed && !finished {
+	// reported to the client as a completed stream, and neither must a clean
+	// EOF before the message_stop that ends the answer.
+	if err := streamCutError(scanner.Err(), finished); err != nil && !failed {
 		log.Error("error reading stream: " + err.Error())
 
 		_ = render.OpenaiObjectData(c, relaymodel.WrapperError(
@@ -885,4 +887,19 @@ func OpenAIHandler(
 		Usage:      fullTextResponse.Usage.ToModelUsage(),
 		UpstreamID: fullTextResponse.ID,
 	}, nil
+}
+
+// streamCutError reports the read that ended a stream before the marker
+// closing its answer: the read failure itself, or a clean EOF, which is a
+// stream the upstream cut.
+func streamCutError(readErr error, finished bool) error {
+	if finished {
+		return nil
+	}
+
+	if readErr != nil {
+		return readErr
+	}
+
+	return errors.New("stream ended before message_stop")
 }
