@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -691,6 +692,7 @@ func OpenAIStreamHandler(
 		writed     bool
 		failed     bool
 		finished   bool
+		ended      bool
 		upstreamID string
 	)
 
@@ -704,6 +706,8 @@ func OpenAIStreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
+			ended = true
+
 			break
 		}
 
@@ -777,6 +781,12 @@ func OpenAIStreamHandler(
 			responseText.Reset()
 		}
 
+		for _, choice := range response.Choices {
+			if choice.FinishReason != "" {
+				ended = true
+			}
+		}
+
 		_ = render.OpenaiObjectData(c, response)
 		writed = true
 	}
@@ -789,8 +799,14 @@ func OpenAIStreamHandler(
 	}
 
 	// A read failure (e.g. the upstream connection dropped) must not be
-	// reported to the client as a completed stream.
-	if err := scanner.Err(); err != nil && !failed && !finished {
+	// reported to the client as a completed stream, and neither must a clean
+	// EOF before the answer ended.
+	err := scanner.Err()
+	if err == nil && !ended && !finished {
+		err = errors.New("stream ended before message_stop")
+	}
+
+	if err != nil && !failed && !finished {
 		log.Error("error reading stream: " + err.Error())
 
 		_ = render.OpenaiObjectData(c, relaymodel.WrapperError(
