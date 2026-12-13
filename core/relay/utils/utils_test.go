@@ -238,7 +238,9 @@ func TestUnmarshalGeneralOpenAIRequest(t *testing.T) {
 				},
 				"stream": true,
 			}
-			bodyBytes, _ := json.Marshal(reqBody)
+			bodyBytes, err := json.Marshal(reqBody)
+			convey.So(err, convey.ShouldBeNil)
+
 			req, _ := http.NewRequestWithContext(
 				context.Background(),
 				http.MethodPost,

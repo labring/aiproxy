@@ -83,6 +83,12 @@ linters:
       - third_party$
       - builtin$
       - examples$
+    rules:
+      # G125 wants url.PathEscape on every url.JoinPath element. An element
+      # cannot change the scheme, host or query of the base, and the elements
+      # are route constants and model names whose slashes belong to the route.
+      - linters: [gosec]
+        text: "Potential path traversal via unescaped url\\.JoinPath element"
   settings:
     revive:
       rules:

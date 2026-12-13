@@ -46,7 +46,9 @@ func TestClaudeHandler(t *testing.T) {
 				},
 			}
 
-			respBody, _ := json.Marshal(response)
+			respBody, err := json.Marshal(response)
+			convey.So(err, convey.ShouldBeNil)
+
 			httpResp := &http.Response{
 				StatusCode: http.StatusOK,
 				Body:       io.NopCloser(bytes.NewReader(respBody)),
@@ -67,7 +69,7 @@ func TestClaudeHandler(t *testing.T) {
 
 			var claudeResponse relaymodel.ClaudeResponse
 
-			err := json.Unmarshal(w.Body.Bytes(), &claudeResponse)
+			err = json.Unmarshal(w.Body.Bytes(), &claudeResponse)
 			convey.So(err, convey.ShouldBeNil)
 
 			convey.So(len(claudeResponse.Content), convey.ShouldEqual, 2)
@@ -106,7 +108,9 @@ func TestClaudeHandler(t *testing.T) {
 				},
 			}
 
-			respBody, _ := json.Marshal(response)
+			respBody, err := json.Marshal(response)
+			convey.So(err, convey.ShouldBeNil)
+
 			httpResp := &http.Response{
 				StatusCode: http.StatusOK,
 				Body:       io.NopCloser(bytes.NewReader(respBody)),
@@ -127,7 +131,7 @@ func TestClaudeHandler(t *testing.T) {
 
 			var claudeResponse relaymodel.ClaudeResponse
 
-			err := json.Unmarshal(w.Body.Bytes(), &claudeResponse)
+			err = json.Unmarshal(w.Body.Bytes(), &claudeResponse)
 			convey.So(err, convey.ShouldBeNil)
 
 			convey.So(len(claudeResponse.Content), convey.ShouldEqual, 1)

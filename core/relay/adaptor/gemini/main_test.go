@@ -44,7 +44,9 @@ func TestHandler(t *testing.T) {
 				},
 			}
 
-			respBody, _ := json.Marshal(response)
+			respBody, err := json.Marshal(response)
+			convey.So(err, convey.ShouldBeNil)
+
 			httpResp := &http.Response{
 				StatusCode: http.StatusOK,
 				Body:       io.NopCloser(bytes.NewReader(respBody)),
@@ -65,7 +67,7 @@ func TestHandler(t *testing.T) {
 
 			var textResponse relaymodel.TextResponse
 
-			err := json.Unmarshal(w.Body.Bytes(), &textResponse)
+			err = json.Unmarshal(w.Body.Bytes(), &textResponse)
 			convey.So(err, convey.ShouldBeNil)
 
 			convey.So(len(textResponse.Choices), convey.ShouldEqual, 1)
@@ -111,8 +113,12 @@ func TestHandler(t *testing.T) {
 				},
 			}
 
-			firstData, _ := json.Marshal(first)
-			secondData, _ := json.Marshal(second)
+			firstData, err := json.Marshal(first)
+			convey.So(err, convey.ShouldBeNil)
+
+			secondData, err := json.Marshal(second)
+			convey.So(err, convey.ShouldBeNil)
+
 			streamBody := "data: " + string(firstData) + "\n\n" +
 				"data: " + string(secondData) + "\n\n" +
 				"data: [DONE]\n\n"
@@ -153,7 +159,9 @@ func TestHandler(t *testing.T) {
 				},
 			}
 
-			data, _ := json.Marshal(response)
+			data, err := json.Marshal(response)
+			convey.So(err, convey.ShouldBeNil)
+
 			streamBody := "data: " + string(data) + "\n\n" + "data: [DONE]\n\n"
 			httpResp := &http.Response{
 				StatusCode: http.StatusOK,
@@ -200,7 +208,9 @@ func TestStreamHandler(t *testing.T) {
 				},
 			}
 
-			respData, _ := json.Marshal(response)
+			respData, err := json.Marshal(response)
+			convey.So(err, convey.ShouldBeNil)
+
 			streamBody := "data: " + string(respData) + "\n\n" + "data: [DONE]\n\n"
 
 			httpResp := &http.Response{
@@ -217,7 +227,7 @@ func TestStreamHandler(t *testing.T) {
 				nil,
 			)
 
-			_, err := gemini.StreamHandler(meta, c, httpResp)
+			_, err = gemini.StreamHandler(meta, c, httpResp)
 			convey.So(err, convey.ShouldBeNil)
 
 			// Check response body for signature
