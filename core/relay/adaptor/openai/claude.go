@@ -584,7 +584,8 @@ func ClaudeStreamHandler(
 					idx := toolCall.Index
 
 					// Initialize tool call if new
-					if _, exists := toolCallsBuffer[idx]; !exists {
+					current, exists := toolCallsBuffer[idx]
+					if !exists || startsNewToolCall(current.ID, toolCall) {
 						// Close current block if needed
 						closeCurrentBlock()
 
