@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/labring/aiproxy/core/common"
 )
 
 // WebpageFetcher handles fetching and extracting content from webpages
@@ -177,7 +178,7 @@ func (f *WebpageFetcher) extractContent(
 
 	// Truncate if too long
 	if len(content) > options.MaxLength {
-		content = content[:options.MaxLength] + "... (内容已截断)"
+		content = common.TruncateByRune(content, options.MaxLength) + "... (内容已截断)"
 	}
 
 	return &WebpageContent{

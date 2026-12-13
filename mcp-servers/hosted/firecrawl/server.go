@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/labring/aiproxy/core/common"
 	mcpservers "github.com/labring/aiproxy/mcp-servers"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -177,7 +178,7 @@ func formatResults(data []Document) string {
 		}
 
 		if len(content) > 100 {
-			content = content[:100] + "..."
+			content = common.TruncateByRune(content, 100) + "..."
 		}
 
 		result := fmt.Sprintf("URL: %s\nContent: %s",

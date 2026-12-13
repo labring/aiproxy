@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/labring/aiproxy/core/common"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/transform"
 )
@@ -310,7 +311,7 @@ func (e *SearchEngine) extractSnippet(element *goquery.Selection, title string) 
 
 	// Truncate if too long
 	if len(snippet) > 150 {
-		snippet = snippet[:150] + "..."
+		snippet = common.TruncateByRune(snippet, 150) + "..."
 	}
 
 	return snippet

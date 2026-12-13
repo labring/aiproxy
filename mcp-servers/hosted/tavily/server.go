@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic"
+	"github.com/labring/aiproxy/core/common"
 	mcpservers "github.com/labring/aiproxy/mcp-servers"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -830,7 +831,7 @@ func (s *Server) formatCrawlResults(response CrawlResponse) string {
 			// Truncate content if it's too long
 			contentPreview := page.RawContent
 			if len(contentPreview) > 200 {
-				contentPreview = contentPreview[:200] + "..."
+				contentPreview = common.TruncateByRune(contentPreview, 200) + "..."
 			}
 
 			output = append(output, "Content: "+contentPreview)
