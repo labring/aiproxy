@@ -378,12 +378,16 @@ type StreamState struct {
 	claudeIndexToToolCallIndex map[int]int
 	// nextToolCallIndex tracks the next tool call index to assign (0-based)
 	nextToolCallIndex int
+	// emptyToolCalls holds the Claude content block index of the tool calls that
+	// have not streamed any argument yet
+	emptyToolCalls map[int]bool
 }
 
 func NewStreamState() *StreamState {
 	return &StreamState{
 		claudeIndexToToolCallIndex: make(map[int]int),
 		nextToolCallIndex:          0,
+		emptyToolCalls:             make(map[int]bool),
 	}
 }
 
@@ -441,13 +445,29 @@ func (s *StreamState) StreamResponse2OpenAI(
 			http.StatusOK,
 			respData,
 		)
-	case "ping", "message_stop", "content_block_stop":
+	case "ping", "message_stop":
 		return nil, nil
+	case "content_block_stop":
+		if !s.emptyToolCalls[claudeResponse.Index] {
+			return nil, nil
+		}
+
+		// A tool without parameters may stream no argument at all, but OpenAI
+		// clients parse the arguments as JSON.
+		delete(s.emptyToolCalls, claudeResponse.Index)
+		tools = append(tools, relaymodel.ToolCall{
+			Index: s.getToolCallIndex(claudeResponse.Index, false),
+			Type:  "function",
+			Function: relaymodel.Function{
+				Arguments: "{}",
+			},
+		})
 	case "content_block_start":
 		if claudeResponse.ContentBlock != nil {
 			content = claudeResponse.ContentBlock.Text
 			if claudeResponse.ContentBlock.Type == relaymodel.ClaudeContentTypeToolUse {
 				toolCallIndex := s.getToolCallIndex(claudeResponse.Index, true)
+				s.emptyToolCalls[claudeResponse.Index] = true
 				tools = append(tools, relaymodel.ToolCall{
 					Index: toolCallIndex,
 					ID:    claudeResponse.ContentBlock.ID,
@@ -462,6 +482,10 @@ func (s *StreamState) StreamResponse2OpenAI(
 		if claudeResponse.Delta != nil {
 			switch claudeResponse.Delta.Type {
 			case "input_json_delta":
+				if claudeResponse.Delta.PartialJSON != "" {
+					delete(s.emptyToolCalls, claudeResponse.Index)
+				}
+
 				toolCallIndex := s.getToolCallIndex(claudeResponse.Index, false)
 				tools = append(tools, relaymodel.ToolCall{
 					Index: toolCallIndex,
