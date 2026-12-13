@@ -1764,7 +1764,9 @@ func StreamHandler(
 			continue
 		}
 
-		if streamFinished(&geminiResponse) {
+		// a prompt blocked before any output is answered in full by its
+		// content_filter chunk: no finishReason follows it
+		if streamFinished(&geminiResponse) || (!writed && geminiResponse.IsPromptBlocked()) {
 			finished = true
 		}
 
