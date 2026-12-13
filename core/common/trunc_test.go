@@ -50,6 +50,21 @@ func TestTruncateByRune(t *testing.T) {
 			// len 3: 'a' (1) + '你' (3) = 4 > 3. Returns 'a'
 			convey.So(common.TruncateByRune(s, 3), convey.ShouldEqual, "a")
 		})
+
+		convey.Convey("should not split a character after an invalid byte", func() {
+			// An invalid byte is one byte wide, so the limit still counts bytes.
+			s := "\xff" + strings.Repeat("中", 6)
+			convey.So(common.TruncateByRune(s, 7), convey.ShouldEqual, "\xff中中")
+
+			s = "中中\xff" + strings.Repeat("中", 6)
+			convey.So(common.TruncateByRune(s, 9), convey.ShouldEqual, "中中\xff")
+		})
+
+		convey.Convey("should return nothing for a length of zero or less", func() {
+			s := "a你好"
+			convey.So(common.TruncateByRune(s, 0), convey.ShouldEqual, "")
+			convey.So(common.TruncateByRune(s, -1), convey.ShouldEqual, "")
+		})
 	})
 }
 
@@ -68,6 +83,11 @@ func TestTruncateBytesByRune(t *testing.T) {
 			s := strings.Repeat("a", 1000)
 			b := []byte(s)
 			convey.So(len(common.TruncateBytesByRune(b, 500)), convey.ShouldEqual, 500)
+		})
+
+		convey.Convey("should not split a character after an invalid byte", func() {
+			b := []byte("\xff" + strings.Repeat("中", 6))
+			convey.So(string(common.TruncateBytesByRune(b, 7)), convey.ShouldEqual, "\xff中中")
 		})
 	})
 }

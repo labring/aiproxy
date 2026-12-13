@@ -6,30 +6,35 @@ import (
 	"github.com/labring/aiproxy/core/common/conv"
 )
 
+// TruncateByRune cuts s down to at most length bytes without splitting a
+// character: a cut that would land inside one ends before it instead. An
+// invalid byte is one byte wide.
 func TruncateByRune[T ~string](s T, length int) T {
-	total := 0
-	for _, r := range s {
-		runeLen := utf8.RuneLen(r)
-		if runeLen == -1 || total+runeLen > length {
-			return s[:total]
-		}
-
-		total += runeLen
+	if len(s) <= length {
+		return s
 	}
 
-	return s[:total]
+	return s[:lastRuneStart(s, length)]
 }
 
+// TruncateBytesByRune cuts b down to at most length bytes without splitting a
+// character, the way TruncateByRune does.
 func TruncateBytesByRune(b []byte, length int) []byte {
-	total := 0
-	for _, r := range conv.BytesToString(b) {
-		runeLen := utf8.RuneLen(r)
-		if runeLen == -1 || total+runeLen > length {
-			return b[:total]
-		}
-
-		total += runeLen
+	if len(b) <= length {
+		return b
 	}
 
-	return b[:total]
+	return b[:lastRuneStart(conv.BytesToString(b), length)]
+}
+
+// lastRuneStart returns the position of the latest byte at or before length
+// that starts a character, so that a cut there leaves none split. Stepping
+// back over the bytes that continue a character holds for invalid input as
+// well: such a byte never starts one.
+func lastRuneStart[T ~string](s T, length int) int {
+	for length > 0 && !utf8.RuneStart(s[length]) {
+		length--
+	}
+
+	return max(length, 0)
 }
