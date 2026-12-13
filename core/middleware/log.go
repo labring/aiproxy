@@ -63,7 +63,7 @@ func NewLog(l *logrus.Logger) gin.HandlerFunc {
 		// The list is the one the request arrived with: by now the header
 		// itself may have been cut to its last entry, or dropped.
 		if forwardedFor := GetXForwardedFor(c); forwardedFor != "" {
-			entry.Data["x_forwarded_for"] = forwardedFor
+			entry.Data["xff"] = forwardedFor
 		}
 
 		logColor(entry, param)

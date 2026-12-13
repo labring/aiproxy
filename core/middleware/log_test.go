@@ -49,7 +49,7 @@ func TestNewLogReportsForwardedListTheRequestArrivedWith(t *testing.T) {
 		GuardForwardedHeaders()(c)
 	})
 
-	require.Contains(t, logged, `x_forwarded_for="6.6.6.6, 8.8.4.4"`)
+	require.Contains(t, logged, `xff="6.6.6.6, 8.8.4.4"`)
 }
 
 func TestNewLogReportsNoForwardedListTheRequestLacked(t *testing.T) {
@@ -58,5 +58,5 @@ func TestNewLogReportsNoForwardedListTheRequestLacked(t *testing.T) {
 
 	logged := accessLog(t, GuardForwardedHeaders())
 
-	require.NotContains(t, logged, "x_forwarded_for")
+	require.NotContains(t, logged, "xff=")
 }
