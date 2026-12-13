@@ -61,6 +61,10 @@ func ConvertRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, 
 
 	ollamaRequest.Think = thinkFromReasoning(utils.ParseOpenAIReasoning(&request))
 
+	// Ollama's native API identifies a tool result by tool_name, while OpenAI
+	// only references the call id.
+	toolNames := make(map[string]string)
+
 	for _, message := range request.Messages {
 		openaiContent := message.ParseContent()
 
@@ -95,7 +99,16 @@ func ConvertRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, 
 			ToolCallID: message.ToolCallID,
 			ToolCalls:  make([]*Tool, 0, len(message.ToolCalls)),
 		}
+		if role == relaymodel.RoleTool {
+			m.ToolName = toolNames[message.ToolCallID]
+			if m.ToolName == "" && message.Name != nil {
+				m.ToolName = *message.Name
+			}
+		}
+
 		for _, tool := range message.ToolCalls {
+			toolNames[tool.ID] = tool.Function.Name
+
 			t := &Tool{
 				ID:   tool.ID,
 				Type: tool.Type,
