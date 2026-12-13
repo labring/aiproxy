@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/labring/aiproxy/core/relay/adaptor/mistral"
@@ -121,4 +122,38 @@ func TestConvertRequestNormalizesChatParams(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConvertRequestGeminiMapsSeed(t *testing.T) {
+	t.Parallel()
+
+	body := `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],` +
+		`"generationConfig":{"seed":42,"maxOutputTokens":64}}`
+	req := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1beta/models/mistral-large-latest:generateContent",
+		bytes.NewReader([]byte(body)),
+	)
+	req.Header.Set("Content-Type", "application/json")
+
+	m := &meta.Meta{
+		Mode:        mode.Gemini,
+		OriginModel: "mistral-large-latest",
+		ActualModel: "mistral-large-latest",
+	}
+
+	res, err := (&mistral.Adaptor{}).ConvertRequest(m, nil, req)
+	require.NoError(t, err)
+
+	outBytes, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(outBytes, &got))
+
+	require.Equal(t, float64(42), got["random_seed"])
+	require.NotContains(t, got, "seed")
+	require.Equal(t, float64(64), got["max_tokens"])
+	require.Equal(t, strconv.Itoa(len(outBytes)), res.Header.Get("Content-Length"))
 }

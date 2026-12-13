@@ -1,8 +1,12 @@
 package mistral
 
 import (
+	"bytes"
+	"io"
 	"net/http"
+	"strconv"
 
+	"github.com/bytedance/sonic"
 	"github.com/bytedance/sonic/ast"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
@@ -49,9 +53,48 @@ func (a *Adaptor) ConvertRequest(
 			openai.PatchOpenAIReasoningEffort(meta),
 			normalizeChatRequestNode,
 		)
+	case mode.Gemini:
+		result, err := openai.ConvertGeminiRequest(meta, req)
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		return normalizeConvertResult(result)
 	default:
 		return a.Adaptor.ConvertRequest(meta, store, req)
 	}
+}
+
+// normalizeConvertResult applies normalizeChatRequestNode to an already
+// converted OpenAI-format body, e.g. the one built from a Gemini request.
+func normalizeConvertResult(result adaptor.ConvertResult) (adaptor.ConvertResult, error) {
+	data, err := io.ReadAll(result.Body)
+	if err != nil {
+		return adaptor.ConvertResult{}, err
+	}
+
+	node, err := sonic.Get(data)
+	if err != nil {
+		return adaptor.ConvertResult{}, err
+	}
+
+	changed, err := normalizeChatRequestNode(&node)
+	if err != nil {
+		return adaptor.ConvertResult{}, err
+	}
+
+	if changed {
+		data, err = node.MarshalJSON()
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
+		result.Header.Set("Content-Length", strconv.Itoa(len(data)))
+	}
+
+	result.Body = bytes.NewReader(data)
+
+	return result, nil
 }
 
 // Mistral enforces strict API parameter validation on /v1/chat/completions and
