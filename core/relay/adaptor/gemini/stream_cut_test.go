@@ -26,7 +26,7 @@ func TestStreamHandlerCleanEOF(t *testing.T) {
 			complete: true,
 		},
 		// finishReason is the end marker of a Gemini stream: a blocked
-		// prompt or a [DONE] without it is a cut one.
+		// prompt after output or a [DONE] without it is a cut one.
 		{
 			name: "prompt blocked",
 			stream: partial + `data: {"promptFeedback":{"blockReason":"SAFETY"}}` +

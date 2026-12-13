@@ -44,6 +44,10 @@ func TestPromptBlockedResponse(t *testing.T) {
 			)
 			require.Nil(t, err)
 			require.Contains(t, w.Body.String(), tt.want)
+			require.NotContains(t, w.Body.String(), "upstream_error")
+			if tt.name == "openai stream" {
+				require.Contains(t, w.Body.String(), "data: [DONE]")
+			}
 			require.EqualValues(t, 10, result.Usage.InputTokens)
 		})
 	}
