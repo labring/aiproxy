@@ -63,13 +63,15 @@ func TestStreamHandlerCutBeforeDoneWithoutFinishReason(t *testing.T) {
 	assert.NotContains(t, out, "data: [DONE]")
 }
 
-func TestStreamHandlerFinishReasonWithoutDone(t *testing.T) {
+func TestStreamHandlerFinishReasonWithoutDoneIsCut(t *testing.T) {
+	// [DONE] is the end marker of the protocol: a stream that stops after a
+	// finish_reason without it is a cut one.
 	w := runOpenAIChatStream(t, "gpt-4o", streamStopChunk+"\n\n")
 
 	out := w.Body.String()
 	assert.Contains(t, out, "Hel")
-	assert.Contains(t, out, "data: [DONE]")
-	assert.NotContains(t, out, "before [DONE]")
+	assert.Contains(t, out, "before [DONE]")
+	assert.NotContains(t, out, "data: [DONE]")
 }
 
 func TestStreamHandlerDoneWithoutFinishReason(t *testing.T) {
@@ -81,13 +83,13 @@ func TestStreamHandlerDoneWithoutFinishReason(t *testing.T) {
 	assert.NotContains(t, out, "before [DONE]")
 }
 
-func TestStreamHandlerUsageFinishReasonWithoutDone(t *testing.T) {
-	// include_usage puts finish_reason and usage on the same chunk, then some
-	// servers close without [DONE]. That chunk must still complete the stream.
+func TestStreamHandlerDoneAfterUsage(t *testing.T) {
+	// include_usage puts usage on the final chunk, which carries no text: the
+	// [DONE] after it still completes the stream.
 	w := runOpenAIChatStream(
 		t,
 		"deepseek-chat",
-		streamContentChunk+"\n\n"+streamUsageChunk+"\n\n",
+		streamContentChunk+"\n\n"+streamUsageChunk+"\n\ndata: [DONE]\n\n",
 	)
 
 	out := w.Body.String()
