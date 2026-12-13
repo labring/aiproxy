@@ -106,6 +106,7 @@ export interface LogRecord {
   ttfb_milliseconds: number
   usage: LogUsage
   usage_context?: LogUsageContext
+  x_forwarded_for?: string
   // 兼容旧接口字段
   used_amount?: number
   // 新接口金额明细字段

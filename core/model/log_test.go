@@ -2,6 +2,7 @@ package model_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +121,7 @@ func TestRecordConsumeLogPersistsWebSearchCount(t *testing.T) {
 		"",
 		1,
 		"127.0.0.1",
+		"",
 		0,
 		nil,
 		model.Usage{
@@ -187,6 +189,142 @@ func TestRecordConsumeLogLoadsNullWebSearchCountAsZero(t *testing.T) {
 
 	if got.Usage.WebSearchCount != 0 {
 		t.Fatalf("expected web_search_count=0 for null column, got %d", got.Usage.WebSearchCount)
+	}
+}
+
+func TestRecordConsumeLogPersistsForwardedFor(t *testing.T) {
+	db, err := model.OpenSQLite(filepath.Join(t.TempDir(), "logs.db"))
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+
+	prevLogDB := model.LogDB
+	model.LogDB = db
+	t.Cleanup(func() {
+		model.LogDB = prevLogDB
+	})
+
+	if err := db.AutoMigrate(&model.Log{}, &model.RequestDetail{}); err != nil {
+		t.Fatalf("migrate log db: %v", err)
+	}
+
+	now := time.Unix(1777052048, 0)
+
+	// A request decides how long its list is, so one that does not fit the
+	// column is cut to its length.
+	longList := strings.Repeat("10.0.0.1, ", model.MaxXForwardedForLength/5)
+
+	for _, tc := range []struct{ name, forwarded, want string }{
+		{"list", "203.0.113.7, 10.0.0.1", "203.0.113.7, 10.0.0.1"},
+		{"no list", "", ""},
+		{"long list", longList, longList[:model.MaxXForwardedForLength]},
+	} {
+		err := model.RecordConsumeLog(
+			"req_"+tc.name,
+			now,
+			now,
+			time.Time{},
+			now,
+			"test-group",
+			200,
+			1,
+			"gpt-5.4",
+			2,
+			"test-token",
+			"/v1/responses",
+			"",
+			1,
+			"127.0.0.1",
+			tc.forwarded,
+			0,
+			nil,
+			model.Usage{},
+			model.UsageContext{},
+			model.Price{},
+			model.Amount{},
+			"",
+			nil,
+			"",
+			"upstream_"+tc.name,
+			model.AsyncUsageStatusNone,
+		)
+		if err != nil {
+			t.Fatalf("%s: record consume log: %v", tc.name, err)
+		}
+
+		var got model.Log
+		if err := db.Where("upstream_id = ?", "upstream_"+tc.name).First(&got).Error; err != nil {
+			t.Fatalf("%s: query log: %v", tc.name, err)
+		}
+
+		if got.XForwardedFor.String() != tc.want {
+			t.Fatalf("%s: expected x_forwarded_for=%q, got %q", tc.name, tc.want, got.XForwardedFor)
+		}
+	}
+}
+
+func TestRecordGroupChannelConsumeLogPersistsForwardedFor(t *testing.T) {
+	db, err := model.OpenSQLite(filepath.Join(t.TempDir(), "logs.db"))
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+
+	prevLogDB := model.LogDB
+	model.LogDB = db
+	t.Cleanup(func() {
+		model.LogDB = prevLogDB
+	})
+
+	if err := db.AutoMigrate(
+		&model.GroupChannelLog{},
+		&model.GroupChannelRequestDetail{},
+	); err != nil {
+		t.Fatalf("migrate log db: %v", err)
+	}
+
+	now := time.Unix(1777052048, 0)
+	upstreamID := "upstream_group_forwarded"
+
+	err = model.RecordGroupChannelConsumeLog(
+		"req_group_forwarded",
+		now,
+		now,
+		time.Time{},
+		now,
+		"test-group",
+		200,
+		1,
+		"gpt-5.4",
+		2,
+		"test-token",
+		"/v1/responses",
+		"",
+		1,
+		"127.0.0.1",
+		"203.0.113.7, 10.0.0.1",
+		0,
+		nil,
+		model.Usage{},
+		model.UsageContext{},
+		model.Price{},
+		model.Amount{},
+		"",
+		nil,
+		"",
+		upstreamID,
+		model.AsyncUsageStatusNone,
+	)
+	if err != nil {
+		t.Fatalf("record group channel consume log: %v", err)
+	}
+
+	var got model.GroupChannelLog
+	if err := db.Where("upstream_id = ?", upstreamID).First(&got).Error; err != nil {
+		t.Fatalf("query group channel log: %v", err)
+	}
+
+	if got.XForwardedFor.String() != "203.0.113.7, 10.0.0.1" {
+		t.Fatalf("expected x_forwarded_for to be persisted, got %q", got.XForwardedFor)
 	}
 }
 

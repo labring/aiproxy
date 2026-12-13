@@ -50,6 +50,7 @@ func recordConsume(
 		content,
 		int(meta.Mode),
 		ip,
+		meta.XForwardedFor,
 		retryTimes,
 		requestDetail,
 		downstreamResult,

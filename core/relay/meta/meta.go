@@ -50,6 +50,7 @@ type Meta struct {
 	RequestServiceTier  string
 	PromptCacheKey      string
 	User                string
+	XForwardedFor       string
 
 	JobID        string
 	GenerationID string
@@ -118,6 +119,12 @@ func WithRequestUsageContext(requestUsageContext model.UsageContext) Option {
 func WithRequestServiceTier(requestServiceTier string) Option {
 	return func(meta *Meta) {
 		meta.RequestServiceTier = requestServiceTier
+	}
+}
+
+func WithXForwardedFor(xForwardedFor string) Option {
+	return func(meta *Meta) {
+		meta.XForwardedFor = xForwardedFor
 	}
 }
 
