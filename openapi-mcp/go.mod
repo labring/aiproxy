@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/bytedance/sonic v1.16.0
 	github.com/getkin/kin-openapi v0.153.0
-	github.com/mark3labs/mcp-go v1.7.0
+	github.com/mark3labs/mcp-go v1.9.0
 )
 
 require (
@@ -28,5 +28,6 @@ require (
 	golang.org/x/arch v0.33.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/time v0.16.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect
 )
