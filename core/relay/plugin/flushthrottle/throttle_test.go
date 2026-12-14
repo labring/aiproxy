@@ -191,9 +191,60 @@ func TestFlushThrottleStopHoldsBackFiredTimer(t *testing.T) {
 	w.Flush()
 	w.stop()
 
+	// Long enough after the last flush for the timer of a live throttle to
+	// flush: only the stop holds it back.
+	w.lastFlush = time.Now().Add(-DefaultInterval)
+
 	w.flushPending()
 
 	assert.Equal(t, 1, recorder.flushCount())
+}
+
+// The timer of a held-back flush goes off at the moment a Flush of the
+// handler passes again, so the two can come up together. The timer then
+// finds a flush that just passed and leaves the buffer to the flushes that
+// follow, the way a Flush of the handler would.
+func TestFlushThrottleTimerYieldsToAFlushThatJustPassed(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	recorder := newFlushRecorder()
+	w := newThrottle(recorder, DefaultInterval)
+
+	w.Flush()
+	w.Flush()
+
+	// The interval is over, and a flush passes before the timer gets to run.
+	w.lastFlush = time.Now().Add(-DefaultInterval)
+	w.Flush()
+	assert.Equal(t, 2, recorder.flushCount())
+
+	w.flushPending()
+
+	assert.Equal(t, 2, recorder.flushCount(), "the timer flushed right after the flush that passed")
+}
+
+// What is written after the flush the timer yielded to still leaves: the
+// Flush of the handler schedules a timer of its own for it.
+func TestFlushThrottleFlushAfterYieldedTimerStillLeaves(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	recorder := newFlushRecorder()
+	w := newThrottle(recorder, DefaultInterval)
+
+	w.Flush()
+	w.Flush()
+
+	w.lastFlush = time.Now().Add(-DefaultInterval)
+	w.Flush()
+	w.flushPending()
+	assert.Equal(t, 2, recorder.flushCount())
+
+	_, err := w.WriteString("data: {}\n\n")
+	require.NoError(t, err)
+	w.Flush()
+
+	time.Sleep(DefaultInterval + 20*time.Millisecond)
+	assert.Equal(t, 3, recorder.flushCount())
 }
 
 // A held-back flush runs from its own timer, beside the writes of the
