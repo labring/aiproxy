@@ -69,6 +69,7 @@ func initOptionMap() error {
 	optionMap["CleanLogBatchSize"] = strconv.FormatInt(config.GetCleanLogBatchSize(), 10)
 	optionMap["IPGroupsThreshold"] = strconv.FormatInt(config.GetIPGroupsThreshold(), 10)
 	optionMap["IPGroupsBanThreshold"] = strconv.FormatInt(config.GetIPGroupsBanThreshold(), 10)
+	optionMap["IPGroupsBanMode"] = config.GetIPGroupsBanMode()
 	optionMap["SaveAllLogDetail"] = strconv.FormatBool(config.GetSaveAllLogDetail())
 	optionMap["LogDetailRequestBodyMaxSize"] = strconv.FormatInt(
 		config.GetLogDetailRequestBodyMaxSize(),
@@ -302,6 +303,8 @@ func updateOption(key, value string, isInit bool) (err error) {
 		}
 
 		config.SetIPGroupsBanThreshold(ipGroupsBanThreshold)
+	case "IPGroupsBanMode":
+		config.SetIPGroupsBanMode(value)
 	case "SaveAllLogDetail":
 		config.SetSaveAllLogDetail(toBool(value))
 	case "LogDetailRequestBodyMaxSize":

@@ -4,12 +4,21 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"github.com/labring/aiproxy/core/common/env"
 )
 
 const MaxRetryBudgetSeconds = 180
+
+// What the IP groups check bans once an IP uses enough groups.
+const (
+	// BanModeGroup disables the groups the IP uses.
+	BanModeGroup = "group"
+	// BanModeToken disables the tokens of those groups instead.
+	BanModeToken = "token"
+)
 
 var (
 	disableServe                 atomic.Bool
@@ -24,6 +33,7 @@ var (
 	notifyNote                   atomic.Value
 	ipGroupsThreshold            atomic.Int64
 	ipGroupsBanThreshold         atomic.Int64
+	ipGroupsBanMode              atomic.Value
 	retryTimes                   atomic.Int64
 	retryBudget                  atomic.Int64
 	defaultChannelModels         atomic.Value
@@ -130,6 +140,27 @@ func GetIPGroupsBanThreshold() int64 {
 func SetIPGroupsBanThreshold(threshold int64) {
 	threshold = env.Int64("IP_GROUPS_BAN_THRESHOLD", threshold)
 	ipGroupsBanThreshold.Store(threshold)
+}
+
+// GetIPGroupsBanMode returns BanModeGroup or BanModeToken.
+func GetIPGroupsBanMode() string {
+	mode, _ := ipGroupsBanMode.Load().(string)
+	if mode != BanModeToken {
+		return BanModeGroup
+	}
+
+	return mode
+}
+
+// SetIPGroupsBanMode keeps BanModeGroup for every other value.
+func SetIPGroupsBanMode(mode string) {
+	if strings.EqualFold(strings.TrimSpace(env.String("IP_GROUPS_BAN_MODE", mode)), BanModeToken) {
+		mode = BanModeToken
+	} else {
+		mode = BanModeGroup
+	}
+
+	ipGroupsBanMode.Store(mode)
 }
 
 func GetSaveAllLogDetail() bool {

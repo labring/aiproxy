@@ -16599,6 +16599,9 @@
                 "balance_alert_threshold": {
                     "type": "number"
                 },
+                "ban_reason": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -17603,6 +17606,9 @@
                 "accessed_at": {
                     "type": "string"
                 },
+                "ban_reason": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -17850,6 +17856,11 @@
         "controller.UpdateGroupStatusRequest": {
             "type": "object",
             "properties": {
+                "ban_reason": {
+                    "description": "Why the group is disabled, kept as long as it stays disabled",
+                    "type": "string",
+                    "maxLength": 255
+                },
                 "status": {
                     "type": "integer"
                 }
@@ -17866,6 +17877,11 @@
         "controller.UpdateGroupsStatusRequest": {
             "type": "object",
             "properties": {
+                "ban_reason": {
+                    "description": "Why the groups are disabled, kept as long as they stay disabled",
+                    "type": "string",
+                    "maxLength": 255
+                },
                 "groups": {
                     "type": "array",
                     "items": {
@@ -17896,6 +17912,11 @@
         "controller.UpdateTokenStatusRequest": {
             "type": "object",
             "properties": {
+                "ban_reason": {
+                    "description": "Why the token is disabled, kept as long as it stays disabled",
+                    "type": "string",
+                    "maxLength": 255
+                },
                 "status": {
                     "type": "integer"
                 }
@@ -19456,6 +19477,9 @@
                 "audio": {
                     "$ref": "#/definitions/model.Audio"
                 },
+                "dimensions": {
+                    "type": "integer"
+                },
                 "enable_thinking": {
                     "type": "boolean"
                 },
@@ -19696,6 +19720,9 @@
                 "balance_alert_threshold": {
                     "type": "number"
                 },
+                "ban_reason": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -19928,6 +19955,9 @@
                     "$ref": "#/definitions/model.UsageContext"
                 },
                 "user": {
+                    "type": "string"
+                },
+                "x_forwarded_for": {
                     "type": "string"
                 }
             }
@@ -20646,7 +20676,7 @@
                     "type": "string"
                 },
                 "output": {
-                    "type": "string"
+                    "description": "string or []InputContent"
                 },
                 "role": {
                     "type": "string"
@@ -20783,6 +20813,9 @@
                 },
                 "user": {
                     "description": "https://platform.openai.com/docs/guides/safety-best-practices#end-user-ids",
+                    "type": "string"
+                },
+                "x_forwarded_for": {
                     "type": "string"
                 }
             }

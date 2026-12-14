@@ -69,7 +69,9 @@
     "saving": "Saving...",
     "search": "Search...",
     "all": "All",
-    "timezonePlaceholder": "Enter timezone, e.g. Asia/Shanghai"
+    "timezonePlaceholder": "Enter timezone, e.g. Asia/Shanghai",
+    "banReason": "Ban reason",
+    "disableReasonHint": "State why it is disabled. The reason is shown next to its status."
   },
   "error": {
     "loading": "Failed to load data",
@@ -320,6 +322,7 @@
     "delete": "Delete",
     "enable": "Enable",
     "disable": "Disable",
+    "disableTitle": "Disable API key {{name}}",
     "refresh": "Refresh",
     "copyKey": "Copy Key",
     "never": "Never used",
@@ -1202,6 +1205,7 @@
     "delete": "Delete",
     "enable": "Enable",
     "disable": "Disable",
+    "disableTitle": "Disable group {{name}}",
     "refresh": "Refresh",
     "createKey": "Create API Key",
     "noResults": "No groups found",

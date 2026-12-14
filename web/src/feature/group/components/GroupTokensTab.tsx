@@ -8,11 +8,12 @@ import {
 } from '@tanstack/react-table'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { tokenApi } from '@/api/token'
-import type { Token } from '@/types/token'
+import type { Token, TokenStatusRequest } from '@/types/token'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { StatusBadge } from '@/components/common/StatusBadge'
+import { DisableReasonDialog } from '@/components/common/DisableReasonDialog'
 import {
     MoreHorizontal, Power, PowerOff, Trash2, Plus, Copy, Settings, RefreshCcw, RefreshCw, Search, Pencil, Network
 } from 'lucide-react'
@@ -116,6 +117,8 @@ export function GroupTokensTab({ groupId, onNavigateDashboard }: GroupTokensTabP
     const [tokenToRename, setTokenToRename] = useState<Token | null>(null)
     const [tokenToLimit, setTokenToLimit] = useState<Token | null>(null)
     const [tokenToRotate, setTokenToRotate] = useState<Token | null>(null)
+    const [tokenToDisable, setTokenToDisable] = useState<Token | null>(null)
+    const [isDisabling, setIsDisabling] = useState(false)
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
     const [selectedToken, setSelectedToken] = useState<Token | null>(null)
     const [selectedTokenId, setSelectedTokenId] = useState<number | null>(null)
@@ -146,10 +149,10 @@ export function GroupTokensTab({ groupId, onNavigateDashboard }: GroupTokensTabP
         enabled: !!groupId,
     })
 
-    // Update token status
+    // Update token status: enabling takes effect at once, disabling asks for a reason first
     const statusMutation = useMutation({
-        mutationFn: ({ id, status }: { id: number; status: number }) => {
-            return tokenApi.updateTokenStatus(id, { status })
+        mutationFn: ({ id, status }: { id: number; status: TokenStatusRequest }) => {
+            return tokenApi.updateTokenStatus(id, status)
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['groupTokens', groupId] })
@@ -172,9 +175,24 @@ export function GroupTokensTab({ groupId, onNavigateDashboard }: GroupTokensTabP
         setQuotaDialogOpen(true)
     }
 
-    const handleStatusChange = (id: number, currentStatus: number) => {
-        const newStatus = currentStatus === 2 ? 1 : 2
-        statusMutation.mutate({ id, status: newStatus })
+    const handleStatusChange = (token: Token) => {
+        if (token.status === 2) {
+            statusMutation.mutate({ id: token.id, status: { status: 1 } })
+            return
+        }
+        setTokenToDisable(token)
+    }
+
+    const disableToken = (reason: string) => {
+        if (!tokenToDisable) return
+        setIsDisabling(true)
+        statusMutation.mutate(
+            { id: tokenToDisable.id, status: { status: 2, ban_reason: reason || undefined } },
+            {
+                onSuccess: () => setTokenToDisable(null),
+                onSettled: () => setIsDisabling(false),
+            },
+        )
     }
 
     const copyToClipboard = (text: string) => {
@@ -389,7 +407,7 @@ export function GroupTokensTab({ groupId, onNavigateDashboard }: GroupTokensTabP
             accessorKey: 'status',
             header: () => <div className="font-medium py-3.5 whitespace-nowrap">{t("token.status")}</div>,
             cell: ({ row }) => (
-                <StatusBadge enabled={row.original.status !== 2} />
+                <StatusBadge enabled={row.original.status !== 2} reason={row.original.ban_reason} />
             ),
         },
         {
@@ -426,7 +444,7 @@ export function GroupTokensTab({ groupId, onNavigateDashboard }: GroupTokensTabP
                             {t("token.quota.configure")}
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                            onClick={() => handleStatusChange(row.original.id, row.original.status)}
+                            onSelect={() => handleStatusChange(row.original)}
                             disabled={statusMutation.isPending}
                         >
                             {row.original.status === 2 ? (
@@ -565,6 +583,18 @@ export function GroupTokensTab({ groupId, onNavigateDashboard }: GroupTokensTabP
                     refetch()
                 }}
             />
+
+            {/* Disable reason dialog */}
+            {tokenToDisable && (
+                <DisableReasonDialog
+                    key={`disable-${tokenToDisable.id}`}
+                    title={t('token.disableTitle', { name: tokenToDisable.name })}
+                    confirmText={t('token.disable')}
+                    submitting={isDisabling}
+                    onSubmit={disableToken}
+                    onClose={() => setTokenToDisable(null)}
+                />
+            )}
         </>
     )
 }
