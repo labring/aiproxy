@@ -1561,7 +1561,10 @@ func TestConvertGeminiRequest_NormalizesResponseSchema(t *testing.T) {
 		)
 		require.NoError(t, err)
 
-		result, err := openai.ConvertGeminiToResponsesRequest(&meta.Meta{ActualModel: "gpt-5-codex"}, req)
+		result, err := openai.ConvertGeminiToResponsesRequest(
+			&meta.Meta{ActualModel: "gpt-5-codex"},
+			req,
+		)
 		require.NoError(t, err)
 
 		var got struct {
