@@ -119,7 +119,8 @@ func (t *Throttle) intervalFor(meta *meta.Meta) (time.Duration, bool) {
 }
 
 // flushThrottle drops a Flush that arrives within the interval of the
-// previous one. A flush that is held back schedules one for the end of the
+// previous one, from the handler of the request or from the timer of a
+// held-back flush. A flush that is held back schedules one for the end of the
 // interval: when the events of a burst are followed by a long pause,
 // whatever they wrote still leaves no later than the interval after it was
 // written, not when the next event happens to arrive.
@@ -139,10 +140,13 @@ type flushThrottle struct {
 }
 
 func (w *flushThrottle) Flush() {
-	now := time.Now()
-
 	w.mu.Lock()
 	defer w.mu.Unlock()
+
+	// The clock is read with the lock held, so the time is never older than
+	// the last flush it is measured from: a Flush that waited for a
+	// held-back flush in flight is held back from that flush on.
+	now := time.Now()
 
 	delay := w.interval - now.Sub(w.lastFlush)
 	if delay <= 0 {
@@ -185,7 +189,17 @@ func (w *flushThrottle) flushPending() {
 		return
 	}
 
-	w.passLocked(time.Now())
+	// The timer goes off at the moment a Flush of the handler passes again,
+	// so the two can come up together. A flush that just passed leaves
+	// nothing for the timer to send: what was written after it is held back
+	// from that flush on, and a Flush of the handler schedules the timer
+	// that sends it.
+	now := time.Now()
+	if now.Sub(w.lastFlush) < w.interval {
+		return
+	}
+
+	w.passLocked(now)
 }
 
 func (w *flushThrottle) passLocked(now time.Time) {
