@@ -688,16 +688,43 @@ func convertGeminiContent(
 	return msg
 }
 
+func geminiAllowedFunctionNames(geminiReq *relaymodel.GeminiChatRequest) map[string]struct{} {
+	if geminiReq.ToolConfig == nil ||
+		geminiReq.ToolConfig.FunctionCallingConfig.Mode != relaymodel.GeminiFunctionCallingModeAny ||
+		len(geminiReq.ToolConfig.FunctionCallingConfig.AllowedFunctionNames) <= 1 {
+		return nil
+	}
+
+	allowed := make(
+		map[string]struct{},
+		len(geminiReq.ToolConfig.FunctionCallingConfig.AllowedFunctionNames),
+	)
+	for _, name := range geminiReq.ToolConfig.FunctionCallingConfig.AllowedFunctionNames {
+		allowed[name] = struct{}{}
+	}
+
+	return allowed
+}
+
 func convertGeminiTools(geminiReq *relaymodel.GeminiChatRequest) []relaymodel.ClaudeTool {
 	if len(geminiReq.Tools) == 0 {
 		return nil
 	}
+
+	allowed := geminiAllowedFunctionNames(geminiReq)
 
 	var tools []relaymodel.ClaudeTool
 	for _, geminiTool := range geminiReq.Tools {
 		if fnDecls, ok := geminiTool.FunctionDeclarations.([]any); ok {
 			for _, fnDecl := range fnDecls {
 				if fn, ok := fnDecl.(map[string]any); ok {
+					if allowed != nil {
+						name, _ := fn["name"].(string)
+						if _, ok := allowed[name]; !ok {
+							continue
+						}
+					}
+
 					tools = append(tools, convertGeminiFunctionDeclaration(fn))
 				}
 			}
@@ -768,7 +795,7 @@ func convertGeminiToolConfig(geminiReq *relaymodel.GeminiChatRequest) any {
 	case relaymodel.GeminiFunctionCallingModeAuto:
 		return map[string]any{"type": relaymodel.ToolChoiceAuto}
 	case relaymodel.GeminiFunctionCallingModeAny:
-		if len(geminiReq.ToolConfig.FunctionCallingConfig.AllowedFunctionNames) > 0 {
+		if len(geminiReq.ToolConfig.FunctionCallingConfig.AllowedFunctionNames) == 1 {
 			return map[string]any{
 				"type": relaymodel.ToolChoiceTypeTool,
 				"name": geminiReq.ToolConfig.FunctionCallingConfig.AllowedFunctionNames[0],

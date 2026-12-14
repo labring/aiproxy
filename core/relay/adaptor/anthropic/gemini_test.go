@@ -574,3 +574,108 @@ func TestConvertGeminiRequestToStruct_Tools_NormalizesGeminiSchemaTypes(t *testi
 		t.Errorf("expected lower-case property types %v, got %v", want, schema.Properties)
 	}
 }
+
+func TestConvertGeminiRequestToStruct_AllowedFunctionNamesMultiple(t *testing.T) {
+	t.Run("multiple allowedFunctionNames filter tools and use tool_choice any", func(t *testing.T) {
+		requestJSON := `{
+			"contents": [{"role": "user", "parts": [{"text": "check weather or time"}]}],
+			"tools": [{
+				"functionDeclarations": [
+					{"name": "get_weather", "description": "weather"},
+					{"name": "get_time", "description": "time"},
+					{"name": "delete_all", "description": "danger"}
+				]
+			}],
+			"toolConfig": {
+				"functionCallingConfig": {
+					"mode": "ANY",
+					"allowedFunctionNames": ["get_weather", "get_time"]
+				}
+			}
+		}`
+
+		req, err := http.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/v1beta/models/gemini-pro:generateContent",
+			strings.NewReader(requestJSON),
+		)
+		if err != nil {
+			t.Fatalf("failed to create request: %v", err)
+		}
+
+		req.Header.Set("Content-Type", "application/json")
+
+		claudeReq, err := anthropic.ConvertGeminiRequestToStruct(
+			&meta.Meta{ActualModel: "claude-3-sonnet-20240229"},
+			req,
+		)
+		if err != nil {
+			t.Fatalf("ConvertGeminiRequestToStruct failed: %v", err)
+		}
+
+		wantChoice := map[string]any{"type": relaymodel.ToolChoiceAny}
+		if !reflect.DeepEqual(claudeReq.ToolChoice, wantChoice) {
+			t.Errorf("expected tool_choice %v, got %v", wantChoice, claudeReq.ToolChoice)
+		}
+
+		if len(claudeReq.Tools) != 2 {
+			t.Fatalf("expected 2 filtered tools, got %d", len(claudeReq.Tools))
+		}
+
+		if claudeReq.Tools[0].Name != "get_weather" || claudeReq.Tools[1].Name != "get_time" {
+			t.Errorf(
+				"expected filtered tools [get_weather get_time], got [%s %s]",
+				claudeReq.Tools[0].Name,
+				claudeReq.Tools[1].Name,
+			)
+		}
+	})
+
+	t.Run("single allowedFunctionName still forces that tool", func(t *testing.T) {
+		requestJSON := `{
+			"contents": [{"role": "user", "parts": [{"text": "check weather"}]}],
+			"tools": [{
+				"functionDeclarations": [
+					{"name": "get_weather", "description": "weather"},
+					{"name": "get_time", "description": "time"}
+				]
+			}],
+			"toolConfig": {
+				"functionCallingConfig": {
+					"mode": "ANY",
+					"allowedFunctionNames": ["get_weather"]
+				}
+			}
+		}`
+
+		req, err := http.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/v1beta/models/gemini-pro:generateContent",
+			strings.NewReader(requestJSON),
+		)
+		if err != nil {
+			t.Fatalf("failed to create request: %v", err)
+		}
+
+		req.Header.Set("Content-Type", "application/json")
+
+		claudeReq, err := anthropic.ConvertGeminiRequestToStruct(
+			&meta.Meta{ActualModel: "claude-3-sonnet-20240229"},
+			req,
+		)
+		if err != nil {
+			t.Fatalf("ConvertGeminiRequestToStruct failed: %v", err)
+		}
+
+		wantChoice := map[string]any{"type": relaymodel.ToolChoiceTypeTool, "name": "get_weather"}
+		if !reflect.DeepEqual(claudeReq.ToolChoice, wantChoice) {
+			t.Errorf("expected tool_choice %v, got %v", wantChoice, claudeReq.ToolChoice)
+		}
+
+		if len(claudeReq.Tools) != 2 {
+			t.Fatalf("expected 2 tools, got %d", len(claudeReq.Tools))
+		}
+	})
+}
