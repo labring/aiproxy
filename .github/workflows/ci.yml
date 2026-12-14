@@ -38,7 +38,7 @@ jobs:
       - name: Go test
         working-directory: core
         run: |
-          go test -v -timeout 60s -count=1 ./...
+          go test -v -race -timeout 5m -count=1 ./...
 
   golangci-lint-aiproxy:
     name: Lint AI Proxy
@@ -92,7 +92,7 @@ jobs:
       - name: Go test
         working-directory: mcp-servers
         run: |
-          go test -v -timeout 60s -count=1 ./...
+          go test -v -race -timeout 5m -count=1 ./...
 
   golangci-lint-mcpservers:
     name: Lint MCP Servers
