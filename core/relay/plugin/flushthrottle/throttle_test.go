@@ -4,6 +4,8 @@ package flushthrottle
 import (
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,10 +21,16 @@ import (
 type flushRecorder struct {
 	gin.ResponseWriter
 
-	flushes int
+	// flushes is counted from the timer of a held-back flush, beside the
+	// goroutine of the test.
+	flushes atomic.Int64
 }
 
-func (w *flushRecorder) Flush() { w.flushes++ }
+func (w *flushRecorder) Flush() { w.flushes.Add(1) }
+
+func (w *flushRecorder) flushCount() int {
+	return int(w.flushes.Load())
+}
 
 func newFlushRecorder() *flushRecorder {
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -30,11 +38,70 @@ func newFlushRecorder() *flushRecorder {
 	return &flushRecorder{ResponseWriter: ctx.Writer}
 }
 
-func newThrottle(recorder *flushRecorder, interval time.Duration) *flushThrottle {
+func newThrottle(recorder gin.ResponseWriter, interval time.Duration) *flushThrottle {
 	return &flushThrottle{
 		ResponseWriter: recorder,
 		interval:       interval,
 	}
+}
+
+// flushGateRecorder holds its second flush open until it is released, and
+// reports a write that comes up while that flush is open.
+type flushGateRecorder struct {
+	gin.ResponseWriter
+
+	started chan struct{}
+	release chan struct{}
+
+	mu      sync.Mutex
+	flushes int
+	inFlush bool
+	overlap bool
+}
+
+func newFlushGateRecorder() *flushGateRecorder {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+
+	return &flushGateRecorder{
+		ResponseWriter: ctx.Writer,
+		started:        make(chan struct{}),
+		release:        make(chan struct{}),
+	}
+}
+
+func (w *flushGateRecorder) setInFlush(inFlush bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.inFlush = inFlush
+}
+
+func (w *flushGateRecorder) Flush() {
+	w.mu.Lock()
+	w.flushes++
+	gated := w.flushes == 2
+	w.mu.Unlock()
+
+	if !gated {
+		return
+	}
+
+	w.setInFlush(true)
+	close(w.started)
+	<-w.release
+
+	w.setInFlush(false)
+}
+
+func (w *flushGateRecorder) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.inFlush {
+		w.overlap = true
+	}
+
+	return len(b), nil
 }
 
 // A burst of flushes leaves in one write: the first passes and the ones that
@@ -49,16 +116,16 @@ func TestFlushThrottle(t *testing.T) {
 	w.Flush()
 	w.Flush()
 	w.Flush()
-	assert.Equal(t, 1, recorder.flushes)
+	assert.Equal(t, 1, recorder.flushCount())
 
 	// The held-back flushes leave when their interval is over.
 	time.Sleep(DefaultInterval + 10*time.Millisecond)
-	assert.Equal(t, 2, recorder.flushes)
+	assert.Equal(t, 2, recorder.flushCount())
 
 	time.Sleep(DefaultInterval)
 
 	w.Flush()
-	assert.Equal(t, 3, recorder.flushes)
+	assert.Equal(t, 3, recorder.flushCount())
 }
 
 // Every response gets a throttle of its own, so one response never holds
@@ -74,7 +141,7 @@ func TestFlushThrottlePerResponse(t *testing.T) {
 	other := newThrottle(recorder, DefaultInterval)
 	other.Flush()
 
-	assert.Equal(t, 2, recorder.flushes)
+	assert.Equal(t, 2, recorder.flushCount())
 }
 
 // Whatever a held-back flush left in the buffer leaves no later than the
@@ -86,13 +153,13 @@ func TestFlushThrottleFlushesPendingWithoutFurtherEvents(t *testing.T) {
 	w := newThrottle(recorder, DefaultInterval)
 
 	w.Flush()
-	assert.Equal(t, 1, recorder.flushes)
+	assert.Equal(t, 1, recorder.flushCount())
 
 	w.Flush()
-	assert.Equal(t, 1, recorder.flushes)
+	assert.Equal(t, 1, recorder.flushCount())
 
 	time.Sleep(DefaultInterval + 10*time.Millisecond)
-	assert.Equal(t, 2, recorder.flushes)
+	assert.Equal(t, 2, recorder.flushCount())
 }
 
 // The handler of the request cancels the scheduled flush when it returns.
@@ -108,7 +175,74 @@ func TestFlushThrottleStop(t *testing.T) {
 	w.stop()
 
 	time.Sleep(DefaultInterval + 10*time.Millisecond)
-	assert.Equal(t, 1, recorder.flushes)
+	assert.Equal(t, 1, recorder.flushCount())
+}
+
+// A flush whose timer goes off just before the handler returns cannot be
+// cancelled any more. It finds the throttle stopped once it takes the lock,
+// so nothing touches the writer after the response is over.
+func TestFlushThrottleStopHoldsBackFiredTimer(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	recorder := newFlushRecorder()
+	w := newThrottle(recorder, DefaultInterval)
+
+	w.Flush()
+	w.Flush()
+	w.stop()
+
+	w.flushPending()
+
+	assert.Equal(t, 1, recorder.flushCount())
+}
+
+// A held-back flush runs from its own timer, beside the writes of the
+// handler. A write that comes up while that flush is in flight waits for it:
+// beside it, the writer of the server fails the response with a short write.
+func TestFlushThrottleWaitsForPendingFlush(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	recorder := newFlushGateRecorder()
+	w := newThrottle(recorder, MinInterval)
+
+	w.Flush()
+	w.Flush()
+
+	<-recorder.started
+
+	type writeOutcome struct {
+		n   int
+		err error
+	}
+
+	written := make(chan writeOutcome, 1)
+
+	const data = "data: {}\n\n"
+
+	go func() {
+		n, err := w.WriteString(data)
+		written <- writeOutcome{n, err}
+	}()
+
+	select {
+	case <-written:
+		t.Fatal("a write ran while the held-back flush was in flight")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	close(recorder.release)
+
+	select {
+	case outcome := <-written:
+		assert.NoError(t, outcome.err)
+		assert.Equal(t, len(data), outcome.n)
+	case <-time.After(time.Second):
+		t.Fatal("the write did not resume once the flush was over")
+	}
+
+	assert.False(t, recorder.overlap, "a write came up beside a flush")
+
+	w.stop()
 }
 
 // A held-back flush leaves at the interval of the throttle, not at the
@@ -123,7 +257,7 @@ func TestFlushThrottleHoldsBackForItsInterval(t *testing.T) {
 	w.Flush()
 
 	time.Sleep(2 * MinInterval)
-	assert.Equal(t, 2, recorder.flushes)
+	assert.Equal(t, 2, recorder.flushCount())
 }
 
 func TestIntervalOf(t *testing.T) {
