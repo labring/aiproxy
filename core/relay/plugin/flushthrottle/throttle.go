@@ -126,10 +126,16 @@ func (t *Throttle) intervalFor(meta *meta.Meta) (time.Duration, bool) {
 type flushThrottle struct {
 	gin.ResponseWriter
 
-	interval  time.Duration
+	interval time.Duration
+
+	// mu is held for every call to the writer underneath, from the handler
+	// of the request or from the timer of a held-back flush: that writer
+	// takes one call at a time, and a flush beside a write fails the
+	// response with a short write or garbles what it sends.
 	mu        sync.Mutex
 	lastFlush time.Time
 	pending   *time.Timer
+	stopped   bool
 }
 
 func (w *flushThrottle) Flush() {
@@ -150,12 +156,34 @@ func (w *flushThrottle) Flush() {
 	}
 }
 
+// Write takes the lock a flush takes, so a write never comes up beside a
+// flush that a held-back one runs from its timer.
+func (w *flushThrottle) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *flushThrottle) WriteString(s string) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return w.ResponseWriter.WriteString(s)
+}
+
 // flushPending sends what a held-back flush left in the buffer. It runs from
-// its own timer, while the handler of the request keeps writing: the writer
-// of the server serializes a flush against the writes beside it.
+// its own timer, while the handler of the request keeps writing, and takes
+// the lock its writes take.
 func (w *flushThrottle) flushPending() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+
+	// The timer went off just before stop took the lock: the response is
+	// over, and its writer may already serve another request.
+	if w.stopped {
+		return
+	}
 
 	w.passLocked(time.Now())
 }
@@ -176,6 +204,8 @@ func (w *flushThrottle) passLocked(now time.Time) {
 func (w *flushThrottle) stop() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+
+	w.stopped = true
 
 	if w.pending != nil {
 		w.pending.Stop()
