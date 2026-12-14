@@ -1,6 +1,7 @@
 package cohere
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -233,9 +234,15 @@ func StreamHandler(
 	}
 
 	// A read failure (e.g. the upstream connection dropped) must not be
-	// reported to the client as a completed stream. After the final chunk the
-	// answer is already complete.
-	if err := scanner.Err(); err != nil {
+	// reported to the client as a completed stream, and neither must a clean
+	// EOF before the stream-end event. After the final chunk the answer is
+	// already complete.
+	err := scanner.Err()
+	if err == nil && written && !finished {
+		err = errors.New("stream ended before stream-end")
+	}
+
+	if err != nil {
 		log.Error("error reading stream: " + err.Error())
 
 		if !finished {
