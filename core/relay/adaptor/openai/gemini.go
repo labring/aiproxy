@@ -625,10 +625,30 @@ func convertGeminiSystemToOpenAI(geminiReq *relaymodel.GeminiChatRequest) []rela
 	return nil
 }
 
+func geminiAllowedFunctionNames(geminiReq *relaymodel.GeminiChatRequest) map[string]struct{} {
+	if geminiReq.ToolConfig == nil ||
+		geminiReq.ToolConfig.FunctionCallingConfig.Mode != relaymodel.GeminiFunctionCallingModeAny ||
+		len(geminiReq.ToolConfig.FunctionCallingConfig.AllowedFunctionNames) <= 1 {
+		return nil
+	}
+
+	allowed := make(
+		map[string]struct{},
+		len(geminiReq.ToolConfig.FunctionCallingConfig.AllowedFunctionNames),
+	)
+	for _, name := range geminiReq.ToolConfig.FunctionCallingConfig.AllowedFunctionNames {
+		allowed[name] = struct{}{}
+	}
+
+	return allowed
+}
+
 func convertGeminiToolsToOpenAI(geminiReq *relaymodel.GeminiChatRequest) []relaymodel.Tool {
 	if len(geminiReq.Tools) == 0 {
 		return nil
 	}
+
+	allowed := geminiAllowedFunctionNames(geminiReq)
 
 	var tools []relaymodel.Tool
 	for _, geminiTool := range geminiReq.Tools {
@@ -636,6 +656,12 @@ func convertGeminiToolsToOpenAI(geminiReq *relaymodel.GeminiChatRequest) []relay
 			for _, fnDecl := range fnDecls {
 				if fn, ok := fnDecl.(map[string]any); ok {
 					name, _ := fn["name"].(string)
+					if allowed != nil {
+						if _, ok := allowed[name]; !ok {
+							continue
+						}
+					}
+
 					description, _ := fn["description"].(string)
 
 					parameters := fn["parameters"]
@@ -738,7 +764,7 @@ func convertGeminiToolConfigToOpenAI(geminiReq *relaymodel.GeminiChatRequest) an
 	case relaymodel.GeminiFunctionCallingModeNone:
 		return relaymodel.ToolChoiceNone
 	case relaymodel.GeminiFunctionCallingModeAny:
-		if len(geminiReq.ToolConfig.FunctionCallingConfig.AllowedFunctionNames) > 0 {
+		if len(geminiReq.ToolConfig.FunctionCallingConfig.AllowedFunctionNames) == 1 {
 			return map[string]any{
 				"type": relaymodel.ToolChoiceTypeFunction,
 				"function": map[string]any{
@@ -1154,12 +1180,20 @@ func ConvertGeminiToResponsesRequest(
 
 	// Convert tools
 	if len(geminiReq.Tools) > 0 {
+		allowed := geminiAllowedFunctionNames(geminiReq)
+
 		var tools []relaymodel.ResponseTool
 		for _, geminiTool := range geminiReq.Tools {
 			if fnDecls, ok := geminiTool.FunctionDeclarations.([]any); ok {
 				for _, fnDecl := range fnDecls {
 					if fn, ok := fnDecl.(map[string]any); ok {
 						name, _ := fn["name"].(string)
+						if allowed != nil {
+							if _, ok := allowed[name]; !ok {
+								continue
+							}
+						}
+
 						description, _ := fn["description"].(string)
 
 						parameters := fn["parameters"]

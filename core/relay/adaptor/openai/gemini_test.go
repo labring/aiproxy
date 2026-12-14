@@ -1475,3 +1475,120 @@ func TestConvertGeminiRequest_NormalizesGeminiSchemaTypes(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "null", second["type"])
 }
+
+func TestConvertGeminiRequest_AllowedFunctionNamesMultiple(t *testing.T) {
+	requestJSON := `{
+		"contents": [{"role": "user", "parts": [{"text": "check weather or time"}]}],
+		"tools": [{
+			"functionDeclarations": [
+				{"name": "get_weather", "description": "weather"},
+				{"name": "get_time", "description": "time"},
+				{"name": "delete_all", "description": "danger"}
+			]
+		}],
+		"toolConfig": {
+			"functionCallingConfig": {
+				"mode": "ANY",
+				"allowedFunctionNames": ["get_weather", "get_time"]
+			}
+		}
+	}`
+
+	t.Run("chat completions filters tools and sets tool_choice required", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/v1beta/models/gemini-pro:generateContent",
+			strings.NewReader(requestJSON),
+		)
+		require.NoError(t, err)
+
+		res, err := openai.ConvertGeminiRequest(&meta.Meta{ActualModel: "gpt-4o"}, req)
+		require.NoError(t, err)
+
+		var body struct {
+			Tools []struct {
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tools"`
+			ToolChoice any `json:"tool_choice"`
+		}
+
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&body))
+
+		assert.Equal(t, relaymodel.ToolChoiceRequired, body.ToolChoice)
+		require.Len(t, body.Tools, 2)
+		assert.Equal(t, "get_weather", body.Tools[0].Function.Name)
+		assert.Equal(t, "get_time", body.Tools[1].Function.Name)
+	})
+
+	t.Run("responses api filters tools and sets tool_choice required", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/v1beta/models/gemini-pro:generateContent",
+			strings.NewReader(requestJSON),
+		)
+		require.NoError(t, err)
+
+		res, err := openai.ConvertGeminiToResponsesRequest(&meta.Meta{ActualModel: "gpt-5"}, req)
+		require.NoError(t, err)
+
+		var body struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+			ToolChoice any `json:"tool_choice"`
+		}
+
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&body))
+
+		assert.Equal(t, relaymodel.ToolChoiceRequired, body.ToolChoice)
+		require.Len(t, body.Tools, 2)
+		assert.Equal(t, "get_weather", body.Tools[0].Name)
+		assert.Equal(t, "get_time", body.Tools[1].Name)
+	})
+
+	t.Run("single allowedFunctionName still forces that function", func(t *testing.T) {
+		singleJSON := `{
+			"contents": [{"role": "user", "parts": [{"text": "check weather"}]}],
+			"tools": [{
+				"functionDeclarations": [
+					{"name": "get_weather", "description": "weather"},
+					{"name": "get_time", "description": "time"}
+				]
+			}],
+			"toolConfig": {
+				"functionCallingConfig": {
+					"mode": "ANY",
+					"allowedFunctionNames": ["get_weather"]
+				}
+			}
+		}`
+
+		req, err := http.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/v1beta/models/gemini-pro:generateContent",
+			strings.NewReader(singleJSON),
+		)
+		require.NoError(t, err)
+
+		res, err := openai.ConvertGeminiRequest(&meta.Meta{ActualModel: "gpt-4o"}, req)
+		require.NoError(t, err)
+
+		var body struct {
+			Tools      []any `json:"tools"`
+			ToolChoice any   `json:"tool_choice"`
+		}
+
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&body))
+
+		assert.Len(t, body.Tools, 2)
+		assert.Equal(t, map[string]any{
+			"type":     relaymodel.ToolChoiceTypeFunction,
+			"function": map[string]any{"name": "get_weather"},
+		}, body.ToolChoice)
+	})
+}
