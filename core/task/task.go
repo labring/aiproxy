@@ -82,12 +82,12 @@ func detectIPGroups() {
 	}
 
 	banThreshold := config.GetIPGroupsBanThreshold()
-	whitelist := config.GetIPGroupsWhitelist()
+	whitelist := network.ParseIPList(config.GetIPGroupsWhitelist())
 
 	for ip, groups := range ipGroupList {
 		// The customers of one office or campus share an address: using many
 		// groups from it is no abuse.
-		if network.IsIPInWhitelist(ip, whitelist) {
+		if whitelist.Contains(ip) {
 			continue
 		}
 

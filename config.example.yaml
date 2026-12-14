@@ -241,6 +241,8 @@ options:
   # IP addresses and CIDR ranges the check leaves alone: no report and no
   # ban. For customers who share one address.
   IPGroupsWhitelist: '["203.0.113.7", "198.51.100.0/24"]'
+  # IP addresses and CIDR ranges every model API route answers with 403
+  IPBlacklist: '["192.0.2.7", "192.0.2.0/24"]'
 
   # Log detail settings
   SaveAllLogDetail: "false"

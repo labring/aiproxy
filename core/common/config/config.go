@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/labring/aiproxy/core/common/env"
+	"github.com/labring/aiproxy/core/common/network"
 )
 
 const MaxRetryBudgetSeconds = 180
@@ -35,6 +36,8 @@ var (
 	ipGroupsBanThreshold         atomic.Int64
 	ipGroupsBanMode              atomic.Value
 	ipGroupsWhitelist            atomic.Value
+	ipBlacklist                  atomic.Value
+	ipBlockList                  atomic.Pointer[network.IPList]
 	retryTimes                   atomic.Int64
 	retryBudget                  atomic.Int64
 	defaultChannelModels         atomic.Value
@@ -65,6 +68,7 @@ func init() {
 	groupConsumeLevelRatio.Store(make(map[float64]float64))
 	usageAlertWhitelist.Store(make([]string, 0))
 	ipGroupsWhitelist.Store(make([]string, 0))
+	ipBlacklist.Store(make([]string, 0))
 	notifyNote.Store("")
 	defaultHost.Store("")
 	defaultMCPHost.Store("")
@@ -175,6 +179,24 @@ func GetIPGroupsWhitelist() []string {
 func SetIPGroupsWhitelist(whitelist []string) {
 	whitelist = env.JSON("IP_GROUPS_WHITELIST", whitelist)
 	ipGroupsWhitelist.Store(whitelist)
+}
+
+// GetIPBlacklist returns the IP addresses and CIDR ranges no request of the
+// API is served to.
+func GetIPBlacklist() []string {
+	blacklist, _ := ipBlacklist.Load().([]string)
+	return blacklist
+}
+
+func SetIPBlacklist(blacklist []string) {
+	blacklist = env.JSON("IP_BLACKLIST", blacklist)
+	ipBlacklist.Store(blacklist)
+	ipBlockList.Store(network.ParseIPList(blacklist))
+}
+
+// GetIPBlockList returns GetIPBlacklist parsed. A nil list blocks nothing.
+func GetIPBlockList() *network.IPList {
+	return ipBlockList.Load()
 }
 
 func GetSaveAllLogDetail() bool {
