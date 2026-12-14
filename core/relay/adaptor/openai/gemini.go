@@ -761,6 +761,8 @@ func convertGeminiResponseFormatToOpenAI(
 	}
 
 	if config.ResponseSchema != nil {
+		NormalizeGeminiSchema(config.ResponseSchema)
+
 		return &relaymodel.ResponseFormat{
 			Type: "json_schema",
 			JSONSchema: &relaymodel.JSONSchema{

@@ -1475,3 +1475,110 @@ func TestConvertGeminiRequest_NormalizesGeminiSchemaTypes(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "null", second["type"])
 }
+
+func TestConvertGeminiRequest_NormalizesResponseSchema(t *testing.T) {
+	t.Parallel()
+
+	requestJSON := `{
+		"contents": [{"role":"user","parts":[{"text":"Reply in JSON"}]}],
+		"generationConfig": {
+			"responseMimeType": "application/json",
+			"responseSchema": {
+				"type": "OBJECT",
+				"properties": {
+					"city": {"type": "STRING", "maxLength": "64"},
+					"tags": {
+						"type": "ARRAY",
+						"minItems": "1",
+						"items": {"type": "STRING"}
+					}
+				},
+				"required": ["city"]
+			}
+		}
+	}`
+
+	assertNormalized := func(t *testing.T, schema map[string]any) {
+		t.Helper()
+
+		assert.Equal(t, "object", schema["type"])
+
+		props, ok := schema["properties"].(map[string]any)
+		require.True(t, ok)
+
+		city, ok := props["city"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "string", city["type"])
+		assert.InDelta(t, float64(64), city["maxLength"], 0)
+
+		tags, ok := props["tags"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "array", tags["type"])
+		assert.InDelta(t, float64(1), tags["minItems"], 0)
+
+		items, ok := tags["items"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "string", items["type"])
+	}
+
+	t.Run("chat completions response_format", func(t *testing.T) {
+		t.Parallel()
+
+		req, err := http.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/v1beta/models/gpt-4o:generateContent",
+			strings.NewReader(requestJSON),
+		)
+		require.NoError(t, err)
+
+		result, err := openai.ConvertGeminiRequest(&meta.Meta{ActualModel: "gpt-4o"}, req)
+		require.NoError(t, err)
+
+		var got struct {
+			ResponseFormat struct {
+				Type       string `json:"type"`
+				JSONSchema struct {
+					Name   string         `json:"name"`
+					Schema map[string]any `json:"schema"`
+				} `json:"json_schema"`
+			} `json:"response_format"`
+		}
+		require.NoError(t, json.NewDecoder(result.Body).Decode(&got))
+
+		assert.Equal(t, "json_schema", got.ResponseFormat.Type)
+		assertNormalized(t, got.ResponseFormat.JSONSchema.Schema)
+	})
+
+	t.Run("responses api text.format", func(t *testing.T) {
+		t.Parallel()
+
+		req, err := http.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/v1beta/models/gpt-5-codex:generateContent",
+			strings.NewReader(requestJSON),
+		)
+		require.NoError(t, err)
+
+		result, err := openai.ConvertGeminiToResponsesRequest(
+			&meta.Meta{ActualModel: "gpt-5-codex"},
+			req,
+		)
+		require.NoError(t, err)
+
+		var got struct {
+			Text struct {
+				Format struct {
+					Type   string         `json:"type"`
+					Name   string         `json:"name"`
+					Schema map[string]any `json:"schema"`
+				} `json:"format"`
+			} `json:"text"`
+		}
+		require.NoError(t, json.NewDecoder(result.Body).Decode(&got))
+
+		assert.Equal(t, "json_schema", got.Text.Format.Type)
+		assertNormalized(t, got.Text.Format.Schema)
+	})
+}
