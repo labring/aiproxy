@@ -1,6 +1,7 @@
 package coze
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -153,9 +154,15 @@ func StreamHandler(
 	}
 
 	// A read failure (e.g. the upstream connection dropped) must not be
-	// reported to the client as a completed stream. After the final chunk the
-	// answer is already complete.
-	if err := scanner.Err(); err != nil && !failed {
+	// reported to the client as a completed stream, and neither must a clean
+	// EOF before the final chunk. After the final chunk the answer is already
+	// complete.
+	err := scanner.Err()
+	if err == nil && writed && !finished {
+		err = errors.New("stream ended before done")
+	}
+
+	if err != nil && !failed {
 		log.Error("error reading stream: " + err.Error())
 
 		if !finished {

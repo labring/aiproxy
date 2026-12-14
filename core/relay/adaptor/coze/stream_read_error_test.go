@@ -108,3 +108,18 @@ func TestStreamHandlerIgnoresReadErrorAfterFinalChunk(t *testing.T) {
 	assert.NotContains(t, body, `"error"`)
 	assert.Contains(t, body, "[DONE]")
 }
+
+func TestStreamHandlerForwardsCutStreamOnCleanEOF(t *testing.T) {
+	recorder, err := runStream(
+		t,
+		`data: {"event":"message","message":{"type":"answer","content":"Hel"}}`+"\n",
+		nil,
+	)
+
+	require.Nil(t, err)
+
+	body := recorder.Body.String()
+	assert.Contains(t, body, "Hel")
+	assert.Contains(t, body, `data: {"error":{`)
+	assert.NotContains(t, body, "[DONE]")
+}
