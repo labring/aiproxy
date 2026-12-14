@@ -13,6 +13,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/labring/aiproxy/core/common/config"
 	"github.com/labring/aiproxy/core/common/conv"
+	"github.com/labring/aiproxy/core/common/network"
 	"github.com/labring/aiproxy/core/common/notify"
 	"github.com/labring/aiproxy/core/common/oncall"
 	log "github.com/sirupsen/logrus"
@@ -70,6 +71,13 @@ func initOptionMap() error {
 	optionMap["IPGroupsThreshold"] = strconv.FormatInt(config.GetIPGroupsThreshold(), 10)
 	optionMap["IPGroupsBanThreshold"] = strconv.FormatInt(config.GetIPGroupsBanThreshold(), 10)
 	optionMap["IPGroupsBanMode"] = config.GetIPGroupsBanMode()
+
+	ipGroupsWhitelistJSON, err := sonic.Marshal(config.GetIPGroupsWhitelist())
+	if err != nil {
+		return err
+	}
+
+	optionMap["IPGroupsWhitelist"] = conv.BytesToString(ipGroupsWhitelistJSON)
 	optionMap["SaveAllLogDetail"] = strconv.FormatBool(config.GetSaveAllLogDetail())
 	optionMap["LogDetailRequestBodyMaxSize"] = strconv.FormatInt(
 		config.GetLogDetailRequestBodyMaxSize(),
@@ -305,6 +313,24 @@ func updateOption(key, value string, isInit bool) (err error) {
 		config.SetIPGroupsBanThreshold(ipGroupsBanThreshold)
 	case "IPGroupsBanMode":
 		config.SetIPGroupsBanMode(value)
+	case "IPGroupsWhitelist":
+		var whitelist []string
+
+		err := sonic.Unmarshal(conv.StringToBytes(value), &whitelist)
+		if err != nil {
+			return err
+		}
+
+		for _, entry := range whitelist {
+			if !network.IsWhitelistEntry(entry) {
+				log.Warnf(
+					"IPGroupsWhitelist: %q is neither an IP address nor a CIDR range, it matches nothing",
+					entry,
+				)
+			}
+		}
+
+		config.SetIPGroupsWhitelist(whitelist)
 	case "SaveAllLogDetail":
 		config.SetSaveAllLogDetail(toBool(value))
 	case "LogDetailRequestBodyMaxSize":

@@ -44,3 +44,40 @@ func IsIPInSubnets(ip string, subnets []string) (bool, error) {
 
 	return false, nil
 }
+
+// IsWhitelistEntry tells whether the entry is an IP address or a CIDR range,
+// the two forms a whitelist takes.
+func IsWhitelistEntry(entry string) bool {
+	if net.ParseIP(entry) != nil {
+		return true
+	}
+
+	_, _, err := net.ParseCIDR(entry)
+
+	return err == nil
+}
+
+// IsIPInWhitelist reports whether the IP is one of the whitelist entries. An
+// entry that is neither an IP address nor a CIDR range matches nothing.
+func IsIPInWhitelist(ip string, whitelist []string) bool {
+	addr := net.ParseIP(ip)
+	if addr == nil {
+		return false
+	}
+
+	for _, entry := range whitelist {
+		if entryAddr := net.ParseIP(entry); entryAddr != nil {
+			if entryAddr.Equal(addr) {
+				return true
+			}
+
+			continue
+		}
+
+		if _, ipNet, err := net.ParseCIDR(entry); err == nil && ipNet.Contains(addr) {
+			return true
+		}
+	}
+
+	return false
+}
