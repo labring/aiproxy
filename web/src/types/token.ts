@@ -8,6 +8,8 @@ export interface Token {
     subnets: string[] | null
     models: string[] | null
     status: number
+    // 禁用时记录的原因，重新启用后清空
+    ban_reason?: string
     id: number
     quota: number
     used_amount: number
@@ -51,6 +53,8 @@ export interface TokenUpdateRequest {
 
 export interface TokenStatusRequest {
     status: number
+    // 仅禁用时保存，留空则不带原因
+    ban_reason?: string
 }
 
 // 轮转模式：keep 保持当前存储模式，hash/plain 切换存储模式

@@ -631,6 +631,8 @@ definitions:
         type: boolean
       balance_alert_threshold:
         type: number
+      ban_reason:
+        type: string
       created_at:
         type: string
       group_channel_request_count:
@@ -1297,6 +1299,8 @@ definitions:
     properties:
       accessed_at:
         type: string
+      ban_reason:
+        type: string
       created_at:
         type: string
       expired_at:
@@ -1461,6 +1465,10 @@ definitions:
     type: object
   controller.UpdateGroupStatusRequest:
     properties:
+      ban_reason:
+        description: Why the group is disabled, kept as long as it stays disabled
+        maxLength: 255
+        type: string
       status:
         type: integer
     type: object
@@ -1471,6 +1479,10 @@ definitions:
     type: object
   controller.UpdateGroupsStatusRequest:
     properties:
+      ban_reason:
+        description: Why the groups are disabled, kept as long as they stay disabled
+        maxLength: 255
+        type: string
       groups:
         items:
           type: string
@@ -1490,6 +1502,10 @@ definitions:
     type: object
   controller.UpdateTokenStatusRequest:
     properties:
+      ban_reason:
+        description: Why the token is disabled, kept as long as it stays disabled
+        maxLength: 255
+        type: string
       status:
         type: integer
     type: object
@@ -2315,8 +2331,6 @@ definitions:
         $ref: '#/definitions/model.SummaryDataSet'
       status_2xx_count:
         type: integer
-      status_5xx_count:
-        type: integer
       status_400_count:
         type: integer
       status_429_count:
@@ -2324,6 +2338,8 @@ definitions:
       status_4xx_count:
         type: integer
       status_500_count:
+        type: integer
+      status_5xx_count:
         type: integer
       status_other_count:
         type: integer
@@ -2608,6 +2624,8 @@ definitions:
     properties:
       audio:
         $ref: '#/definitions/model.Audio'
+      dimensions:
+        type: integer
       enable_thinking:
         type: boolean
       frequency_penalty:
@@ -2768,6 +2786,8 @@ definitions:
         type: boolean
       balance_alert_threshold:
         type: number
+      ban_reason:
+        type: string
       created_at:
         type: string
       group_channel_request_count:
@@ -2923,6 +2943,8 @@ definitions:
         $ref: '#/definitions/model.UsageContext'
       user:
         type: string
+      x_forwarded_for:
+        type: string
     type: object
   model.GroupChannelRequestDetail:
     properties:
@@ -3038,15 +3060,15 @@ definitions:
         $ref: '#/definitions/model.SummaryDataSet'
       status_2xx_count:
         type: integer
-      status_5xx_count:
-        type: integer
       status_400_count:
-        type: integer
-      status_429_count:
         type: integer
       status_4xx_count:
         type: integer
       status_500_count:
+        type: integer
+      status_5xx_count:
+        type: integer
+      status_429_count:
         type: integer
       status_other_count:
         type: integer
@@ -3405,7 +3427,7 @@ definitions:
         description: Fields for function_call type
         type: string
       output:
-        type: string
+        description: string or []InputContent
       role:
         type: string
       type:
@@ -3496,6 +3518,8 @@ definitions:
         $ref: '#/definitions/model.UsageContext'
       user:
         description: https://platform.openai.com/docs/guides/safety-best-practices#end-user-ids
+        type: string
+      x_forwarded_for:
         type: string
     type: object
   model.MCPEmbeddingConfig:
@@ -4365,15 +4389,15 @@ definitions:
         type: integer
       status_2xx_count:
         type: integer
+      status_400_count:
+        type: integer
+      status_429_count:
+        type: integer
       status_4xx_count:
         type: integer
       status_500_count:
         type: integer
       status_5xx_count:
-        type: integer
-      status_400_count:
-        type: integer
-      status_429_count:
         type: integer
       status_other_count:
         type: integer
@@ -4460,8 +4484,6 @@ definitions:
         $ref: '#/definitions/model.SummaryDataSet'
       status_2xx_count:
         type: integer
-      status_5xx_count:
-        type: integer
       status_400_count:
         type: integer
       status_429_count:
@@ -4469,6 +4491,8 @@ definitions:
       status_4xx_count:
         type: integer
       status_500_count:
+        type: integer
+      status_5xx_count:
         type: integer
       status_other_count:
         type: integer

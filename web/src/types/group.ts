@@ -52,6 +52,8 @@ export interface GroupModelConfig {
 export interface Group {
     id: string
     status: GroupStatus
+    // 禁用时记录的原因，重新启用后清空
+    ban_reason?: string
     rpm_ratio: number
     tpm_ratio: number
     used_amount: number
@@ -115,6 +117,8 @@ export interface GroupUpdateRequest {
 // Group status update request
 export interface GroupStatusRequest {
     status: GroupStatus
+    // 仅禁用时保存，留空则不带原因
+    ban_reason?: string
 }
 
 // Group dashboard model (from /api/dashboard/:group/models)

@@ -28,6 +28,7 @@ import { AnimatedIcon } from '@/components/ui/animation/components/animated-icon
 import { AnimatedButton } from '@/components/ui/animation/components/animated-button'
 import { Badge } from '@/components/ui/badge'
 import { StatusBadge } from '@/components/common/StatusBadge'
+import { DisableReasonDialog } from '@/components/common/DisableReasonDialog'
 import { format } from 'date-fns'
 import { useGroupSummaryMetrics } from '@/feature/monitor/runtime-hooks'
 
@@ -63,6 +64,8 @@ export function GroupTable() {
     const [tokenDialogOpen, setTokenDialogOpen] = useState(false)
     const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
     const [editingGroup, setEditingGroup] = useState<Group | null>(null)
+    const [groupToDisable, setGroupToDisable] = useState<Group | null>(null)
+    const [isDisabling, setIsDisabling] = useState(false)
     const [isRefreshAnimating, setIsRefreshAnimating] = useState(false)
     const [searchInput, setSearchInput] = useState('')
     const [searchKeyword, setSearchKeyword] = useState<string | undefined>(undefined)
@@ -129,10 +132,25 @@ export function GroupTable() {
         setTokenDialogOpen(true)
     }
 
-    // Handle status change
-    const handleStatusChange = (groupId: string, currentStatus: number) => {
-        const newStatus = currentStatus === 2 ? 1 : 2
-        updateStatus({ groupId, status: { status: newStatus } })
+    // Enabling takes effect at once, disabling asks for a reason first
+    const handleStatusChange = (group: Group) => {
+        if (group.status === 2) {
+            updateStatus({ groupId: group.id, status: { status: 1 } })
+            return
+        }
+        setGroupToDisable(group)
+    }
+
+    const disableGroup = (reason: string) => {
+        if (!groupToDisable) return
+        setIsDisabling(true)
+        updateStatus(
+            { groupId: groupToDisable.id, status: { status: 2, ban_reason: reason || undefined } },
+            {
+                onSuccess: () => setGroupToDisable(null),
+                onSettled: () => setIsDisabling(false),
+            },
+        )
     }
 
     // Refresh groups list
@@ -160,7 +178,7 @@ export function GroupTable() {
             accessorKey: 'status',
             header: () => <div className="font-medium py-3.5 whitespace-nowrap">{t("group.status")}</div>,
             cell: ({ row }) => (
-                <StatusBadge enabled={row.original.status !== 2} label={t(row.original.status === 2 ? "group.disabled" : "group.enabled")} />
+                <StatusBadge enabled={row.original.status !== 2} label={t(row.original.status === 2 ? "group.disabled" : "group.enabled")} reason={row.original.ban_reason} />
             ),
         },
         {
@@ -272,7 +290,7 @@ export function GroupTable() {
                                 {t("group.createKey")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                                onClick={() => handleStatusChange(row.original.id, row.original.status)}
+                                onSelect={() => handleStatusChange(row.original)}
                                 disabled={isStatusUpdating}
                             >
                                 {row.original.status === 2 ? (
@@ -410,6 +428,18 @@ export function GroupTable() {
                 groupId={selectedGroupId}
                 onCreated={() => setSelectedGroupId(null)}
             />
+
+            {/* Disable reason dialog */}
+            {groupToDisable && (
+                <DisableReasonDialog
+                    key={`disable-${groupToDisable.id}`}
+                    title={t('group.disableTitle', { name: groupToDisable.id })}
+                    confirmText={t('group.disable')}
+                    submitting={isDisabling}
+                    onSubmit={disableGroup}
+                    onClose={() => setGroupToDisable(null)}
+                />
+            )}
         </div>
     )
 }

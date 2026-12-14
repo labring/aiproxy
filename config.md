@@ -304,9 +304,13 @@ options:
   LogDetailRequestBodyMaxSize: "10000"
   LogDetailResponseBodyMaxSize: "10000"
 
-  # Rate limiting
-  IPGroupsThreshold: "100"  # Requests per minute
+  # IP groups check: an IP is reported once it uses the threshold number of
+  # groups in an hour, and banned once it uses the ban threshold number
+  IPGroupsThreshold: "100"
   IPGroupsBanThreshold: "200"
+  # What a ban disables: group (default) the groups the IP uses,
+  # token the API tokens of these groups
+  IPGroupsBanMode: "group"
 
   # Retry settings
   RetryTimes: "3"
@@ -325,8 +329,9 @@ options:
 - `RetryLogStorageHours`: How long to keep retry logs (hours)
 - `LogDetailStorageHours`: How long to keep detailed logs (hours)
 - `CleanLogBatchSize`: Batch size for log cleanup operations
-- `IPGroupsThreshold`: Request rate limit per IP
-- `IPGroupsBanThreshold`: Ban threshold for IP
+- `IPGroupsThreshold`: Number of groups an IP uses within an hour to be reported
+- `IPGroupsBanThreshold`: Number of groups an IP uses within an hour to be banned, when it is at least `IPGroupsThreshold`. A ban also blocks the IP for 48 hours
+- `IPGroupsBanMode`: What a ban disables: `group` (default) disables the groups the IP uses, `token` disables the API tokens of these groups and leaves the groups enabled
 - `SaveAllLogDetail`: Whether to save all request/response details
 - `LogDetailRequestBodyMaxSize`: Max size of request body to log
 - `LogDetailResponseBodyMaxSize`: Max size of response body to log

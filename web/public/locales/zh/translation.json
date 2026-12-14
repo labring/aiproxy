@@ -69,7 +69,9 @@
     "saving": "保存中...",
     "search": "搜索...",
     "all": "全部",
-    "timezonePlaceholder": "输入时区，例如 Asia/Shanghai"
+    "timezonePlaceholder": "输入时区，例如 Asia/Shanghai",
+    "banReason": "禁用原因",
+    "disableReasonHint": "填写禁用原因，原因会显示在状态旁。"
   },
   "error": {
     "loading": "数据加载失败",
@@ -309,6 +311,7 @@
     "delete": "删除",
     "enable": "启用",
     "disable": "禁用",
+    "disableTitle": "禁用 API Key {{name}}",
     "refresh": "刷新",
     "copyKey": "复制密钥",
     "never": "从未使用",
@@ -1190,6 +1193,7 @@
     "delete": "删除",
     "enable": "启用",
     "disable": "禁用",
+    "disableTitle": "禁用组别 {{name}}",
     "refresh": "刷新",
     "createKey": "创建 API Key",
     "noResults": "未找到组别",

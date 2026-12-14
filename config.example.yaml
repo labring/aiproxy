@@ -231,9 +231,13 @@ options:
   # Clean log batch size
   CleanLogBatchSize: "1000"
 
-  # IP rate limiting
-  IPGroupsThreshold: "100"  # Requests per minute
-  IPGroupsBanThreshold: "200"  # Ban threshold
+  # IP groups check: an IP is reported once it uses the threshold number of
+  # groups in an hour, and banned once it uses the ban threshold number
+  IPGroupsThreshold: "100"
+  IPGroupsBanThreshold: "200"
+  # What a ban disables: group (default) the groups the IP uses,
+  # token the API tokens of these groups
+  IPGroupsBanMode: "group"
 
   # Log detail settings
   SaveAllLogDetail: "false"

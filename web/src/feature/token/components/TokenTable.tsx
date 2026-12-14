@@ -1,4 +1,5 @@
 import { StatusBadge } from '@/components/common/StatusBadge'
+import { DisableReasonDialog } from '@/components/common/DisableReasonDialog'
 // src/feature/token/components/TokenTable.tsx
 import { useState, useCallback, useMemo } from 'react'
 import {
@@ -123,6 +124,8 @@ export function TokenTable() {
     const [tokenToRename, setTokenToRename] = useState<Token | null>(null)
     const [tokenToLimit, setTokenToLimit] = useState<Token | null>(null)
     const [tokenToRotate, setTokenToRotate] = useState<Token | null>(null)
+    const [tokenToDisable, setTokenToDisable] = useState<Token | null>(null)
+    const [isDisabling, setIsDisabling] = useState(false)
     const [selectedTokenId, setSelectedTokenId] = useState<number | null>(null)
     const [selectedToken, setSelectedToken] = useState<Token | null>(null)
     const [groupDialogOpen, setGroupDialogOpen] = useState(false)
@@ -190,10 +193,25 @@ export function TokenTable() {
         setQuotaDialogOpen(true)
     }
 
-    // 更新Token状态
-    const handleStatusChange = (id: number, currentStatus: number) => {
-        const newStatus = currentStatus === 2 ? 1 : 2
-        updateStatus({ id, status: { status: newStatus } })
+    // 更新Token状态：启用直接生效，禁用先填写原因
+    const handleStatusChange = (token: Token) => {
+        if (token.status === 2) {
+            updateStatus({ id: token.id, status: { status: 1 } })
+            return
+        }
+        setTokenToDisable(token)
+    }
+
+    const disableToken = (reason: string) => {
+        if (!tokenToDisable) return
+        setIsDisabling(true)
+        updateStatus(
+            { id: tokenToDisable.id, status: { status: 2, ban_reason: reason || undefined } },
+            {
+                onSuccess: () => setTokenToDisable(null),
+                onSettled: () => setIsDisabling(false),
+            },
+        )
     }
 
     // 复制Token到剪贴板
@@ -467,7 +485,7 @@ export function TokenTable() {
             accessorKey: 'status',
             header: () => <div className="font-medium py-3.5 whitespace-nowrap">{t("token.status")}</div>,
             cell: ({ row }) => (
-                <StatusBadge enabled={row.original.status !== 2} />
+                <StatusBadge enabled={row.original.status !== 2} reason={row.original.ban_reason} />
             ),
         },
         {
@@ -506,7 +524,7 @@ export function TokenTable() {
                             {t("token.quota.configure")}
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                            onClick={() => handleStatusChange(row.original.id, row.original.status)}
+                            onSelect={() => handleStatusChange(row.original)}
                             disabled={isStatusUpdating}
                         >
                             {row.original.status === 2 ? (
@@ -612,6 +630,18 @@ export function TokenTable() {
 
             {tokenToRotate && (
                 <RotateTokenDialog key={`rotate-${tokenToRotate.id}`} token={tokenToRotate} onClose={() => setTokenToRotate(null)} />
+            )}
+
+            {/* 禁用原因对话框 */}
+            {tokenToDisable && (
+                <DisableReasonDialog
+                    key={`disable-${tokenToDisable.id}`}
+                    title={t('token.disableTitle', { name: tokenToDisable.name })}
+                    confirmText={t('token.disable')}
+                    submitting={isDisabling}
+                    onSubmit={disableToken}
+                    onClose={() => setTokenToDisable(null)}
+                />
             )}
 
             {/* Token限额配置对话框 */}

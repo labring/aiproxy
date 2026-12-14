@@ -227,6 +227,8 @@ func UpdateGroupTPMRatio(c *gin.Context) {
 
 type UpdateGroupStatusRequest struct {
 	Status int `json:"status"`
+	// Why the group is disabled, kept as long as it stays disabled
+	BanReason string `json:"ban_reason" binding:"max=255"`
 }
 
 // UpdateGroupStatus godoc
@@ -256,7 +258,7 @@ func UpdateGroupStatus(c *gin.Context) {
 		return
 	}
 
-	err = model.UpdateGroupStatus(group, req.Status)
+	err = model.UpdateGroupStatus(group, req.Status, req.BanReason)
 	if err != nil {
 		middleware.ErrorResponse(c, http.StatusInternalServerError, err.Error())
 		return
@@ -321,8 +323,10 @@ func DeleteGroups(c *gin.Context) {
 }
 
 type UpdateGroupsStatusRequest struct {
-	Status int      `json:"status"`
-	Groups []string `json:"groups"`
+	Status int `json:"status"`
+	// Why the groups are disabled, kept as long as they stay disabled
+	BanReason string   `json:"ban_reason" binding:"max=255"`
+	Groups    []string `json:"groups"`
 }
 
 // UpdateGroupsStatus godoc
@@ -345,7 +349,7 @@ func UpdateGroupsStatus(c *gin.Context) {
 		return
 	}
 
-	_, err = model.UpdateGroupsStatus(req.Groups, req.Status)
+	_, err = model.UpdateGroupsStatus(req.Groups, req.Status, req.BanReason)
 	if err != nil {
 		middleware.ErrorResponse(c, http.StatusInternalServerError, err.Error())
 		return

@@ -31,6 +31,7 @@ type Group struct {
 	PublicMCPReusingParams   []PublicMCPReusingParam `json:"-"                           gorm:"foreignKey:GroupID"`
 	GroupMCPs                []GroupMCP              `json:"-"                           gorm:"foreignKey:GroupID"`
 	Status                   int                     `json:"status"                      gorm:"default:1;index"`
+	BanReason                string                  `json:"ban_reason,omitempty"        gorm:"size:255"`
 	RPMRatio                 float64                 `json:"rpm_ratio,omitempty"         gorm:"index"`
 	TPMRatio                 float64                 `json:"tpm_ratio,omitempty"         gorm:"index"`
 	UsedAmount               float64                 `json:"used_amount"                 gorm:"index"`
@@ -429,7 +430,9 @@ func UpdateGroup(id string, update UpdateGroupRequest) (group *Group, err error)
 	}
 
 	if group.Status != 0 {
-		selects = append(selects, "status")
+		// A new status comes without a reason: the one of an earlier ban
+		// would no longer tell why the group has its status.
+		selects = append(selects, "status", "ban_reason")
 	}
 
 	result := DB.
@@ -514,7 +517,7 @@ func UpdateGroupTPMRatio(id string, tpmRatio float64) (err error) {
 	return HandleUpdateResult(result, ErrGroupNotFound)
 }
 
-func UpdateGroupStatus(id string, status int) (err error) {
+func UpdateGroupStatus(id string, status int, banReason string) (err error) {
 	defer func() {
 		if err == nil {
 			if err := CacheUpdateGroupStatus(id, status); err != nil {
@@ -523,12 +526,18 @@ func UpdateGroupStatus(id string, status int) (err error) {
 		}
 	}()
 
-	result := DB.Model(&Group{}).Where("id = ?", id).Update("status", status)
+	result := DB.Model(&Group{}).
+		Where("id = ?", id).
+		Updates(statusUpdate(status, banReason))
 
 	return HandleUpdateResult(result, ErrGroupNotFound)
 }
 
-func UpdateGroupsStatus(ids []string, status int) (rowsAffected int64, err error) {
+func UpdateGroupsStatus(
+	ids []string,
+	status int,
+	banReason string,
+) (rowsAffected int64, err error) {
 	defer func() {
 		if err == nil {
 			for _, id := range ids {
@@ -541,7 +550,7 @@ func UpdateGroupsStatus(ids []string, status int) (rowsAffected int64, err error
 
 	result := DB.Model(&Group{}).
 		Where("id IN (?) AND status != ?", ids, status).
-		Update("status", status)
+		Updates(statusUpdate(status, banReason))
 
 	return result.RowsAffected, result.Error
 }

@@ -46,6 +46,7 @@ type Token struct {
 	GroupChannelModels []string        `json:"group_channel_models"  gorm:"serializer:fastjson;type:text"`
 	GroupChannelSets   []string        `json:"group_channel_sets"    gorm:"serializer:fastjson;type:text"`
 	Status             int             `json:"status"                gorm:"default:1;index"`
+	BanReason          string          `json:"ban_reason,omitempty"  gorm:"size:255"`
 	ID                 int             `json:"id"                    gorm:"primaryKey"`
 
 	UsedAmount               float64 `json:"used_amount"                 gorm:"index"`
@@ -584,7 +585,7 @@ func GetTokenByID(id int) (*Token, error) {
 	return &token, HandleNotFound(err, ErrTokenNotFound)
 }
 
-func UpdateTokenStatus(id, status int) (err error) {
+func UpdateTokenStatus(id, status int, banReason string) (err error) {
 	token := Token{ID: id}
 	defer func() {
 		if err == nil {
@@ -602,16 +603,12 @@ func UpdateTokenStatus(id, status int) (err error) {
 			},
 		}).
 		Where("id = ?", id).
-		Updates(
-			map[string]any{
-				"status": status,
-			},
-		)
+		Updates(statusUpdate(status, banReason))
 
 	return HandleUpdateResult(result, ErrTokenNotFound)
 }
 
-func UpdateGroupTokenStatus(group string, id, status int) (err error) {
+func UpdateGroupTokenStatus(group string, id, status int, banReason string) (err error) {
 	if id == 0 || group == "" {
 		return errors.New("id or group is empty")
 	}
@@ -633,13 +630,48 @@ func UpdateGroupTokenStatus(group string, id, status int) (err error) {
 			},
 		}).
 		Where("id = ? and group_id = ?", id, group).
-		Updates(
-			map[string]any{
-				"status": status,
-			},
-		)
+		Updates(statusUpdate(status, banReason))
 
 	return HandleUpdateResult(result, ErrTokenNotFound)
+}
+
+// UpdateGroupTokensStatus sets the status of every token of the groups that
+// has another one. It returns how many tokens changed.
+func UpdateGroupTokensStatus(
+	groups []string,
+	status int,
+	banReason string,
+) (rowsAffected int64, err error) {
+	if len(groups) == 0 {
+		return 0, nil
+	}
+
+	// The cache of a token is keyed by its hash, so the hashes are read
+	// before the update: they are the tokens whose cached status may be
+	// stale afterwards.
+	var keyHashes []string
+
+	if err := DB.Model(&Token{}).
+		Where("group_id IN (?) AND status != ?", groups, status).
+		Pluck("key_hash", &keyHashes).
+		Error; err != nil {
+		return 0, err
+	}
+
+	result := DB.Model(&Token{}).
+		Where("group_id IN (?) AND status != ?", groups, status).
+		Updates(statusUpdate(status, banReason))
+	if result.Error != nil {
+		return 0, result.Error
+	}
+
+	for _, keyHash := range keyHashes {
+		if err := CacheUpdateTokenStatus(keyHash, status); err != nil {
+			log.Error("update token status in cache failed: " + err.Error())
+		}
+	}
+
+	return result.RowsAffected, nil
 }
 
 func DeleteGroupTokenByID(groupID string, id int) (err error) {
@@ -979,7 +1011,9 @@ func UpdateToken(id int, update UpdateTokenRequest) (token *Token, err error) {
 	}
 
 	if update.Status != 0 {
-		selects = append(selects, "status")
+		// A new status comes without a reason: the one of an earlier ban
+		// would no longer tell why the token has its status.
+		selects = append(selects, "status", "ban_reason")
 	}
 
 	if len(selects) == 0 {
@@ -1121,7 +1155,9 @@ func UpdateGroupToken(
 	}
 
 	if update.Status != 0 {
-		selects = append(selects, "status")
+		// A new status comes without a reason: the one of an earlier ban
+		// would no longer tell why the token has its status.
+		selects = append(selects, "status", "ban_reason")
 	}
 
 	if len(selects) == 0 {

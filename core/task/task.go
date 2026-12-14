@@ -97,26 +97,17 @@ func detectIPGroups() {
 		}
 
 		if banThreshold >= threshold && len(groups) >= int(banThreshold) {
-			rowsAffected, err := model.UpdateGroupsStatus(groups, model.GroupStatusDisabled)
+			rowsAffected, err := banIPGroups(ip, groups, groupsJSON, banThreshold)
 			if err != nil {
 				notify.ErrorThrottle(
 					"detectIPGroupsBan",
 					time.Minute,
-					"update groups status failed",
+					"disable the groups or the tokens of an IP failed",
 					err.Error(),
 				)
 			}
 
 			if rowsAffected > 0 {
-				notify.Warn(
-					fmt.Sprintf(
-						"Suspicious activity: IP %s is using %d groups (exceeds ban threshold of %d). IP and all groups have been disabled.",
-						ip,
-						len(groups),
-						banThreshold,
-					),
-					groupsJSON,
-				)
 				ipblack.SetIPBlackAnyWay(ip, time.Hour*48)
 			}
 
@@ -140,6 +131,55 @@ func detectIPGroups() {
 			groupsJSON,
 		)
 	}
+}
+
+// banIPGroups disables the groups an IP used, or the tokens of these groups
+// by the ban mode, and leaves the reason on every one it disables. It
+// returns how many of them changed.
+func banIPGroups(
+	ip string,
+	groups []string,
+	groupsJSON string,
+	banThreshold int64,
+) (rowsAffected int64, err error) {
+	banReason := fmt.Sprintf(
+		"Auto-banned: IP %s used %d groups in an hour (ban threshold %d)",
+		ip,
+		len(groups),
+		banThreshold,
+	)
+
+	var disabled string
+
+	if config.GetIPGroupsBanMode() == config.BanModeToken {
+		disabled = "all tokens of these groups"
+		rowsAffected, err = model.UpdateGroupTokensStatus(
+			groups,
+			model.TokenStatusDisabled,
+			banReason,
+		)
+	} else {
+		disabled = "all groups"
+		rowsAffected, err = model.UpdateGroupsStatus(groups, model.GroupStatusDisabled, banReason)
+	}
+
+	if err != nil || rowsAffected == 0 {
+		return rowsAffected, err
+	}
+
+	notify.Warn(
+		fmt.Sprintf(
+			"Suspicious activity: IP %s is using %d groups (exceeds ban threshold of %d). "+
+				"IP and %s have been disabled.",
+			ip,
+			len(groups),
+			banThreshold,
+			disabled,
+		),
+		groupsJSON,
+	)
+
+	return rowsAffected, nil
 }
 
 // UsageAlertTask 用量异常告警任务

@@ -16608,6 +16608,9 @@ const docTemplate = `{
                 "balance_alert_threshold": {
                     "type": "number"
                 },
+                "ban_reason": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -17612,6 +17615,9 @@ const docTemplate = `{
                 "accessed_at": {
                     "type": "string"
                 },
+                "ban_reason": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -17859,6 +17865,11 @@ const docTemplate = `{
         "controller.UpdateGroupStatusRequest": {
             "type": "object",
             "properties": {
+                "ban_reason": {
+                    "description": "Why the group is disabled, kept as long as it stays disabled",
+                    "type": "string",
+                    "maxLength": 255
+                },
                 "status": {
                     "type": "integer"
                 }
@@ -17875,6 +17886,11 @@ const docTemplate = `{
         "controller.UpdateGroupsStatusRequest": {
             "type": "object",
             "properties": {
+                "ban_reason": {
+                    "description": "Why the groups are disabled, kept as long as they stay disabled",
+                    "type": "string",
+                    "maxLength": 255
+                },
                 "groups": {
                     "type": "array",
                     "items": {
@@ -17905,6 +17921,11 @@ const docTemplate = `{
         "controller.UpdateTokenStatusRequest": {
             "type": "object",
             "properties": {
+                "ban_reason": {
+                    "description": "Why the token is disabled, kept as long as it stays disabled",
+                    "type": "string",
+                    "maxLength": 255
+                },
                 "status": {
                     "type": "integer"
                 }
@@ -19465,6 +19486,9 @@ const docTemplate = `{
                 "audio": {
                     "$ref": "#/definitions/model.Audio"
                 },
+                "dimensions": {
+                    "type": "integer"
+                },
                 "enable_thinking": {
                     "type": "boolean"
                 },
@@ -19705,6 +19729,9 @@ const docTemplate = `{
                 "balance_alert_threshold": {
                     "type": "number"
                 },
+                "ban_reason": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -19937,6 +19964,9 @@ const docTemplate = `{
                     "$ref": "#/definitions/model.UsageContext"
                 },
                 "user": {
+                    "type": "string"
+                },
+                "x_forwarded_for": {
                     "type": "string"
                 }
             }
@@ -20655,7 +20685,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "output": {
-                    "type": "string"
+                    "description": "string or []InputContent"
                 },
                 "role": {
                     "type": "string"
@@ -20792,6 +20822,9 @@ const docTemplate = `{
                 },
                 "user": {
                     "description": "https://platform.openai.com/docs/guides/safety-best-practices#end-user-ids",
+                    "type": "string"
+                },
+                "x_forwarded_for": {
                     "type": "string"
                 }
             }

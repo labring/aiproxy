@@ -79,6 +79,8 @@ type (
 
 	UpdateTokenStatusRequest struct {
 		Status int `json:"status"`
+		// Why the token is disabled, kept as long as it stays disabled
+		BanReason string `json:"ban_reason" binding:"max=255"`
 	}
 
 	UpdateTokenNameRequest struct {
@@ -710,7 +712,7 @@ func UpdateTokenStatus(c *gin.Context) {
 		return
 	}
 
-	if err := model.UpdateTokenStatus(id, req.Status); err != nil {
+	if err := model.UpdateTokenStatus(id, req.Status, req.BanReason); err != nil {
 		middleware.ErrorResponse(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -746,7 +748,7 @@ func UpdateGroupTokenStatus(c *gin.Context) {
 		return
 	}
 
-	if err := model.UpdateGroupTokenStatus(group, id, req.Status); err != nil {
+	if err := model.UpdateGroupTokenStatus(group, id, req.Status, req.BanReason); err != nil {
 		middleware.ErrorResponse(c, http.StatusInternalServerError, err.Error())
 		return
 	}
