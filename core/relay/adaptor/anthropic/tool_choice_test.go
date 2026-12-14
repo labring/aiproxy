@@ -9,6 +9,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/adaptor/anthropic"
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/labring/aiproxy/core/relay/mode"
+	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -133,6 +134,117 @@ func TestOpenAIConvertRequest_ParallelToolCalls(t *testing.T) {
 			data, err := sonic.Marshal(claudeReq.ToolChoice)
 			require.NoError(t, err)
 			assert.JSONEq(t, tt.want, string(data))
+		})
+	}
+}
+
+func TestOpenAIConvertRequest_ThinkingWithToolChoiceAndSampling(t *testing.T) {
+	tests := []struct {
+		name             string
+		model            string
+		body             string
+		wantThinkingType string
+		wantTempNil      bool
+		wantTopK         int
+		wantTopPNil      bool
+	}{
+		{
+			name:  "manual thinking omitted when tool_choice is required",
+			model: "claude-sonnet-4-5",
+			body: `{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hi"}],` +
+				`"reasoning_effort":"medium","temperature":0.5,` +
+				`"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}],` +
+				`"tool_choice":"required"}`,
+			wantThinkingType: "",
+			wantTempNil:      false,
+			wantTopK:         0,
+			wantTopPNil:      true,
+		},
+		{
+			name:  "manual thinking omitted when tool_choice forces named tool",
+			model: "claude-sonnet-4-5",
+			body: `{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hi"}],` +
+				`"reasoning_effort":"medium","temperature":0.5,` +
+				`"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}],` +
+				`"tool_choice":{"type":"function","function":{"name":"f"}}}`,
+			wantThinkingType: "",
+			wantTempNil:      false,
+			wantTopK:         0,
+			wantTopPNil:      true,
+		},
+		{
+			name:  "adaptive thinking preserved when tool_choice is required",
+			model: "claude-opus-4-6",
+			body: `{"model":"claude-opus-4-6","messages":[{"role":"user","content":"hi"}],` +
+				`"reasoning_effort":"medium",` +
+				`"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}],` +
+				`"tool_choice":"required"}`,
+			wantThinkingType: relaymodel.ClaudeThinkingTypeAdaptive,
+			wantTempNil:      true,
+			wantTopK:         0,
+			wantTopPNil:      true,
+		},
+		{
+			name:  "manual thinking kept with auto tool_choice and clears top_k and low top_p",
+			model: "claude-sonnet-4-5",
+			body: `{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hi"}],` +
+				`"reasoning_effort":"medium","temperature":0.7,"top_k":40,"top_p":0.8,` +
+				`"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}],` +
+				`"tool_choice":"auto"}`,
+			wantThinkingType: relaymodel.ClaudeThinkingTypeEnabled,
+			wantTempNil:      true,
+			wantTopK:         0,
+			wantTopPNil:      true,
+		},
+		{
+			name:  "manual thinking preserves top_p >= 0.95",
+			model: "claude-sonnet-4-5",
+			body: `{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hi"}],` +
+				`"reasoning_effort":"medium","top_p":0.95,"top_k":40}`,
+			wantThinkingType: relaymodel.ClaudeThinkingTypeEnabled,
+			wantTempNil:      true,
+			wantTopK:         0,
+			wantTopPNil:      false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"http://localhost/v1/chat/completions",
+				bytes.NewBufferString(tt.body),
+			)
+			require.NoError(t, err)
+
+			claudeReq, err := anthropic.OpenAIConvertRequest(&meta.Meta{
+				ActualModel: tt.model,
+				OriginModel: tt.model,
+				Mode:        mode.ChatCompletions,
+			}, req)
+			require.NoError(t, err)
+
+			if tt.wantThinkingType == "" {
+				assert.Nil(t, claudeReq.Thinking)
+			} else {
+				require.NotNil(t, claudeReq.Thinking)
+				assert.Equal(t, tt.wantThinkingType, claudeReq.Thinking.Type)
+			}
+
+			if tt.wantTempNil {
+				assert.Nil(t, claudeReq.Temperature)
+			} else {
+				assert.NotNil(t, claudeReq.Temperature)
+			}
+
+			assert.Equal(t, tt.wantTopK, claudeReq.TopK)
+
+			if tt.wantTopPNil {
+				assert.Nil(t, claudeReq.TopP)
+			} else {
+				assert.NotNil(t, claudeReq.TopP)
+			}
 		})
 	}
 }
