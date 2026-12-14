@@ -54,33 +54,30 @@ func runOpenAIChatStream(t *testing.T, model, body string) *httptest.ResponseRec
 	return w
 }
 
-func TestStreamHandlerCutBeforeDoneWithoutFinishReason(t *testing.T) {
+// A stream the upstream ended without [DONE] ends the same way for the
+// client: [DONE] is not added, and neither is an error the upstream did not
+// send.
+func TestStreamHandlerEndsCutStreamAsUpstreamDid(t *testing.T) {
 	w := runOpenAIChatStream(t, "gpt-4o", streamCutChunk+"\n\n")
 
-	out := w.Body.String()
-	assert.Contains(t, out, "Hel")
-	assert.Contains(t, out, "before [DONE]")
-	assert.NotContains(t, out, "data: [DONE]")
+	assert.Equal(t, streamCutChunk+"\n\n", w.Body.String())
 }
 
-func TestStreamHandlerFinishReasonWithoutDoneIsCut(t *testing.T) {
-	// [DONE] is the end marker of the protocol: a stream that stops after a
-	// finish_reason without it is a cut one.
+// [DONE] is the end marker of the protocol, so a stream that stops after a
+// finish_reason without it is ended the same way: as the upstream sent it.
+func TestStreamHandlerFinishReasonWithoutDoneEndsAsUpstreamSent(t *testing.T) {
 	w := runOpenAIChatStream(t, "gpt-4o", streamStopChunk+"\n\n")
 
-	out := w.Body.String()
-	assert.Contains(t, out, "Hel")
-	assert.Contains(t, out, "before [DONE]")
-	assert.NotContains(t, out, "data: [DONE]")
+	assert.Equal(t, streamStopChunk+"\n\n", w.Body.String())
 }
 
 func TestStreamHandlerDoneWithoutFinishReason(t *testing.T) {
 	w := runOpenAIChatStream(t, "gpt-4o", streamCutChunk+"\n\ndata: [DONE]\n\n")
 
 	out := w.Body.String()
-	assert.Contains(t, out, "Hel")
+	assert.Contains(t, out, streamCutChunk)
 	assert.Contains(t, out, "data: [DONE]")
-	assert.NotContains(t, out, "before [DONE]")
+	assert.NotContains(t, out, `"error"`)
 }
 
 func TestStreamHandlerDoneAfterUsage(t *testing.T) {
@@ -95,5 +92,5 @@ func TestStreamHandlerDoneAfterUsage(t *testing.T) {
 	out := w.Body.String()
 	assert.Contains(t, out, streamUsageChunk)
 	assert.Contains(t, out, "data: [DONE]")
-	assert.NotContains(t, out, "before [DONE]")
+	assert.NotContains(t, out, `"error"`)
 }

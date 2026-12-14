@@ -833,12 +833,12 @@ func StreamHandler(
 
 	// A clean EOF is not a completed reply: OpenAI-compatible servers signal
 	// the end with [DONE]. Emitting one here would present a cut stream as
-	// done.
+	// done. The stream is passed on as the upstream sent it, so an error it
+	// did not send is not added either: the stream ends here the way the
+	// upstream ended it, and the cut goes to the log.
 	if !failed && !sawDone {
-		err := errors.New("stream ended before [DONE] without finish_reason")
-		log.Error(err.Error())
+		log.Error("stream ended before [DONE]")
 
-		_ = render.OpenaiObjectData(c, streamReadError(meta, err))
 		failed = true
 	}
 
