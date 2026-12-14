@@ -19,6 +19,7 @@ import (
 	"github.com/labring/aiproxy/core/common/consume"
 	"github.com/labring/aiproxy/core/common/conv"
 	"github.com/labring/aiproxy/core/common/ipblack"
+	"github.com/labring/aiproxy/core/common/network"
 	"github.com/labring/aiproxy/core/common/notify"
 	"github.com/labring/aiproxy/core/common/oncall"
 	"github.com/labring/aiproxy/core/common/trylock"
@@ -81,7 +82,15 @@ func detectIPGroups() {
 	}
 
 	banThreshold := config.GetIPGroupsBanThreshold()
+	whitelist := config.GetIPGroupsWhitelist()
+
 	for ip, groups := range ipGroupList {
+		// The customers of one office or campus share an address: using many
+		// groups from it is no abuse.
+		if network.IsIPInWhitelist(ip, whitelist) {
+			continue
+		}
+
 		slices.Sort(groups)
 
 		groupsJSON, err := sonic.MarshalString(groups)

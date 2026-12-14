@@ -238,6 +238,9 @@ options:
   # What a ban disables: group (default) the groups the IP uses,
   # token the API tokens of these groups
   IPGroupsBanMode: "group"
+  # IP addresses and CIDR ranges the check leaves alone: no report and no
+  # ban. For customers who share one address.
+  IPGroupsWhitelist: '["203.0.113.7", "198.51.100.0/24"]'
 
   # Log detail settings
   SaveAllLogDetail: "false"

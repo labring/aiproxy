@@ -34,6 +34,7 @@ var (
 	ipGroupsThreshold            atomic.Int64
 	ipGroupsBanThreshold         atomic.Int64
 	ipGroupsBanMode              atomic.Value
+	ipGroupsWhitelist            atomic.Value
 	retryTimes                   atomic.Int64
 	retryBudget                  atomic.Int64
 	defaultChannelModels         atomic.Value
@@ -63,6 +64,7 @@ func init() {
 	defaultChannelModelMapping.Store(make(map[int]map[string]string))
 	groupConsumeLevelRatio.Store(make(map[float64]float64))
 	usageAlertWhitelist.Store(make([]string, 0))
+	ipGroupsWhitelist.Store(make([]string, 0))
 	notifyNote.Store("")
 	defaultHost.Store("")
 	defaultMCPHost.Store("")
@@ -161,6 +163,18 @@ func SetIPGroupsBanMode(mode string) {
 	}
 
 	ipGroupsBanMode.Store(mode)
+}
+
+// GetIPGroupsWhitelist returns the IP addresses and CIDR ranges the IP
+// groups check leaves alone.
+func GetIPGroupsWhitelist() []string {
+	whitelist, _ := ipGroupsWhitelist.Load().([]string)
+	return whitelist
+}
+
+func SetIPGroupsWhitelist(whitelist []string) {
+	whitelist = env.JSON("IP_GROUPS_WHITELIST", whitelist)
+	ipGroupsWhitelist.Store(whitelist)
 }
 
 func GetSaveAllLogDetail() bool {
