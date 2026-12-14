@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/config"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -28,6 +29,11 @@ func SetIPBlackAnyWay(ip string, duration time.Duration) {
 }
 
 func GetIPIsBlockAnyWay(ctx context.Context, ip string) bool {
+	// What IPBlacklist lists is blocked for good: there is nothing to look up.
+	if config.GetIPBlockList().Contains(ip) {
+		return true
+	}
+
 	if ok, exists := cacheGetIPBlackLocal(ip); exists {
 		return ok
 	}

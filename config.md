@@ -314,6 +314,8 @@ options:
   # IP addresses and CIDR ranges the check leaves alone: no report and no
   # ban. For customers who share one address.
   IPGroupsWhitelist: '["203.0.113.7", "198.51.100.0/24"]'
+  # IP addresses and CIDR ranges every model API route answers with 403
+  IPBlacklist: '["192.0.2.7", "192.0.2.0/24"]'
 
   # Retry settings
   RetryTimes: "3"
@@ -336,6 +338,7 @@ options:
 - `IPGroupsBanThreshold`: Number of groups an IP uses within an hour to be banned, when it is at least `IPGroupsThreshold`. A ban also blocks the IP for 48 hours
 - `IPGroupsBanMode`: What a ban disables: `group` (default) disables the groups the IP uses, `token` disables the API tokens of these groups and leaves the groups enabled
 - `IPGroupsWhitelist`: JSON list of IP addresses and CIDR ranges the IP groups check leaves alone: no report and no ban. The `IP_GROUPS_WHITELIST` environment variable overrides it
+- `IPBlacklist`: JSON list of IP addresses and CIDR ranges that every model API route (`/v1`, `/v1beta`, `/api/v1`, `/api/v3`) answers with 403. The `IP_BLACKLIST` environment variable overrides it
 - `SaveAllLogDetail`: Whether to save all request/response details
 - `LogDetailRequestBodyMaxSize`: Max size of request body to log
 - `LogDetailResponseBodyMaxSize`: Max size of response body to log

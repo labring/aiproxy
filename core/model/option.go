@@ -78,6 +78,13 @@ func initOptionMap() error {
 	}
 
 	optionMap["IPGroupsWhitelist"] = conv.BytesToString(ipGroupsWhitelistJSON)
+
+	ipBlacklistJSON, err := sonic.Marshal(config.GetIPBlacklist())
+	if err != nil {
+		return err
+	}
+
+	optionMap["IPBlacklist"] = conv.BytesToString(ipBlacklistJSON)
 	optionMap["SaveAllLogDetail"] = strconv.FormatBool(config.GetSaveAllLogDetail())
 	optionMap["LogDetailRequestBodyMaxSize"] = strconv.FormatInt(
 		config.GetLogDetailRequestBodyMaxSize(),
@@ -314,23 +321,21 @@ func updateOption(key, value string, isInit bool) (err error) {
 	case "IPGroupsBanMode":
 		config.SetIPGroupsBanMode(value)
 	case "IPGroupsWhitelist":
-		var whitelist []string
-
-		err := sonic.Unmarshal(conv.StringToBytes(value), &whitelist)
+		whitelist, err := parseIPListOption(value)
 		if err != nil {
 			return err
 		}
 
-		for _, entry := range whitelist {
-			if !network.IsWhitelistEntry(entry) {
-				log.Warnf(
-					"IPGroupsWhitelist: %q is neither an IP address nor a CIDR range, it matches nothing",
-					entry,
-				)
-			}
+		warnInvalidIPList("IPGroupsWhitelist", whitelist)
+		config.SetIPGroupsWhitelist(whitelist)
+	case "IPBlacklist":
+		blacklist, err := parseIPListOption(value)
+		if err != nil {
+			return err
 		}
 
-		config.SetIPGroupsWhitelist(whitelist)
+		warnInvalidIPList("IPBlacklist", blacklist)
+		config.SetIPBlacklist(blacklist)
 	case "SaveAllLogDetail":
 		config.SetSaveAllLogDetail(toBool(value))
 	case "LogDetailRequestBodyMaxSize":
@@ -531,4 +536,27 @@ func updateOption(key, value string, isInit bool) (err error) {
 	}
 
 	return err
+}
+
+// parseIPListOption reads an option that holds a list of IP addresses and
+// CIDR ranges.
+func parseIPListOption(value string) ([]string, error) {
+	var entries []string
+
+	err := sonic.Unmarshal(conv.StringToBytes(value), &entries)
+
+	return entries, err
+}
+
+// warnInvalidIPList tells which entries of an IP list option match nothing.
+func warnInvalidIPList(name string, entries []string) {
+	for _, entry := range entries {
+		if !network.IsIPListEntry(entry) {
+			log.Warnf(
+				"%s: %q is neither an IP address nor a CIDR range, it matches nothing",
+				name,
+				entry,
+			)
+		}
+	}
 }
