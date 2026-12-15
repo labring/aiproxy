@@ -252,6 +252,12 @@ func (rw *fakeStreamResponseWriter) parseStreamingData(data []byte) error {
 		}
 	}
 
+	// The handler hands a chunk over as a view of the buffer of its scanner,
+	// which the chunks after it overwrite. Parts of a chunk are kept until
+	// the stream is over, and the strings parsed out of it refer to its
+	// bytes, so the chunk is copied before anything refers to it.
+	data = bytes.Clone(data)
+
 	// The last chunk is edited at the end of the stream, so it has to be valid.
 	node, err := common.GetValidatedJSONNode(data)
 	if err != nil || !node.Valid() {
