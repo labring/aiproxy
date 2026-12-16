@@ -140,6 +140,9 @@ func openAIConvertRequest(
 
 	claudeRequest.StopSequences = utils.ParseOpenAIStopSequences(textRequest.Stop)
 
+	maxTokensWithoutThinking := claudeRequest.MaxTokens
+	toolChoiceType := ""
+
 	if reasoning.Specified {
 		utils.ApplyReasoningToClaudeRequest(
 			resolvedModel,
@@ -205,24 +208,11 @@ func openAIConvertRequest(
 			claudeToolChoice.DisableParallelToolUse = true
 		}
 
-		if (claudeToolChoice.Type == relaymodel.ToolChoiceAny ||
-			claudeToolChoice.Type == relaymodel.RoleTool) &&
-			claudeRequest.Thinking != nil &&
-			claudeRequest.Thinking.Type == relaymodel.ClaudeThinkingTypeEnabled {
-			claudeRequest.Thinking = nil
-		}
-
+		toolChoiceType = claudeToolChoice.Type
 		claudeRequest.ToolChoice = claudeToolChoice
 	}
 
-	if claudeRequest.Thinking != nil {
-		claudeRequest.Temperature = nil
-		claudeRequest.TopK = 0
-
-		if claudeRequest.TopP != nil && *claudeRequest.TopP < 0.95 {
-			claudeRequest.TopP = nil
-		}
-	}
+	applyThinkingConstraints(&claudeRequest, toolChoiceType, maxTokensWithoutThinking)
 
 	if claudeRequest.Temperature != nil && claudeRequest.TopP != nil {
 		// Claude does not allow both temperature and top_p to be specified

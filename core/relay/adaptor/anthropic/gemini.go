@@ -99,17 +99,14 @@ func ConvertGeminiRequestToStruct(
 			claudeReq.TopP = geminiReq.GenerationConfig.TopP
 		}
 
-		if claudeReq.Temperature != nil && claudeReq.TopP != nil {
-			// Claude does not allow both temperature and top_p to be specified
-			claudeReq.TopP = nil
-		}
-
 		if geminiReq.GenerationConfig.MaxOutputTokens != nil {
 			claudeReq.MaxTokens = *geminiReq.GenerationConfig.MaxOutputTokens
 		}
 
 		claudeReq.StopSequences = geminiReq.GenerationConfig.StopSequences
 	}
+
+	maxTokensWithoutThinking := claudeReq.MaxTokens
 
 	reasoning := utils.ParseGeminiReasoning(nil)
 	if geminiReq.GenerationConfig != nil {
@@ -136,6 +133,18 @@ func ConvertGeminiRequestToStruct(
 	// Convert tools
 	claudeReq.Tools = convertGeminiTools(geminiReq)
 	claudeReq.ToolChoice = convertGeminiToolConfig(geminiReq)
+
+	toolChoiceType := ""
+	if choice, ok := claudeReq.ToolChoice.(map[string]any); ok {
+		toolChoiceType, _ = choice["type"].(string)
+	}
+
+	applyThinkingConstraints(&claudeReq, toolChoiceType, maxTokensWithoutThinking)
+
+	if claudeReq.Temperature != nil && claudeReq.TopP != nil {
+		// Claude does not allow both temperature and top_p to be specified
+		claudeReq.TopP = nil
+	}
 
 	return &claudeReq, nil
 }
