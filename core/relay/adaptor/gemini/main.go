@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -353,7 +354,7 @@ func NativeStreamHandler(
 
 			trackStreamUsage(&usage, &outputText, &geminiResp)
 
-			if streamFinished(&geminiResp) {
+			if streamFinished(&geminiResp) || (!writed && geminiResp.IsPromptBlocked()) {
 				finished = true
 			}
 
@@ -371,9 +372,10 @@ func NativeStreamHandler(
 		writed = true
 	}
 
-	// A read failure must not be reported to the client as a completed stream.
-	// A stream that already failed or ended has nothing to report.
-	if err := scanner.Err(); err != nil && !finished && !failed {
+	// A read failure must not be reported to the client as a completed stream,
+	// and neither must a clean EOF before the finishReason that ends the
+	// answer. A stream that already failed or ended has nothing to report.
+	if err := streamEndErr(scanner.Err(), writed, finished, failed); err != nil {
 		log.Error("error reading stream: " + err.Error())
 
 		streamErr := readError(meta, err)
@@ -403,4 +405,20 @@ func NativeStreamHandler(
 	)
 
 	return adaptor.DoResponseResult{Usage: usage}, nil
+}
+
+func streamEndErr(scanErr error, writed, finished, failed bool) error {
+	if finished || failed {
+		return nil
+	}
+
+	if scanErr != nil {
+		return scanErr
+	}
+
+	if writed {
+		return errors.New("stream ended before finishReason")
+	}
+
+	return nil
 }
