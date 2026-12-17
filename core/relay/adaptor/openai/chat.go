@@ -2265,9 +2265,15 @@ func ConvertResponsesToChatCompletionStreamResponse(
 		writeChatStreamResp(chatStreamResp)
 	}
 
-	// A read failure must not be reported to the client as a completed stream.
-	// A stream that already failed or ended left nothing to report.
-	if err := scanner.Err(); err != nil && !failed && !errorState.responseEnded {
+	// A read failure or clean EOF before completion must not be reported to the
+	// client as a completed stream. A stream that already failed or ended left
+	// nothing to report.
+	if err := responseStreamCutError(
+		scanner.Err(),
+		errorState.responseEnded,
+		wroteStream,
+		failed,
+	); err != nil {
 		log.Error("error reading response stream: " + err.Error())
 
 		readErr := streamReadError(meta, err)

@@ -1185,6 +1185,7 @@ func ConvertResponsesToClaudeStreamResponse(
 	var (
 		pendingCreated *relaymodel.ResponseStreamEvent
 		wroteStream    bool
+		failed         bool
 	)
 
 	state := &claudeStreamState{
@@ -1227,6 +1228,8 @@ func ConvertResponsesToClaudeStreamResponse(
 		if event.Type == relaymodel.EventResponseFailed || event.Type == relaymodel.EventError {
 			if wroteStream {
 				failStream(&event)
+
+				failed = true
 
 				break
 			}
@@ -1299,9 +1302,15 @@ func ConvertResponsesToClaudeStreamResponse(
 		return errorState.result(), relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())
 	}
 
-	// A read failure must not be reported to the client as a completed stream.
-	// A response that already ended left the message complete.
-	if err := scanner.Err(); err != nil && !errorState.responseEnded {
+	// A read failure or clean EOF before completion must not be reported to the
+	// client as a completed stream. A response that already ended left the
+	// message complete.
+	if err := responseStreamCutError(
+		scanner.Err(),
+		errorState.responseEnded,
+		wroteStream,
+		failed,
+	); err != nil {
 		log.Error("error reading response stream: " + err.Error())
 
 		_ = render.ClaudeEventObjectData(c, "error", streamReadError(meta, err))
