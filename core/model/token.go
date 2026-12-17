@@ -134,27 +134,31 @@ func (t *Token) GetEffectiveQuotaStatus() (totalExceeded, periodExceeded bool, e
 // NeedsPeriodReset checks if the period usage should be reset
 // Uses PeriodLastUpdateTime to determine when the last period reset occurred
 func (t *Token) NeedsPeriodReset() (bool, error) {
+	return t.needsPeriodResetAt(time.Now())
+}
+
+// needsPeriodResetAt is NeedsPeriodReset against a fixed clock, so tests can
+// pin the calendar boundaries deterministically.
+func (t *Token) needsPeriodResetAt(now time.Time) (bool, error) {
 	// If never been reset, use PeriodStartTime as baseline
 	baseTime := t.PeriodLastUpdateTime
 	if baseTime.IsZero() {
 		return true, nil // Never initialized
 	}
 
-	now := time.Now()
+	// All calendar boundaries are UTC, like the daily case, so they do not
+	// depend on the server's timezone.
+	baseTime = baseTime.UTC()
+	now = now.UTC()
 
 	switch t.PeriodType {
 	case "", PeriodTypeMonthly:
 		// Check if we've crossed a month boundary since last reset
-		baseMonth := baseTime.Month()
-		baseYear := baseTime.Year()
-		currentMonth := now.Month()
-		currentYear := now.Year()
-
-		if currentYear > baseYear {
+		if now.Year() > baseTime.Year() {
 			return true, nil
 		}
 
-		if currentYear == baseYear && currentMonth > baseMonth {
+		if now.Year() == baseTime.Year() && now.Month() > baseTime.Month() {
 			return true, nil
 		}
 
