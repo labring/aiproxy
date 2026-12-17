@@ -320,7 +320,9 @@ func TTSDoResponse(
 			render.OpenaiAudioData(c, base64.StdEncoding.EncodeToString(resp.Audio))
 		} else {
 			if !written {
-				if contentType := ttsContentType(meta.GetString("audio_encoding")); contentType != "" {
+				if contentType := ttsContentType(
+					meta.GetString("audio_encoding"),
+				); contentType != "" {
 					c.Writer.Header().Set("Content-Type", contentType)
 				}
 			}
