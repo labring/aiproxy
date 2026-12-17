@@ -37,6 +37,7 @@ import { useRef } from 'react'
 import { useBatchGroupTokenMetrics } from '@/feature/monitor/runtime-hooks'
 import { format } from 'date-fns'
 import { writeTextToClipboard } from '@/lib/clipboard'
+import { hasPeriodResetBoundaryPassed, nextPeriodResetTime } from '@/lib/period'
 import { isHashedToken } from '@/types/token'
 
 // 遮蔽 API Key，只显示前缀和最后4位
@@ -50,37 +51,20 @@ const maskApiKey = (key: string): string => {
 // 计算剩余额度
 const calculateRemainingQuota = (token: Token): { total: number; period: number } => {
     const total = token.quota > 0 ? Math.max(0, token.quota - token.used_amount) : -1
-    const periodUsed = token.used_amount - (token.period_last_update_amount || 0)
+    // The backend resets a period lazily on the next request after a
+    // boundary, so once the boundary has passed the stored baseline is no
+    // longer what the backend would count: the fresh period starts at zero
+    // usage.
+    const periodUsed = hasPeriodResetBoundaryPassed(token)
+        ? 0
+        : token.used_amount - (token.period_last_update_amount || 0)
     const period = token.period_quota > 0 ? Math.max(0, token.period_quota - periodUsed) : -1
     return { total, period }
 }
 
 // 计算下次刷新时间
 const calculateNextRefreshTime = (token: Token): Date | null => {
-    if (!token.period_quota || token.period_quota <= 0 || !token.period_last_update_time) {
-        return null
-    }
-
-    const lastUpdate = new Date(token.period_last_update_time)
-
-    switch (token.period_type) {
-        case 'daily': {
-            const nextDay = new Date(lastUpdate)
-            nextDay.setDate(nextDay.getDate() + 1)
-            return nextDay
-        }
-        case 'weekly': {
-            const nextWeek = new Date(lastUpdate)
-            nextWeek.setDate(nextWeek.getDate() + 7)
-            return nextWeek
-        }
-        case 'monthly':
-        default: {
-            const nextMonth = new Date(lastUpdate)
-            nextMonth.setMonth(nextMonth.getMonth() + 1)
-            return nextMonth
-        }
-    }
+    return nextPeriodResetTime(token)
 }
 
 // 格式化剩余时间
