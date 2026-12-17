@@ -602,6 +602,62 @@ func TestTTSSSEResponseAndTaskFailed(t *testing.T) {
 		assert.Contains(t, body, `"usage":{"input_tokens":12,"output_tokens":0,"total_tokens":12}`)
 	})
 
+	t.Run("sse reports task-failed after audio as an error", func(t *testing.T) {
+		t.Parallel()
+
+		upstream := httptest.NewServer(
+			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+				require.NoError(t, err)
+
+				defer conn.Close()
+
+				var runMsg ali.TTSMessage
+				require.NoError(t, conn.ReadJSON(&runMsg))
+				require.NoError(t, conn.WriteMessage(websocket.BinaryMessage, []byte("audio")))
+				require.NoError(t, conn.WriteMessage(
+					websocket.TextMessage,
+					[]byte(
+						`{"header":{"event":"task-failed","error_code":"InternalError","error_message":"synthesis failed"}}`,
+					),
+				))
+
+				for {
+					if _, _, err := conn.ReadMessage(); err != nil {
+						return
+					}
+				}
+			}),
+		)
+		defer upstream.Close()
+
+		mt := meta.NewMeta(
+			&model.Channel{BaseURL: upstream.URL, Key: "channel-key"},
+			mode.AudioSpeech,
+			"qwen-audio-3.1-tts-plus",
+			model.ModelConfig{},
+		)
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			strings.NewReader(
+				`{"model":"qwen-audio-3.1-tts-plus","voice":"longanlingxin_v3.1","input":"hello","stream_format":"sse"}`,
+			),
+		)
+		c.Request.Header.Set("Content-Type", "application/json")
+
+		_, _, relayErr := controller.DoHelper(&ali.Adaptor{}, c, mt, nil)
+		require.Nil(t, relayErr)
+
+		body := recorder.Body.String()
+		assert.Contains(t, body, `"type":"speech.audio.delta"`)
+		assert.Contains(t, body, "synthesis failed")
+		assert.NotContains(t, body, `"type":"speech.audio.done"`)
+	})
+
 	t.Run("dual usage payload respects token vs character billed models", func(t *testing.T) {
 		t.Parallel()
 

@@ -558,11 +558,6 @@ func (s *ttsResponseState) handleTextMessage(
 		return true, adaptor.DoResponseResult{Usage: finalUsage.ToModelUsage()}, nil
 	case "task-failed":
 		partialUsage := s.usage.toTTSUsage(s.preferTokens, 0)
-		if s.sseFormat && s.wroteAudio {
-			render.OpenaiAudioDone(s.c, partialUsage)
-			return true, adaptor.DoResponseResult{Usage: partialUsage.ToModelUsage()}, nil
-		}
-
 		errMsg := firstNonEmpty(
 			msg.Header.ErrorMessage,
 			msg.Header.ErrorCode,
@@ -570,13 +565,20 @@ func (s *ttsResponseState) handleTextMessage(
 		)
 		errCode := firstNonEmpty(msg.Header.ErrorCode, "ali_tts_task_failed")
 
-		return true, adaptor.DoResponseResult{
-			Usage: partialUsage.ToModelUsage(),
-		}, relaymodel.WrapperOpenAIErrorWithMessage(
+		taskErr := relaymodel.WrapperOpenAIErrorWithMessage(
 			errMsg,
 			errCode,
 			ttsTaskFailedStatusCode(msg.Header.ErrorCode),
 		)
+
+		// The SSE response is already under way: send the error as an event
+		// instead of completing the stream with speech.audio.done.
+		if s.sseFormat && s.wroteAudio {
+			_ = render.OpenaiObjectData(s.c, taskErr)
+			return true, adaptor.DoResponseResult{Usage: partialUsage.ToModelUsage()}, nil
+		}
+
+		return true, adaptor.DoResponseResult{Usage: partialUsage.ToModelUsage()}, taskErr
 	default:
 		return false, adaptor.DoResponseResult{}, nil
 	}
