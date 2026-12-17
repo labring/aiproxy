@@ -257,8 +257,10 @@ func ClaudeStreamHandler(
 			break
 		}
 
+		firstChunk := !sentMessageStart
+
 		// Send message_start event (only once)
-		if !sentMessageStart {
+		if firstChunk {
 			sentMessageStart = true
 
 			messageStartResp := relaymodel.ClaudeStreamResponse{
@@ -295,6 +297,10 @@ func ClaudeStreamHandler(
 
 		if geminiResponse.IsPromptBlocked() {
 			stopReason = relaymodel.ClaudeStopReasonRefusal
+
+			if firstChunk {
+				finished = true
+			}
 		}
 
 		// Process each candidate
@@ -412,9 +418,10 @@ func ClaudeStreamHandler(
 		return adaptor.DoResponseResult{}, relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())
 	}
 
-	// A read failure must not be reported to the client as a completed stream.
-	// A stream that already failed or ended has nothing to report.
-	if err := scanner.Err(); err != nil && !finished {
+	// A read failure must not be reported to the client as a completed stream,
+	// and neither must a clean EOF before the finishReason that ends the
+	// answer. A stream that already failed or ended has nothing to report.
+	if err := streamEndErr(scanner.Err(), true, finished, failed); err != nil {
 		log.Error("error reading stream: " + err.Error())
 
 		closeCurrentBlock()
