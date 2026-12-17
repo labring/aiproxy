@@ -1255,16 +1255,28 @@ func UpdateGroupChannelTokenUsedAmount(id int, amount float64, requestCount int)
 	return HandleUpdateResult(result, ErrTokenNotFound)
 }
 
-// calculateNextPeriodStartTime finds the current period boundary. Daily quotas
-// align to UTC midnight; weekly and monthly quotas retain their original
-// cadence from lastUpdateTime.
+// calculateNextPeriodStartTime finds the current period boundary. Daily and
+// monthly quotas align to the UTC calendar (midnight, the first day of the
+// month); weekly quotas retain their original cadence from lastUpdateTime.
 func calculateNextPeriodStartTime(lastUpdateTime time.Time, periodType EmptyNullString) time.Time {
+	return calculateNextPeriodStartTimeAt(lastUpdateTime, periodType, time.Now())
+}
+
+// calculateNextPeriodStartTimeAt is calculateNextPeriodStartTime against a
+// fixed clock, so tests can pin the calendar boundaries deterministically.
+//
+// The result must lie inside the period that NeedsPeriodReset just declared
+// over: a start that still belongs to the finished period keeps the token in
+// the "needs reset" state and every request resets it again.
+func calculateNextPeriodStartTimeAt(
+	lastUpdateTime time.Time,
+	periodType EmptyNullString,
+	now time.Time,
+) time.Time {
 	if lastUpdateTime.IsZero() {
 		// If never initialized, return current time
-		return time.Now()
+		return now
 	}
-
-	now := time.Now()
 
 	// If we haven't passed the period yet, no reset needed
 	if !now.After(lastUpdateTime) {
@@ -1273,28 +1285,18 @@ func calculateNextPeriodStartTime(lastUpdateTime time.Time, periodType EmptyNull
 
 	switch periodType {
 	case "", PeriodTypeMonthly:
-		// Start from lastUpdateTime and keep adding months until we find the most recent period start
-		nextPeriod := lastUpdateTime
-		for {
-			// Calculate next month period
-			candidate := time.Date(
-				nextPeriod.Year(),
-				nextPeriod.Month()+1,
-				nextPeriod.Day(),
-				nextPeriod.Hour(),
-				nextPeriod.Minute(),
-				nextPeriod.Second(),
-				nextPeriod.Nanosecond(),
-				nextPeriod.Location(),
-			)
+		// NeedsPeriodReset fires once the UTC calendar month has changed, so
+		// the new period starts at the first moment of the current UTC month.
+		// Stepping whole months from lastUpdateTime instead would return the
+		// old start until its day of month is reached again.
+		base := lastUpdateTime.UTC()
+		current := now.UTC()
 
-			// If candidate is in the future, the current nextPeriod is the one we want
-			if candidate.After(now) {
-				return nextPeriod
-			}
-
-			nextPeriod = candidate
+		if current.Year() == base.Year() && current.Month() == base.Month() {
+			return lastUpdateTime
 		}
+
+		return time.Date(current.Year(), current.Month(), 1, 0, 0, 0, 0, time.UTC)
 
 	case PeriodTypeWeekly:
 		// Calculate how many complete weeks have passed since lastUpdateTime
