@@ -504,6 +504,7 @@ func responseStreamHandler(
 	var (
 		pendingEvents [][]byte
 		wroteStream   bool
+		failed        bool
 		sequenceNum   int
 		bufferTimer   *time.Timer
 	)
@@ -556,6 +557,8 @@ readLoop:
 				)
 			}
 
+			failed = true
+
 			break
 		}
 
@@ -594,6 +597,8 @@ readLoop:
 
 		if event.Type == relaymodel.EventResponseFailed || event.Type == relaymodel.EventError {
 			if wroteStream {
+				failed = true
+
 				log.Error(
 					"response stream failed after data was sent: " + responseStreamErrorMessage(
 						&event,
@@ -645,7 +650,35 @@ readLoop:
 		return errorState.result(), relaymodel.EmptyStreamError(meta.Mode)
 	}
 
+	reportResponseStreamCutError(
+		c,
+		log,
+		errorState.responseEnded,
+		wroteStream,
+		failed,
+		sequenceNum,
+	)
+
 	return errorState.result(), nil
+}
+
+func reportResponseStreamCutError(
+	c *gin.Context,
+	log *logrus.Entry,
+	responseEnded, wroteStream, failed bool,
+	sequenceNum int,
+) {
+	err := responseStreamCutError(nil, responseEnded, wroteStream, failed)
+	if err == nil {
+		return
+	}
+
+	log.Error("error reading response stream: " + err.Error())
+
+	_ = render.ResponsesObjectData(
+		c,
+		responseStreamReadErrorEvent(err, sequenceNum),
+	)
 }
 
 // responseStreamErrorEvent is the error event of a Responses API stream. Unlike

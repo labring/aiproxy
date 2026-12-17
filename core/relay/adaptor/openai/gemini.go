@@ -1433,7 +1433,10 @@ func ConvertResponsesToGeminiStreamResponse(
 
 	errorState := newResponsesStreamErrorState(meta, GeminiError)
 
-	var wroteStream bool
+	var (
+		wroteStream bool
+		failed      bool
+	)
 
 	state := &geminiStreamState{
 		meta: meta,
@@ -1476,6 +1479,8 @@ func ConvertResponsesToGeminiStreamResponse(
 			if wroteStream {
 				failStream(&event)
 
+				failed = true
+
 				break
 			}
 
@@ -1512,9 +1517,15 @@ func ConvertResponsesToGeminiStreamResponse(
 		}
 	}
 
-	// A read failure must not be reported to the client as a completed stream.
-	// A response that already ended left the answer complete.
-	if err := scanner.Err(); err != nil && !errorState.responseEnded {
+	// A read failure or clean EOF before completion must not be reported to the
+	// client as a completed stream. A response that already ended left the
+	// answer complete.
+	if err := responseStreamCutError(
+		scanner.Err(),
+		errorState.responseEnded,
+		wroteStream,
+		failed,
+	); err != nil {
 		log.Error("error reading response stream: " + err.Error())
 
 		readErr := streamReadError(meta, err)

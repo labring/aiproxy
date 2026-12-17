@@ -321,6 +321,27 @@ func streamCutError(readErr error, finished, started, failed bool) error {
 	return errors.New("stream ended before [DONE]")
 }
 
+// responseStreamCutError reports the read that ended a Responses API stream
+// before its terminal event (response.completed, response.incomplete, or
+// response.done): the read failure itself, or a clean EOF, which is a stream
+// the upstream cut. A stream that sent nothing is reported as an empty one by
+// the caller, and one that already failed reported its own error.
+func responseStreamCutError(readErr error, ended, started, failed bool) error {
+	if ended || failed {
+		return nil
+	}
+
+	if readErr != nil {
+		return readErr
+	}
+
+	if !started {
+		return nil
+	}
+
+	return errors.New("response stream ended before completion")
+}
+
 func GetVideoErrorWithBody(statusCode int, respBody []byte) (int, relaymodel.OpenAIVideoError) {
 	openAIError := relaymodel.OpenAIVideoError{}
 
