@@ -2,7 +2,6 @@ package openai
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -446,7 +445,7 @@ func ClaudeStreamHandler(
 		currentContentIndex = -1
 		currentContentType  = ""
 		sentMessageStart    = false
-		sawDone             = false
+		finished            = false
 		toolCallsBuffer     = make(map[int]*relaymodel.ClaudeContent)
 		streamErr           adaptor.Error
 	)
@@ -469,7 +468,7 @@ func ClaudeStreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
-			sawDone = true
+			finished = true
 
 			break
 		}
@@ -628,11 +627,20 @@ func ClaudeStreamHandler(
 			// Handle finish reason
 			if choice.FinishReason != "" {
 				stopReason = *convertFinishReasonToClaude(choice.FinishReason)
+
+				finished = true
 			}
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
+	// A read failure, or a clean EOF without the [DONE] or the finish_reason
+	// that ends the answer, is a stream the upstream cut.
+	if err := streamCutError(
+		scanner.Err(),
+		finished,
+		sentMessageStart,
+		streamErr != nil,
+	); err != nil {
 		log.Error("error reading stream: " + err.Error())
 
 		if streamErr == nil {
@@ -651,14 +659,6 @@ func ClaudeStreamHandler(
 		return adaptor.DoResponseResult{
 			Usage: usage.ToModelUsage(),
 		}, relaymodel.EmptyStreamError(meta.Mode)
-	}
-
-	// A clean EOF without [DONE] or a finish_reason is a cut stream, not a
-	// completed reply: report an error instead of synthesizing message_stop.
-	if streamErr == nil && !sawDone && stopReason == "" {
-		err := errors.New("stream ended before [DONE]")
-		log.Error("error reading stream: " + err.Error())
-		streamErr = streamReadError(meta, err)
 	}
 
 	// Close the last open content block

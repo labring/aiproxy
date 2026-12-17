@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -301,6 +302,23 @@ func streamReadError(mt *meta.Meta, err error) adaptor.Error {
 		err.Error(),
 		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
 	)
+}
+
+// streamCutError reports the read that ended a stream before the [DONE] or
+// the finish_reason that closes its answer: the read failure itself, or a
+// clean EOF, which is a stream the upstream cut. A stream that sent nothing
+// is reported as an empty one by the caller, and one that already failed
+// reported its own error.
+func streamCutError(readErr error, finished, started, failed bool) error {
+	if readErr != nil {
+		return readErr
+	}
+
+	if !started || finished || failed {
+		return nil
+	}
+
+	return errors.New("stream ended before [DONE]")
 }
 
 func GetVideoErrorWithBody(statusCode int, respBody []byte) (int, relaymodel.OpenAIVideoError) {
