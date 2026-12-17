@@ -269,6 +269,9 @@ func GeminiStreamHandler(
 	outputText := strings.Builder{}
 	streamState := NewGeminiStreamState()
 	writed := false
+	failed := false
+	sawDone := false
+	sawFinishReason := false
 
 	for scanner.Scan() {
 		data := scanner.Bytes()
@@ -278,6 +281,8 @@ func GeminiStreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
+			sawDone = true
+
 			break
 		}
 
@@ -296,6 +301,7 @@ func GeminiStreamHandler(
 
 			common.GetLogger(c).Errorf("response error: %+v", chunkErr)
 			_ = render.GeminiObjectData(c, chunkErr)
+			failed = true
 
 			break
 		}
@@ -308,11 +314,17 @@ func GeminiStreamHandler(
 
 		// The output is counted for as long as the stream reports no usage
 		// with a total, so that a stream that reports none is still counted.
-		if usage.TotalTokens == 0 {
-			for _, choice := range openaiResp.Choices {
-				if choice != nil {
-					outputText.WriteString(choice.Delta.StringContent())
-				}
+		for _, choice := range openaiResp.Choices {
+			if choice == nil {
+				continue
+			}
+
+			if choice.FinishReason != "" {
+				sawFinishReason = true
+			}
+
+			if usage.TotalTokens == 0 {
+				outputText.WriteString(choice.Delta.StringContent())
 			}
 		}
 
@@ -333,12 +345,22 @@ func GeminiStreamHandler(
 		}
 
 		_ = render.GeminiObjectData(c, readErr)
+		failed = true
 	}
 
 	// A stream without a single event is not an answer: report it as a failure
 	// instead of ending an empty stream as a success.
 	if !writed {
 		return adaptor.DoResponseResult{Usage: usage}, relaymodel.EmptyStreamError(meta.Mode)
+	}
+
+	// A clean EOF without [DONE] or a finish_reason is a cut stream, not a
+	// completed reply: report an error so the client does not treat a partial
+	// stream as complete.
+	if !failed && !sawDone && !sawFinishReason {
+		err := errors.New("stream ended before [DONE]")
+		common.GetLogger(c).Error("error reading stream: " + err.Error())
+		_ = render.GeminiObjectData(c, streamReadError(meta, err))
 	}
 
 	usage = CompleteStreamUsage(
