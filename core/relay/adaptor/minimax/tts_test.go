@@ -307,3 +307,98 @@ func TestTTSHandlerStreamKeepsRequestedAudioFormat(t *testing.T) {
 	assert.Equal(t, "audio/mp3", recorder.Header().Get("Content-Type"))
 	assert.Equal(t, "\xff\xfb\x90\x00\x00\x00\x00\x00", recorder.Body.String())
 }
+
+func TestTTSHandlerStreamCleanEOF(t *testing.T) {
+	t.Parallel()
+
+	audioHex := hex.EncodeToString([]byte("minimax-audio"))
+	audioB64 := base64.StdEncoding.EncodeToString([]byte("minimax-audio"))
+
+	t.Run("empty stream before audio returns bad gateway without billing", func(t *testing.T) {
+		t.Parallel()
+
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			nil,
+		)
+
+		m := meta.NewMeta(nil, mode.AudioSpeech, "speech-02-hd", model.ModelConfig{})
+		m.Set("stream_format", "sse")
+		m.RequestUsage.InputTokens = 10
+
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader("")),
+		}
+
+		result, err := minimax.TTSHandler(m, c, resp)
+		require.NotNil(t, err)
+		assert.Equal(t, http.StatusBadGateway, err.StatusCode())
+		assert.EqualValues(t, 0, result.Usage.InputTokens)
+		assert.Empty(t, recorder.Body.String())
+	})
+
+	for _, tc := range []struct {
+		name     string
+		body     string
+		complete bool
+	}{
+		{
+			name: "cut mid-stream after audio",
+			body: "data: {\"data\":{\"audio\":\"" + audioHex + "\",\"status\":1}}\n\n",
+		},
+		{
+			name:     "status 2 without [DONE]",
+			body:     "data: {\"data\":{\"audio\":\"" + audioHex + "\",\"status\":2}}\n\n",
+			complete: true,
+		},
+		{
+			name:     "[DONE] without status 2",
+			body:     "data: {\"data\":{\"audio\":\"" + audioHex + "\",\"status\":1}}\n\ndata: [DONE]\n\n",
+			complete: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/audio/speech",
+				nil,
+			)
+
+			m := meta.NewMeta(nil, mode.AudioSpeech, "speech-02-hd", model.ModelConfig{})
+			m.Set("stream_format", "sse")
+			m.RequestUsage.InputTokens = 5
+
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(tc.body)),
+			}
+
+			_, err := minimax.TTSHandler(m, c, resp)
+			require.Nil(t, err)
+
+			body := recorder.Body.String()
+			assert.Contains(t, body, audioB64)
+
+			if tc.complete {
+				assert.Contains(t, body, "speech.audio.done")
+				assert.NotContains(t, body, `"error"`)
+			} else {
+				assert.Contains(t, body, `"error"`)
+				assert.Contains(t, body, "upstream_error")
+				assert.NotContains(t, body, "speech.audio.done")
+			}
+		})
+	}
+}
