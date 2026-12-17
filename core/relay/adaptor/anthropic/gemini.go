@@ -356,6 +356,12 @@ func GeminiStreamHandler(
 			upstreamID = claudeResp.Message.ID
 		}
 
+		// message_stop ends the message, also when no message_delta carried a
+		// stop reason: the end of the stream after it leaves the answer complete.
+		if claudeResp.Type == relaymodel.ClaudeStreamTypeMessageStop {
+			finished = true
+		}
+
 		// Convert to Gemini stream format
 		geminiResp := streamState.ConvertClaudeStreamToGemini(
 			meta,

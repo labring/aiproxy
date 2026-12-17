@@ -138,6 +138,8 @@ func TestGeminiStreamHandlerCleanEOF(t *testing.T) {
 		`data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}` +
 		"\n\n"
 
+	const messageStop = "event: message_stop\n" + `data: {"type":"message_stop"}` + "\n\n"
+
 	for _, tt := range []struct {
 		name      string
 		stream    string
@@ -146,6 +148,12 @@ func TestGeminiStreamHandlerCleanEOF(t *testing.T) {
 	}{
 		{name: "cut mid answer", stream: claudeStreamPartial, wantCut: true},
 		{name: "completed", stream: claudeStreamCompleted},
+		{
+			// message_stop ends the message also when no message_delta
+			// carried a stop reason, like for the other client formats.
+			name:   "completed without a stop reason",
+			stream: claudeStreamPartial + messageStop,
+		},
 		{
 			name:      "error event mid stream",
 			stream:    claudeStreamPartial + midStreamError,
