@@ -296,6 +296,9 @@ func ImageStreamHandler(
 		if err := sonic.Unmarshal(data, &event); err != nil {
 			log.Errorf("error unmarshalling doubao image stream response: %v", err)
 			render.OpenaiBytesData(c, data)
+
+			written = true
+
 			continue
 		}
 

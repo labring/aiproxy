@@ -99,6 +99,33 @@ func TestImageStreamHandlerCleanEOFAndReadError(t *testing.T) {
 		assert.Contains(t, body, "connection reset by peer")
 	})
 
+	t.Run("unparsable_frame_counts_as_written", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/v1/images/generations",
+			nil,
+		)
+
+		frame := `{"type":"image_generation.completed","created":"x"}`
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body: io.NopCloser(strings.NewReader(
+				"data: " + frame + "\n\ndata: [DONE]\n\n",
+			)),
+		}
+
+		_, err := doubao.ImageStreamHandler(&meta.Meta{Mode: mode.ImagesGenerations}, ctx, resp)
+		require.Nil(t, err)
+
+		body := recorder.Body.String()
+		assert.Contains(t, body, frame)
+		assert.NotContains(t, body, "event: error\n")
+	})
+
 	t.Run("empty_stream_returns_error", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(recorder)
