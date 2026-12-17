@@ -941,17 +941,21 @@ func UpdateToken(id int, update UpdateTokenRequest) (token *Token, err error) {
 
 		selects = append(selects, "period_quota")
 
-		// Only initialize period_last_update_time if it's not already set in the database
-		// and the request doesn't explicitly set it
+		// Start a fresh period when the limit is switched on, unless the
+		// request sets the period start explicitly. That covers the first
+		// time the limit is set, and re-enabling it after it was cleared:
+		// while the limit is off the lazy reset never runs, so the stale
+		// baseline would count the spending made while the limit was off
+		// against the new limit.
 		if update.PeriodLastUpdateTime == nil && *update.PeriodQuota > 0 &&
-			currentToken.PeriodLastUpdateTime.IsZero() {
+			(currentToken.PeriodLastUpdateTime.IsZero() || currentToken.PeriodQuota <= 0) {
 			token.PeriodLastUpdateTime = time.Now()
 
 			// The period starts now, so the usage counted against the new
 			// limit must start from the usage the token already has: keeping
-			// period_last_update_amount at zero would count the token's whole
-			// spending history as this period's usage and block it until the
-			// next period boundary.
+			// period_last_update_amount at the old value would count earlier
+			// spending as this period's usage and block it until the next
+			// period boundary.
 			token.PeriodLastUpdateAmount = currentToken.UsedAmount
 
 			selects = append(selects, "period_last_update_time", "period_last_update_amount")
@@ -1092,17 +1096,21 @@ func UpdateGroupToken(
 
 		selects = append(selects, "period_quota")
 
-		// Only initialize period_last_update_time if it's not already set in the database
-		// and the request doesn't explicitly set it
+		// Start a fresh period when the limit is switched on, unless the
+		// request sets the period start explicitly. That covers the first
+		// time the limit is set, and re-enabling it after it was cleared:
+		// while the limit is off the lazy reset never runs, so the stale
+		// baseline would count the spending made while the limit was off
+		// against the new limit.
 		if update.PeriodLastUpdateTime == nil && *update.PeriodQuota > 0 &&
-			currentToken.PeriodLastUpdateTime.IsZero() {
+			(currentToken.PeriodLastUpdateTime.IsZero() || currentToken.PeriodQuota <= 0) {
 			token.PeriodLastUpdateTime = time.Now()
 
 			// The period starts now, so the usage counted against the new
 			// limit must start from the usage the token already has: keeping
-			// period_last_update_amount at zero would count the token's whole
-			// spending history as this period's usage and block it until the
-			// next period boundary.
+			// period_last_update_amount at the old value would count earlier
+			// spending as this period's usage and block it until the next
+			// period boundary.
 			token.PeriodLastUpdateAmount = currentToken.UsedAmount
 
 			selects = append(selects, "period_last_update_time", "period_last_update_amount")
