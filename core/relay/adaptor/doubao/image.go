@@ -22,7 +22,11 @@ import (
 
 const metaDoubaoImageResponseFormat = "doubao_image_response_format"
 
-const doubaoImageStreamEventPartialSucceeded = "image_generation.partial_succeeded"
+const (
+	doubaoImageStreamEventPartialSucceeded = "image_generation.partial_succeeded"
+	// A failure of one image of the request, the stream goes on after it.
+	doubaoImageStreamEventPartialFailed = "image_generation.partial_failed"
+)
 
 type doubaoImageResponse struct {
 	Created int64                   `json:"created,omitempty"`
@@ -321,7 +325,8 @@ func ImageStreamHandler(
 			finished = true
 		}
 
-		if openAIEvent.Error != nil || openAIEvent.Type == relaymodel.EventError {
+		if openAIEvent.Type == relaymodel.EventError ||
+			(openAIEvent.Error != nil && openAIEvent.Type != doubaoImageStreamEventPartialFailed) {
 			failed = true
 		}
 
@@ -362,11 +367,16 @@ func ImageStreamHandler(
 }
 
 func doubaoImageStreamCutError(readErr error, finished, written, failed bool) error {
+	// Nothing is missing from a completed stream, even if the read fails later.
+	if finished {
+		return nil
+	}
+
 	if readErr != nil {
 		return readErr
 	}
 
-	if !written || finished || failed {
+	if !written || failed {
 		return nil
 	}
 
