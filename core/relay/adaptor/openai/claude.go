@@ -445,6 +445,7 @@ func ClaudeStreamHandler(
 		currentContentIndex = -1
 		currentContentType  = ""
 		sentMessageStart    = false
+		finished            = false
 		toolCallsBuffer     = make(map[int]*relaymodel.ClaudeContent)
 		streamErr           adaptor.Error
 	)
@@ -467,6 +468,8 @@ func ClaudeStreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
+			finished = true
+
 			break
 		}
 
@@ -624,11 +627,20 @@ func ClaudeStreamHandler(
 			// Handle finish reason
 			if choice.FinishReason != "" {
 				stopReason = *convertFinishReasonToClaude(choice.FinishReason)
+
+				finished = true
 			}
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
+	// A read failure, or a clean EOF without the [DONE] or the finish_reason
+	// that ends the answer, is a stream the upstream cut.
+	if err := streamCutError(
+		scanner.Err(),
+		finished,
+		sentMessageStart,
+		streamErr != nil,
+	); err != nil {
 		log.Error("error reading stream: " + err.Error())
 
 		if streamErr == nil {
