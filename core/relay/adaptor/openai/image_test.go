@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -259,6 +260,164 @@ func TestImagesStreamHandlerPassesEventsAndExtractsUsage(t *testing.T) {
 	assert.Contains(t, body, `data: {"type":"`+relaymodel.ImageStreamEventCompleted+`"`)
 	assert.NotContains(t, body, `[DONE]`)
 	assert.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
+}
+
+type imageStreamFailReader struct {
+	prefix io.Reader
+	err    error
+}
+
+func (r *imageStreamFailReader) Read(p []byte) (int, error) {
+	if r.prefix != nil {
+		n, err := r.prefix.Read(p)
+		if n > 0 || !errors.Is(err, io.EOF) {
+			return n, err
+		}
+
+		r.prefix = nil
+	}
+
+	return 0, r.err
+}
+
+func TestImagesStreamHandlerStreamErrors(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	readErr := errors.New("connection reset by peer")
+	partialEvent := strings.Join([]string{
+		"event: " + relaymodel.ImageStreamEventPartialImage,
+		`data: {"type":"` + relaymodel.ImageStreamEventPartialImage + `","partial_image_index":0,"b64_json":"partial"}`,
+		"",
+		"",
+	}, "\n")
+	completedEvent := strings.Join([]string{
+		"event: " + relaymodel.ImageStreamEventCompleted,
+		`data: {"type":"` + relaymodel.ImageStreamEventCompleted + `","b64_json":"final"}`,
+		"",
+		"",
+	}, "\n")
+	editCompletedEvent := strings.Join([]string{
+		"event: image_edit.completed",
+		`data: {"type":"image_edit.completed","b64_json":"final"}`,
+		"",
+		"",
+	}, "\n")
+	upstreamErrEvent := strings.Join([]string{
+		"event: error",
+		`data: {"type":"error","code":"server_error","message":"upstream boom"}`,
+		"",
+		"",
+	}, "\n")
+
+	for _, tc := range []struct {
+		name           string
+		body           string
+		readErr        error
+		wantReturnErr  bool
+		wantBodyErr    bool
+		wantBodyErrSub string
+		wantErrCount   int
+	}{
+		{
+			name:          "empty stream",
+			wantReturnErr: true,
+		},
+		{
+			name:          "read error before any event",
+			readErr:       readErr,
+			wantReturnErr: true,
+		},
+		{
+			name:           "clean EOF after partial image",
+			body:           partialEvent,
+			wantBodyErr:    true,
+			wantBodyErrSub: `"type":"error"`,
+			wantErrCount:   1,
+		},
+		{
+			name:           "read error after partial image",
+			body:           partialEvent,
+			readErr:        readErr,
+			wantBodyErr:    true,
+			wantBodyErrSub: readErr.Error(),
+			wantErrCount:   1,
+		},
+		{
+			name:    "read error after completed event",
+			body:    partialEvent + completedEvent,
+			readErr: readErr,
+		},
+		{
+			name: "clean EOF after image_edit.completed",
+			body: partialEvent + editCompletedEvent,
+		},
+		{
+			name:           "clean EOF after upstream error event",
+			body:           partialEvent + upstreamErrEvent,
+			wantBodyErr:    true,
+			wantBodyErrSub: "upstream boom",
+			wantErrCount:   1,
+		},
+		{
+			name:           "read error after upstream error event",
+			body:           partialEvent + upstreamErrEvent,
+			readErr:        readErr,
+			wantBodyErr:    true,
+			wantBodyErrSub: "upstream boom",
+			wantErrCount:   1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				context.Background(),
+				http.MethodPost,
+				"/v1/images/generations",
+				nil,
+			)
+
+			var bodyReader io.Reader = strings.NewReader(tc.body)
+			if tc.readErr != nil {
+				bodyReader = &imageStreamFailReader{
+					prefix: strings.NewReader(tc.body),
+					err:    tc.readErr,
+				}
+			}
+
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header: http.Header{
+					"Content-Type": {"text/event-stream"},
+				},
+				Body: io.NopCloser(bodyReader),
+			}
+
+			_, err := ImagesStreamHandler(
+				meta.NewMeta(nil, mode.ImagesGenerations, "gpt-image-1", model.ModelConfig{}),
+				c,
+				resp,
+			)
+
+			if tc.wantReturnErr {
+				require.NotNil(t, err)
+				assert.Empty(t, recorder.Body.String())
+
+				return
+			}
+
+			require.Nil(t, err)
+
+			out := recorder.Body.String()
+			if tc.wantBodyErr {
+				assert.Contains(t, out, "event: error\n")
+				assert.Contains(t, out, tc.wantBodyErrSub)
+				assert.Equal(t, tc.wantErrCount, strings.Count(out, "event: error\n"))
+			} else {
+				assert.NotContains(t, out, "event: error\n")
+			}
+		})
+	}
 }
 
 func TestImagesHandlerCountsReturnedImagesWhenUsageMissing(t *testing.T) {
