@@ -257,7 +257,11 @@ func ImageStreamHandler(
 
 	log := common.GetLogger(c)
 
-	var written bool
+	var (
+		written  bool
+		finished bool
+		failed   bool
+	)
 
 	// The events of a streamed image carry partial images as base64, and
 	// the names of the image models of the provider (seedream, seededit)
@@ -279,6 +283,8 @@ func ImageStreamHandler(
 
 		data := render.ExtractSSEData(line)
 		if render.IsSSEDone(data) {
+			finished = true
+
 			break
 		}
 
@@ -312,6 +318,11 @@ func ImageStreamHandler(
 			openAIEvent.B64Json = firstNonEmptyString(openAIEvent.B64Json, completedData.B64Json)
 			openAIEvent.URL = firstNonEmptyString(openAIEvent.URL, completedData.URL)
 			openAIEvent.Size = firstNonEmptyString(openAIEvent.Size, completedData.Size)
+			finished = true
+		}
+
+		if openAIEvent.Error != nil || openAIEvent.Type == relaymodel.EventError {
+			failed = true
 		}
 
 		usageContext = eventContext.WithFallback(usageContext)
@@ -323,8 +334,9 @@ func ImageStreamHandler(
 		written = true
 	}
 
-	if err := scanner.Err(); err != nil {
-		// A read failure must not end the stream as a completed one.
+	if err := doubaoImageStreamCutError(scanner.Err(), finished, written, failed); err != nil {
+		// A read failure or clean EOF before completion must not end the stream
+		// as a completed one.
 		log.Errorf("error reading doubao image stream: %v", err)
 
 		if !written {
@@ -333,9 +345,32 @@ func ImageStreamHandler(
 				err,
 			)
 		}
+
+		_ = render.ResponsesObjectData(c, relaymodel.ImageStreamEvent{
+			Type: relaymodel.EventError,
+			Error: &relaymodel.OpenAIError{
+				Message: err.Error(),
+				Type:    relaymodel.ErrorTypeUpstream,
+				Code:    "stream_read_error",
+			},
+		})
+	} else if !written {
+		return adaptor.DoResponseResult{}, relaymodel.EmptyStreamError(meta.Mode)
 	}
 
 	return adaptor.DoResponseResult{Usage: usage, UsageContext: usageContext}, nil
+}
+
+func doubaoImageStreamCutError(readErr error, finished, written, failed bool) error {
+	if readErr != nil {
+		return readErr
+	}
+
+	if !written || finished || failed {
+		return nil
+	}
+
+	return errors.New("stream ended before completion")
 }
 
 func convertDoubaoImageStreamEvent(
