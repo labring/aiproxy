@@ -273,16 +273,19 @@ func handleSTTStream(
 		return adaptor.DoResponseResult{}, relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())
 	}
 
-	// A read failure must not be reported to the client as a completed stream.
-	// A stream whose transcript is done is complete.
-	if err := scanner.Err(); err != nil && !finished {
-		common.GetLogger(c).Error("error reading STT stream: " + err.Error())
+	// A read failure or clean EOF before the stream finishes must not be
+	// reported to the client as a completed stream. A stream whose transcript
+	// is done is complete.
+	if !finished {
+		if err := streamCutError(scanner.Err(), finished, sent, false); err != nil {
+			common.GetLogger(c).Error("error reading STT stream: " + err.Error())
 
-		// the upstream failed mid-stream: pass the error on instead of ending
-		// the stream as a success
-		_ = render.OpenaiObjectData(c, streamReadError(meta, err))
+			// the upstream failed mid-stream: pass the error on instead of ending
+			// the stream as a success
+			_ = render.OpenaiObjectData(c, streamReadError(meta, err))
 
-		return adaptor.DoResponseResult{Usage: usage}, nil
+			return adaptor.DoResponseResult{Usage: usage}, nil
+		}
 	}
 
 	render.OpenaiDone(c)
@@ -315,6 +318,7 @@ func processSTTStreamChunks(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
+			finished = true
 			break
 		}
 
