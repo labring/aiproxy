@@ -1,6 +1,7 @@
 package gemini_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/labring/aiproxy/core/relay/adaptor/gemini"
@@ -144,6 +145,73 @@ func TestNativeStreamHandlerCleanEOF(t *testing.T) {
 			} else {
 				assert.Contains(t, body, "upstream_error")
 			}
+		})
+	}
+}
+
+// everyGeminiStreamHandler lists the three client formats a Gemini stream is
+// delivered in, with what tells that a stream without output completed.
+var everyGeminiStreamHandler = []struct {
+	name          string
+	handler       geminiStreamHandler
+	mode          mode.Mode
+	completeMarks []string
+}{
+	{
+		name:          "openai",
+		handler:       gemini.StreamHandler,
+		mode:          mode.ChatCompletions,
+		completeMarks: []string{"content_filter", "[DONE]"},
+	},
+	{
+		name:          "claude",
+		handler:       gemini.ClaudeStreamHandler,
+		mode:          mode.Anthropic,
+		completeMarks: []string{"refusal", "message_stop"},
+	},
+	{
+		name:          "native",
+		handler:       gemini.NativeStreamHandler,
+		mode:          mode.Gemini,
+		completeMarks: []string{"SAFETY"},
+	},
+}
+
+// A prompt blocked before any output is answered in full by its first chunk:
+// no finishReason follows it, so the stream is complete.
+func TestStreamHandlersCompletePromptBlockedBeforeOutput(t *testing.T) {
+	const blocked = `data: {"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":5,"totalTokenCount":5}}` +
+		"\n\n"
+
+	for _, h := range everyGeminiStreamHandler {
+		t.Run(h.name, func(t *testing.T) {
+			recorder, err := runGeminiStream(t, h.handler, h.mode, blocked)
+			require.NoError(t, err)
+
+			body := recorder.Body.String()
+			for _, mark := range h.completeMarks {
+				require.Contains(t, body, mark)
+			}
+
+			require.NotContains(t, body, "upstream_error")
+		})
+	}
+}
+
+// An error the upstream sends mid-stream already ended the answer: the end of
+// the stream after it must not report a second one.
+func TestStreamHandlersReportStreamErrorOnceAfterOutput(t *testing.T) {
+	for _, h := range everyGeminiStreamHandler {
+		t.Run(h.name, func(t *testing.T) {
+			recorder, err := runGeminiStream(
+				t, h.handler, h.mode, geminiStreamTextChunk+geminiStreamErrorChunk,
+			)
+			require.NoError(t, err)
+
+			body := recorder.Body.String()
+			require.Contains(t, body, "Hello")
+			require.Equal(t, 1, strings.Count(body, "The model is overloaded"))
+			require.NotContains(t, body, "stream ended before finishReason")
 		})
 	}
 }

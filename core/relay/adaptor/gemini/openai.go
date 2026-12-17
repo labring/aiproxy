@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -1817,13 +1816,8 @@ func StreamHandler(
 
 	// A read failure must not be reported to the client as a completed stream,
 	// and neither must a clean EOF before the finishReason that ends the
-	// answer. A stream that already ended has nothing to report.
-	err := scanner.Err()
-	if err == nil && writed && !finished {
-		err = errors.New("stream ended before finishReason")
-	}
-
-	if err != nil && !finished {
+	// answer. A stream that already failed or ended has nothing to report.
+	if err := streamEndErr(scanner.Err(), writed, finished, failed); err != nil {
 		log.Error("error reading stream: " + err.Error())
 
 		streamErr := readError(meta, err)

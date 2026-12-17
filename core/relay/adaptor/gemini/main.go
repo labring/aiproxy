@@ -407,6 +407,10 @@ func NativeStreamHandler(
 	return adaptor.DoResponseResult{Usage: usage}, nil
 }
 
+// streamEndErr returns the error that ended a stream which neither finished
+// nor failed: a read failure, or a clean EOF after some output but before the
+// finishReason that ends the answer. A stream that already failed reported its
+// error, and a finished one is complete, so both have nothing to report.
 func streamEndErr(scanErr error, writed, finished, failed bool) error {
 	if finished || failed {
 		return nil
