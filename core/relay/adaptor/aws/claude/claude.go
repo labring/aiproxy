@@ -79,6 +79,8 @@ func StreamHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 	var (
 		usage      *relaymodel.ChatUsage
 		writed     bool
+		finished   bool
+		failed     bool
 		upstreamID string
 	)
 
@@ -95,6 +97,10 @@ func StreamHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 			if err != nil {
 				if writed {
 					log.Errorf("response error: %+v", err)
+
+					if anthropic.IsStreamErrorEvent(data) {
+						failed = true
+					}
 				} else {
 					if usage == nil {
 						usage = &relaymodel.ChatUsage{}
@@ -118,6 +124,10 @@ func StreamHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 						Usage: usage.ToModelUsage(),
 					}, anthropic.StreamEventError(data)
 				}
+			}
+
+			if isMessageStop(data) {
+				finished = true
 			}
 
 			// Capture upstream ID from response ID
@@ -152,16 +162,19 @@ func StreamHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, a
 		}
 	}
 
-	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk.
+	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk,
+	// and a clean EOF before message_stop also leaves the reply cut off.
 	// Before any output it is returned so the relay can retry; after output the
 	// client is told with an error event, which ends an Anthropic stream.
-	if streamErr := stream.Err(); streamErr != nil {
-		if !writed {
-			return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
-		}
+	if !failed {
+		if streamErr := streamCutError(stream.Err(), writed, finished); streamErr != nil {
+			if !writed {
+				return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
+			}
 
-		log.Errorf("response error: %+v", streamErr)
-		_ = render.ClaudeEventObjectData(c, "error", bedrockStreamError(meta, streamErr))
+			log.Errorf("response error: %+v", streamErr)
+			_ = render.ClaudeEventObjectData(c, "error", bedrockStreamError(meta, streamErr))
+		}
 	}
 
 	if usage == nil {

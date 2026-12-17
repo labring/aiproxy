@@ -2,6 +2,7 @@
 package aws
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	"github.com/bytedance/sonic"
+	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/relay/adaptor"
@@ -99,6 +101,7 @@ func OpenaiStreamHandler(
 	var (
 		usage      *relaymodel.ChatUsage
 		writed     bool
+		finished   bool
 		failed     bool
 		upstreamID string
 	)
@@ -149,6 +152,10 @@ loop:
 				return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, err
 			}
 
+			if isMessageStop(v.Value.Bytes) {
+				finished = true
+			}
+
 			// Capture upstream ID from response ID
 			if response != nil && response.ID != "" && upstreamID == "" {
 				upstreamID = response.ID
@@ -182,10 +189,11 @@ loop:
 		}
 	}
 
-	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk.
+	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk,
+	// and a clean EOF before message_stop also leaves the reply cut off.
 	// Before any output it is returned so the relay can retry.
 	if !failed {
-		if streamErr := stream.Err(); streamErr != nil {
+		if streamErr := streamCutError(stream.Err(), writed, finished); streamErr != nil {
 			if !writed {
 				return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
 			}
@@ -255,4 +263,35 @@ func bedrockStreamError(meta *meta.Meta, err error) adaptor.Error {
 		err,
 		relaymodel.WithType(relaymodel.ErrorTypeUpstream),
 	)
+}
+
+func isMessageStop(data []byte) bool {
+	if !bytes.Contains(data, []byte("message_stop")) {
+		return false
+	}
+
+	node, err := common.GetJSONNodeNoCopy(data, "type")
+	if err != nil || node.TypeSafe() != ast.V_STRING {
+		return false
+	}
+
+	name, err := node.String()
+
+	return err == nil && name == "message_stop"
+}
+
+func streamCutError(streamErr error, writed, finished bool) error {
+	if finished {
+		return nil
+	}
+
+	if streamErr != nil {
+		return streamErr
+	}
+
+	if writed {
+		return errors.New("stream ended before message_stop")
+	}
+
+	return nil
 }

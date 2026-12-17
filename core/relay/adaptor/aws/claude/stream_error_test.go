@@ -260,3 +260,57 @@ func TestOpenaiStreamHandler_ErrorChunkAfterOutput(t *testing.T) {
 	assert.Contains(t, output, `"message":"Overloaded"`)
 	assert.NotContains(t, output, "[DONE]")
 }
+
+const bedrockMessageStopChunk = `{"type":"message_stop","amazon-bedrock-invocationMetrics":{"inputTokenCount":10,"outputTokenCount":2,"invocationLatency":120,"firstByteLatency":40}}`
+
+func TestStreamHandlers_CleanEOFBeforeMessageStop(t *testing.T) {
+	for _, h := range streamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			output, _, err := runStreamResult(
+				t, h.handler, h.mode, h.path, nil, textDeltaChunk,
+			)
+
+			require.Nil(t, err)
+			assert.Contains(t, output, "Hel")
+			assert.Contains(t, output, `"error"`)
+			assert.Contains(t, output, "stream ended before message_stop")
+			assert.NotContains(t, output, "[DONE]")
+			assert.NotContains(t, output, `"usage"`)
+		})
+	}
+}
+
+func TestStreamHandlers_CompleteWithMessageStop(t *testing.T) {
+	for _, h := range streamHandlers {
+		t.Run(h.name, func(t *testing.T) {
+			output, _, err := runStreamResult(
+				t, h.handler, h.mode, h.path, nil, textDeltaChunk, bedrockMessageStopChunk,
+			)
+
+			require.Nil(t, err)
+			assert.Contains(t, output, "Hel")
+			assert.NotContains(t, output, `"error"`)
+
+			if h.name == "openai" {
+				assert.Contains(t, output, "[DONE]")
+			}
+		})
+	}
+}
+
+func TestClaudeStreamHandler_ErrorChunkAfterOutput(t *testing.T) {
+	output, _, err := runStreamResult(
+		t,
+		awsa.StreamHandler,
+		mode.Anthropic,
+		"/v1/messages",
+		nil,
+		textDeltaChunk,
+		errorEventChunk,
+	)
+
+	require.Nil(t, err)
+	assert.Contains(t, output, "Hel")
+	assert.Contains(t, output, "Overloaded")
+	assert.NotContains(t, output, "stream ended before message_stop")
+}

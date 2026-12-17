@@ -127,6 +127,7 @@ func GeminiStreamHandler(
 	usage := model.Usage{}
 	upstreamID := ""
 	writed := false
+	finished := false
 
 	streamState := anthropic.NewGeminiStreamState()
 
@@ -161,6 +162,10 @@ func GeminiStreamHandler(
 				}, nil
 			}
 
+			if claudeResp.Type == "message_stop" {
+				finished = true
+			}
+
 			if claudeResp.Message != nil && claudeResp.Message.ID != "" && upstreamID == "" {
 				upstreamID = claudeResp.Message.ID
 			}
@@ -193,10 +198,11 @@ func GeminiStreamHandler(
 		}
 	}
 
-	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk.
+	// A Bedrock mid-stream failure is reported on stream.Err(), not as a chunk,
+	// and a clean EOF before message_stop also leaves the reply cut off.
 	// Before any output it is returned so the relay can retry; after output the
 	// client is told with an error chunk, which ends a Gemini stream.
-	if streamErr := stream.Err(); streamErr != nil {
+	if streamErr := streamCutError(stream.Err(), writed, finished); streamErr != nil {
 		if !writed {
 			return adaptor.DoResponseResult{}, bedrockStreamError(meta, streamErr)
 		}
