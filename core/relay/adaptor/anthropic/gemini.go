@@ -312,6 +312,7 @@ func GeminiStreamHandler(
 	upstreamID := ""
 	writed := false
 	finished := false
+	failed := false
 
 	streamState := NewGeminiStreamState()
 
@@ -346,6 +347,7 @@ func GeminiStreamHandler(
 
 			log.Errorf("response error: %+v", streamErr)
 			_ = render.GeminiObjectData(c, streamErr)
+			failed = true
 
 			break
 		}
@@ -386,30 +388,27 @@ func GeminiStreamHandler(
 		}
 	}
 
-	// A read failure must not be reported to the client as a completed stream.
-	if err := scanner.Err(); err != nil && !finished {
+	// A stream that sent nothing to the client is reported as failed, so the
+	// relay can retry the request: it could not be read, or the upstream ended
+	// it without a single event.
+	if !writed {
+		return adaptor.DoResponseResult{}, relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())
+	}
+
+	// A read failure (e.g. the upstream connection dropped) must not be
+	// reported to the client as a completed stream, and neither must a clean
+	// EOF before the stream finishes.
+	if err := streamCutError(scanner.Err(), finished); err != nil && !failed {
 		log.Error("error reading stream: " + err.Error())
 
-		readErr := relaymodel.WrapperError(
+		// the upstream failed mid-stream: pass the error on instead of ending
+		// the stream as a success
+		_ = render.GeminiObjectData(c, relaymodel.WrapperError(
 			meta.Mode,
 			http.StatusBadGateway,
 			err,
 			relaymodel.WithType(relaymodel.ErrorTypeUpstream),
-		)
-		// before any output, return the error so the relay can retry
-		if !writed {
-			return adaptor.DoResponseResult{}, readErr
-		}
-
-		// the upstream failed mid-stream: pass the error on instead of ending
-		// the stream as a success
-		_ = render.GeminiObjectData(c, readErr)
-	}
-
-	// A stream without a single event is not an answer: report it as a failure
-	// instead of ending an empty stream as a success.
-	if !writed {
-		return adaptor.DoResponseResult{}, relaymodel.EmptyStreamError(meta.Mode)
+		))
 	}
 
 	usage = openai.CompleteStreamUsage(

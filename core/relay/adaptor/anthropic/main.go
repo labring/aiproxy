@@ -418,6 +418,7 @@ func StreamHandler(
 		usage      *relaymodel.ChatUsage
 		writed     bool
 		finished   bool
+		failed     bool
 		upstreamID string
 	)
 
@@ -467,6 +468,10 @@ func StreamHandler(
 		if err != nil {
 			if writed {
 				log.Errorf("response error: %+v", err)
+
+				if IsStreamErrorEvent(data) {
+					failed = true
+				}
 			} else {
 				return adaptor.DoResponseResult{
 					Usage: failedStreamUsage(
@@ -510,30 +515,27 @@ func StreamHandler(
 		writed = true
 	}
 
-	// A read failure must not be reported to the client as a completed stream.
-	if err := scanner.Err(); err != nil && !finished {
+	// A stream that sent nothing to the client is reported as failed, so the
+	// relay can retry the request: it could not be read, or the upstream ended
+	// it without a single event.
+	if !writed {
+		return adaptor.DoResponseResult{}, relaymodel.UnwrittenStreamError(m.Mode, scanner.Err())
+	}
+
+	// A read failure (e.g. the upstream connection dropped) must not be
+	// reported to the client as a completed stream, and neither must a clean
+	// EOF before the message_stop that ends the answer.
+	if err := streamCutError(scanner.Err(), finished); err != nil && !failed {
 		log.Error("error reading stream: " + err.Error())
 
-		readErr := relaymodel.WrapperError(
+		// the upstream failed mid-stream: pass the error on instead of ending
+		// the stream as a success
+		_ = render.ClaudeEventObjectData(c, "error", relaymodel.WrapperError(
 			m.Mode,
 			http.StatusBadGateway,
 			err,
 			relaymodel.WithType(relaymodel.ErrorTypeUpstream),
-		)
-		// before any output, return the error so the relay can retry
-		if !writed {
-			return adaptor.DoResponseResult{}, readErr
-		}
-
-		// the upstream failed mid-stream: pass the error on instead of ending
-		// the stream as a success
-		_ = render.ClaudeEventObjectData(c, "error", readErr)
-	}
-
-	// A stream without a single event is not an answer: report it as a failure
-	// instead of ending an empty stream as a success.
-	if !writed {
-		return adaptor.DoResponseResult{}, relaymodel.EmptyStreamError(m.Mode)
+		))
 	}
 
 	if usage == nil || usage.PromptTokens == 0 || usage.TotalTokens == 0 {
