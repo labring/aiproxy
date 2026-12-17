@@ -71,3 +71,125 @@ func TestOpenAIStreamHandlerCleanEOF(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamHandlerCleanEOF(t *testing.T) {
+	const midStreamError = "event: error\n" +
+		`data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}` +
+		"\n\n"
+
+	for _, tt := range []struct {
+		name      string
+		stream    string
+		wantCut   bool
+		wantError string
+	}{
+		{name: "cut mid answer", stream: claudeStreamPartial, wantCut: true},
+		{name: "message_stop", stream: claudeStreamCompleted},
+		{
+			name:      "error event mid stream",
+			stream:    claudeStreamPartial + midStreamError,
+			wantError: "overloaded_error",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/messages",
+				nil,
+			)
+
+			_, err := anthropic.StreamHandler(
+				&meta.Meta{
+					Mode:        mode.Anthropic,
+					OriginModel: "claude",
+					ActualModel: "claude",
+				},
+				c,
+				&http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(tt.stream)),
+				},
+			)
+			require.NoError(t, err)
+
+			body := recorder.Body.String()
+			assert.Contains(t, body, "Hel")
+
+			if tt.wantCut {
+				assert.Contains(t, body, "upstream_error")
+			} else {
+				assert.NotContains(t, body, "upstream_error")
+			}
+
+			if tt.wantError != "" {
+				assert.Contains(t, body, tt.wantError)
+			}
+		})
+	}
+}
+
+func TestGeminiStreamHandlerCleanEOF(t *testing.T) {
+	const midStreamError = "event: error\n" +
+		`data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}` +
+		"\n\n"
+
+	for _, tt := range []struct {
+		name      string
+		stream    string
+		wantCut   bool
+		wantError string
+	}{
+		{name: "cut mid answer", stream: claudeStreamPartial, wantCut: true},
+		{name: "completed", stream: claudeStreamCompleted},
+		{
+			name:      "error event mid stream",
+			stream:    claudeStreamPartial + midStreamError,
+			wantError: "Overloaded",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1beta/models/claude:streamGenerateContent",
+				nil,
+			)
+
+			_, err := anthropic.GeminiStreamHandler(
+				&meta.Meta{
+					Mode:        mode.Gemini,
+					OriginModel: "claude",
+					ActualModel: "claude",
+				},
+				c,
+				&http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(tt.stream)),
+				},
+			)
+			require.NoError(t, err)
+
+			body := recorder.Body.String()
+			assert.Contains(t, body, "Hel")
+
+			if tt.wantCut {
+				assert.Contains(t, body, "upstream_error")
+			} else {
+				assert.NotContains(t, body, "upstream_error")
+			}
+
+			if tt.wantError != "" {
+				assert.Contains(t, body, tt.wantError)
+			}
+		})
+	}
+}

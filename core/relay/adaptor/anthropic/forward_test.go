@@ -82,14 +82,17 @@ func forwardClaudeResponse(t *testing.T, mt *meta.Meta, body string) *httptest.R
 func TestClaudeStreamHandlerForwardsEventsWhenUpstreamModelMatches(t *testing.T) {
 	t.Parallel()
 
+	const messageStop = `data: {"type": "message_stop"}`
+
 	w, result := forwardClaudeStream(t,
 		&meta.Meta{OriginModel: "claude-sonnet-4-5", ActualModel: "claude-sonnet-4-5"},
-		claudeMessageStart, claudeContentDelta,
+		claudeMessageStart, claudeContentDelta, messageStop,
 	)
 
 	assert.Equal(t,
 		"event: message_start\n"+claudeMessageStart+"\n\n"+
-			"event: content_block_delta\n"+claudeContentDelta+"\n\n",
+			"event: content_block_delta\n"+claudeContentDelta+"\n\n"+
+			"event: message_stop\n"+messageStop+"\n\n",
 		w.Body.String(),
 	)
 	assert.Equal(t, "msg_1", result.UpstreamID)

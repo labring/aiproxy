@@ -25,17 +25,21 @@ import (
 func TestClaudeStreamHandlerAppliesUsageReportedAfterDeltas(t *testing.T) {
 	t.Parallel()
 
-	const messageDelta = `data: {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 5}}`
+	const (
+		messageDelta = `data: {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 5}}`
+		messageStop  = `data: {"type": "message_stop"}`
+	)
 
 	w, result := forwardClaudeStream(t,
 		&meta.Meta{OriginModel: "claude-sonnet-4-5", ActualModel: "claude-sonnet-4-5"},
-		claudeMessageStart, claudeContentDelta, messageDelta,
+		claudeMessageStart, claudeContentDelta, messageDelta, messageStop,
 	)
 
 	assert.Equal(t,
 		"event: message_start\n"+claudeMessageStart+"\n\n"+
 			"event: content_block_delta\n"+claudeContentDelta+"\n\n"+
-			"event: message_delta\n"+messageDelta+"\n\n",
+			"event: message_delta\n"+messageDelta+"\n\n"+
+			"event: message_stop\n"+messageStop+"\n\n",
 		w.Body.String(),
 	)
 	assert.Equal(t, "msg_1", result.UpstreamID)
