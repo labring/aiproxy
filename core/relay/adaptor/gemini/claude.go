@@ -421,7 +421,7 @@ func ClaudeStreamHandler(
 	// A read failure must not be reported to the client as a completed stream,
 	// and neither must a clean EOF before the finishReason that ends the
 	// answer. A stream that already failed or ended has nothing to report.
-	if err := streamEndErr(scanner.Err(), true, finished, failed); err != nil {
+	if err := streamEndErr(scanner.Err(), sentMessageStart, finished, failed); err != nil {
 		log.Error("error reading stream: " + err.Error())
 
 		closeCurrentBlock()
