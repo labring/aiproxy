@@ -36,12 +36,14 @@ func TestUpdateTokenFirstPeriodSetBaselinesExistingUsage(t *testing.T) {
 		UsedAmount: 500,
 		Status:     model.TokenStatusEnabled,
 	}
+
 	if err := model.DB.Create(&token).Error; err != nil {
 		t.Fatalf("create token: %v", err)
 	}
 
 	quota := 10.0
 	periodType := model.PeriodTypeDaily
+
 	updated, err := model.UpdateToken(token.ID, model.UpdateTokenRequest{
 		PeriodQuota: &quota,
 		PeriodType:  &periodType,
@@ -56,6 +58,7 @@ func TestUpdateTokenFirstPeriodSetBaselinesExistingUsage(t *testing.T) {
 	if updated.PeriodLastUpdateAmount != 500 {
 		t.Fatalf("expected baseline 500, got %v", updated.PeriodLastUpdateAmount)
 	}
+
 	if updated.PeriodLastUpdateTime.IsZero() {
 		t.Fatal("expected period start time to be initialized")
 	}
@@ -64,6 +67,7 @@ func TestUpdateTokenFirstPeriodSetBaselinesExistingUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("effective quota status: %v", err)
 	}
+
 	if periodExceeded || totalExceeded {
 		t.Fatal("expected the fresh period not to be exceeded")
 	}
@@ -78,12 +82,14 @@ func TestUpdateGroupTokenFirstPeriodSetBaselinesExistingUsage(t *testing.T) {
 		UsedAmount: 500,
 		Status:     model.TokenStatusEnabled,
 	}
+
 	if err := model.DB.Create(&token).Error; err != nil {
 		t.Fatalf("create token: %v", err)
 	}
 
 	quota := 10.0
 	periodType := model.PeriodTypeDaily
+
 	updated, err := model.UpdateGroupToken(token.ID, token.GroupID, model.UpdateTokenRequest{
 		PeriodQuota: &quota,
 		PeriodType:  &periodType,
@@ -101,6 +107,7 @@ func TestUpdateTokenPeriodReSetKeepsRunningBaseline(t *testing.T) {
 	openTokenTestDB(t)
 
 	periodStart := time.Now().Add(-time.Hour)
+
 	token := model.Token{
 		GroupID:                "test-group",
 		Name:                   model.EmptyNullString("limited-token"),
@@ -111,6 +118,7 @@ func TestUpdateTokenPeriodReSetKeepsRunningBaseline(t *testing.T) {
 		PeriodLastUpdateAmount: 100,
 		Status:                 model.TokenStatusEnabled,
 	}
+
 	if err := model.DB.Create(&token).Error; err != nil {
 		t.Fatalf("create token: %v", err)
 	}
@@ -118,6 +126,7 @@ func TestUpdateTokenPeriodReSetKeepsRunningBaseline(t *testing.T) {
 	// Raising the limit of a running period must not restart the period:
 	// usage since the last reset keeps counting.
 	newQuota := 20.0
+
 	updated, err := model.UpdateToken(token.ID, model.UpdateTokenRequest{
 		PeriodQuota: &newQuota,
 	})
@@ -128,9 +137,15 @@ func TestUpdateTokenPeriodReSetKeepsRunningBaseline(t *testing.T) {
 	if updated.PeriodLastUpdateAmount != 100 {
 		t.Fatalf("expected baseline to stay 100, got %v", updated.PeriodLastUpdateAmount)
 	}
+
 	// SQLite round-trips datetimes through strings with a shifted zone, so
 	// the wall clock is compared with a small tolerance instead of exactly.
-	if diff := updated.PeriodLastUpdateTime.Sub(periodStart); diff < -time.Minute || diff > time.Minute {
-		t.Fatalf("expected period start time to stay %v, got %v", periodStart, updated.PeriodLastUpdateTime)
+	diff := updated.PeriodLastUpdateTime.Sub(periodStart)
+	if diff < -time.Minute || diff > time.Minute {
+		t.Fatalf(
+			"expected period start time to stay %v, got %v",
+			periodStart,
+			updated.PeriodLastUpdateTime,
+		)
 	}
 }
