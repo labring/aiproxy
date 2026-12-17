@@ -238,6 +238,36 @@ func normalizeClaudeThinking(
 	}
 }
 
+// applyThinkingConstraints drops manual thinking when the tool choice forces
+// tool use, restoring the output limit that the thinking budget may have
+// raised, and clears the sampling parameters that Claude rejects while
+// thinking is on.
+func applyThinkingConstraints(
+	request *relaymodel.ClaudeRequest,
+	toolChoiceType string,
+	maxTokensWithoutThinking int,
+) {
+	if request.Thinking == nil || request.Thinking.Type == relaymodel.ClaudeThinkingTypeDisabled {
+		return
+	}
+
+	forced := toolChoiceType == relaymodel.ToolChoiceAny ||
+		toolChoiceType == relaymodel.ToolChoiceTypeTool
+	if forced && request.Thinking.Type == relaymodel.ClaudeThinkingTypeEnabled {
+		request.Thinking = nil
+		request.MaxTokens = maxTokensWithoutThinking
+
+		return
+	}
+
+	request.Temperature = nil
+	request.TopK = 0
+
+	if request.TopP != nil && *request.TopP < 0.95 {
+		request.TopP = nil
+	}
+}
+
 // adjustThinkingBudgetTokens adjusts thinking.budget_tokens to ensure it's less than max_tokens
 // according to the following rules:
 // 1. If budget_tokens is 0 or >= max_tokens, set it to max_tokens / 2

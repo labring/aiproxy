@@ -140,6 +140,9 @@ func openAIConvertRequest(
 
 	claudeRequest.StopSequences = utils.ParseOpenAIStopSequences(textRequest.Stop)
 
+	maxTokensWithoutThinking := claudeRequest.MaxTokens
+	toolChoiceType := ""
+
 	if reasoning.Specified {
 		utils.ApplyReasoningToClaudeRequest(
 			resolvedModel,
@@ -179,15 +182,6 @@ func openAIConvertRequest(
 		)
 	}
 
-	if claudeRequest.Thinking != nil {
-		claudeRequest.Temperature = nil
-	}
-
-	if claudeRequest.Temperature != nil && claudeRequest.TopP != nil {
-		// Claude does not allow both temperature and top_p to be specified
-		claudeRequest.TopP = nil
-	}
-
 	if len(claudeTools) > 0 {
 		claudeToolChoice := struct {
 			Type                   string `json:"type"`
@@ -214,7 +208,15 @@ func openAIConvertRequest(
 			claudeToolChoice.DisableParallelToolUse = true
 		}
 
+		toolChoiceType = claudeToolChoice.Type
 		claudeRequest.ToolChoice = claudeToolChoice
+	}
+
+	applyThinkingConstraints(&claudeRequest, toolChoiceType, maxTokensWithoutThinking)
+
+	if claudeRequest.Temperature != nil && claudeRequest.TopP != nil {
+		// Claude does not allow both temperature and top_p to be specified
+		claudeRequest.TopP = nil
 	}
 
 	disableAutoImageURLToBase64 := autoImageURLToBase64Disabled(meta, adaptorConfig)
