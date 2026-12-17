@@ -943,7 +943,14 @@ func UpdateToken(id int, update UpdateTokenRequest) (token *Token, err error) {
 			currentToken.PeriodLastUpdateTime.IsZero() {
 			token.PeriodLastUpdateTime = time.Now()
 
-			selects = append(selects, "period_last_update_time")
+			// The period starts now, so the usage counted against the new
+			// limit must start from the usage the token already has: keeping
+			// period_last_update_amount at zero would count the token's whole
+			// spending history as this period's usage and block it until the
+			// next period boundary.
+			token.PeriodLastUpdateAmount = currentToken.UsedAmount
+
+			selects = append(selects, "period_last_update_time", "period_last_update_amount")
 		}
 	}
 
@@ -1087,7 +1094,14 @@ func UpdateGroupToken(
 			currentToken.PeriodLastUpdateTime.IsZero() {
 			token.PeriodLastUpdateTime = time.Now()
 
-			selects = append(selects, "period_last_update_time")
+			// The period starts now, so the usage counted against the new
+			// limit must start from the usage the token already has: keeping
+			// period_last_update_amount at zero would count the token's whole
+			// spending history as this period's usage and block it until the
+			// next period boundary.
+			token.PeriodLastUpdateAmount = currentToken.UsedAmount
+
+			selects = append(selects, "period_last_update_time", "period_last_update_amount")
 		}
 	}
 
