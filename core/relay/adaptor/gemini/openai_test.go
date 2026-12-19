@@ -719,6 +719,7 @@ func TestConvertRequest_HeliumThinkingLevels(t *testing.T) {
 			if tc.effort != "" {
 				input["reasoning_effort"] = tc.effort
 			}
+
 			if tc.nativeLevel != "" {
 				input["generationConfig"] = map[string]any{
 					"thinkingConfig": map[string]string{"thinkingLevel": tc.nativeLevel},
@@ -737,6 +738,7 @@ func TestConvertRequest_HeliumThinkingLevels(t *testing.T) {
 				GenerationConfig map[string]json.RawMessage `json:"generationConfig"`
 			}
 			require.NoError(t, json.NewDecoder(result.Body).Decode(&output))
+
 			if tc.wantLevel == "" {
 				assert.NotContains(t, output.GenerationConfig, "thinkingConfig")
 				return

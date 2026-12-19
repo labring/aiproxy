@@ -640,6 +640,7 @@ func ReasoningToBudget(reasoning relaymodel.NormalizedReasoning) int {
 
 func GeminiUsesThinkingLevel(modelName string) bool {
 	modelName = strings.ToLower(modelName)
+
 	return strings.Contains(modelName, "gemini-3") ||
 		strings.Contains(modelName, "gemini-4") ||
 		strings.Contains(modelName, "gemini-5") ||
@@ -685,7 +686,8 @@ func GeminiThinkingLevelForModel(
 	effort := ReasoningToOpenAIEffort(reasoning)
 	modelName = strings.ToLower(modelName)
 
-	if strings.Contains(modelName, "gemini-helium") && effort != "" && effort != relaymodel.ReasoningEffortNone {
+	if strings.Contains(modelName, "gemini-helium") && effort != "" &&
+		effort != relaymodel.ReasoningEffortNone {
 		return effort
 	}
 
