@@ -57,6 +57,19 @@ func CreateSummaryMinuteIndexs(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_summary_minute_channel_minute ON summary_minutes (channel_id, minute_timestamp DESC)",
 		"CREATE INDEX IF NOT EXISTS idx_summary_minute_model_minute ON summary_minutes (model, minute_timestamp DESC)",
 	}
+	// Used by dashboard queries filtered only by time range (no channel_id/model).
+	// Use CONCURRENTLY on PostgreSQL to avoid blocking writes on large existing tables.
+	if db.Dialector != nil && db.Dialector.Name() == "postgres" {
+		indexes = append(
+			indexes,
+			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_summary_minute_minute_ts ON summary_minutes (minute_timestamp DESC)",
+		)
+	} else {
+		indexes = append(
+			indexes,
+			"CREATE INDEX IF NOT EXISTS idx_summary_minute_minute_ts ON summary_minutes (minute_timestamp DESC)",
+		)
+	}
 
 	for _, index := range indexes {
 		if err := db.Exec(index).Error; err != nil {
