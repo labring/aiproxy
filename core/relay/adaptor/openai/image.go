@@ -326,16 +326,23 @@ func ImagesStreamHandler(
 		return adaptor.DoResponseResult{}, relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())
 	}
 
-	// A read failure or clean EOF before the stream finishes must not be
-	// reported to the client as a completed stream.
+	// A read failure before the stream finishes must not be reported to the
+	// client as a completed stream: the upstream failed mid-stream, so the
+	// error is passed on instead of ending the stream as a success. A stream
+	// that already finished or failed has nothing to add.
+	if scanner.Err() != nil && !finished && !failed {
+		log.Error("error reading image stream: " + scanner.Err().Error())
+
+		_ = render.ResponsesObjectData(c, imageStreamReadErrorEvent(scanner.Err()))
+
+		return adaptor.DoResponseResult{Usage: usage}, nil
+	}
+
+	// A clean EOF before the event that completes the image is a stream the
+	// upstream cut. The stream is passed on as the upstream sent it, so an
+	// error it did not send is not added either: the cut goes to the log.
 	if !finished && !failed {
-		if err := streamCutError(scanner.Err(), finished, sent, failed); err != nil {
-			log.Error("error reading image stream: " + err.Error())
-
-			_ = render.ResponsesObjectData(c, imageStreamReadErrorEvent(err))
-
-			return adaptor.DoResponseResult{Usage: usage}, nil
-		}
+		log.Error("image stream ended before completion")
 	}
 
 	return adaptor.DoResponseResult{Usage: usage}, nil

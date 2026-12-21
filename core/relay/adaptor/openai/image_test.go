@@ -328,11 +328,9 @@ func TestImagesStreamHandlerStreamErrors(t *testing.T) {
 			wantReturnErr: true,
 		},
 		{
-			name:           "clean EOF after partial image",
-			body:           partialEvent,
-			wantBodyErr:    true,
-			wantBodyErrSub: `"type":"error"`,
-			wantErrCount:   1,
+			// A cut is passed on as the upstream sent it: no error is added.
+			name: "clean EOF after partial image",
+			body: partialEvent,
 		},
 		{
 			name:           "read error after partial image",
@@ -414,7 +412,8 @@ func TestImagesStreamHandlerStreamErrors(t *testing.T) {
 				assert.Contains(t, out, tc.wantBodyErrSub)
 				assert.Equal(t, tc.wantErrCount, strings.Count(out, "event: error\n"))
 			} else {
-				assert.NotContains(t, out, "event: error\n")
+				// The stream is passed on as the upstream sent it.
+				assert.Equal(t, tc.body, out)
 			}
 		})
 	}
