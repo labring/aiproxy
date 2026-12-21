@@ -59,7 +59,7 @@ func CreateSummaryMinuteIndexs(db *gorm.DB) error {
 	}
 	// Used by dashboard queries filtered only by time range (no channel_id/model).
 	// Use CONCURRENTLY on PostgreSQL to avoid blocking writes on large existing tables.
-	if db.Dialector != nil && db.Dialector.Name() == "postgres" {
+	if db.Dialector != nil && db.Name() == "postgres" {
 		indexes = append(
 			indexes,
 			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_summary_minute_minute_ts ON summary_minutes (minute_timestamp DESC)",
