@@ -611,6 +611,7 @@ func imageStreamHandler(
 		completedB64JSON        string
 		emptyResponseCandidates []*relaymodel.GeminiChatCandidate
 		upstreamError           *relaymodel.GeminiError
+		finished                bool
 	)
 
 	for scanner.Scan() {
@@ -632,6 +633,10 @@ func imageStreamHandler(
 
 		if geminiResponse.Error != nil && upstreamError == nil {
 			upstreamError = geminiResponse.Error
+		}
+
+		if streamFinished(&geminiResponse) {
+			finished = true
 		}
 
 		if geminiResponse.UsageMetadata != nil {
@@ -710,6 +715,28 @@ func imageStreamHandler(
 		usage = geminiImageCountUsage(meta, int64(imageIndex))
 	}
 
+	// A failure after partial images must not be reported to the client as a
+	// completed generation. A read failure after the finishReason leaves the
+	// answer complete.
+	var failure *imageStreamErrorEvent
+
+	switch {
+	case upstreamError != nil:
+		failure = newImageStreamErrorEvent(upstreamError.Status, upstreamError.Message)
+	case scanner.Err() != nil && !finished:
+		failure = newImageStreamErrorEvent("", scanner.Err().Error())
+	}
+
+	if failure != nil {
+		log.Error("gemini image stream failed: " + failure.Message)
+
+		if err := render.ResponsesObjectData(c, failure); err != nil {
+			log.Warnf("write gemini image stream error failed: %v", err)
+		}
+
+		return adaptor.DoResponseResult{Usage: usage}, nil
+	}
+
 	imageUsage := usageToImageUsage(usage)
 
 	completed := relaymodel.ImageStreamEvent{
@@ -725,6 +752,25 @@ func imageStreamHandler(
 	}
 
 	return adaptor.DoResponseResult{Usage: usage}, nil
+}
+
+// imageStreamErrorEvent is the error event of an OpenAI image stream.
+type imageStreamErrorEvent struct {
+	Type    string `json:"type"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func newImageStreamErrorEvent(code, message string) *imageStreamErrorEvent {
+	if code == "" {
+		code = relaymodel.ErrorCodeBadResponse
+	}
+
+	return &imageStreamErrorEvent{
+		Type:    relaymodel.EventError,
+		Code:    code,
+		Message: message,
+	}
 }
 
 func usageToImageUsage(usage model.Usage) relaymodel.ImageUsage {
