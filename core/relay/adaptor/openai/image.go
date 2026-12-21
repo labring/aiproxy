@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/bytedance/sonic"
 	"github.com/bytedance/sonic/ast"
@@ -274,6 +275,9 @@ func ImagesStreamHandler(
 	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
 	usage := model.Usage{}
+	sent := false
+	finished := false
+	failed := false
 
 	for scanner.Scan() {
 		line := scanner.Bytes()
@@ -282,13 +286,29 @@ func ImagesStreamHandler(
 		}
 
 		data := render.ExtractSSEData(line)
+		if render.IsSSEDone(data) {
+			finished = true
+			break
+		}
 
 		node, err := common.GetJSONNodeNoCopy(data)
 		if err != nil {
 			log.Error("error unmarshalling image stream response: " + err.Error())
 			render.ResponsesData(c, data)
 
+			sent = true
+
 			continue
+		}
+
+		if eventType, err := node.Get("type").String(); err == nil {
+			switch {
+			case eventType == relaymodel.ImageStreamEventCompleted ||
+				strings.HasSuffix(eventType, ".completed"):
+				finished = true
+			case eventType == relaymodel.EventError:
+				failed = true
+			}
 		}
 
 		if streamUsage, err := getImageStreamUsage(&node); err != nil {
@@ -298,13 +318,48 @@ func ImagesStreamHandler(
 		}
 
 		render.ResponsesData(c, data)
+
+		sent = true
 	}
 
-	if err := scanner.Err(); err != nil {
-		log.Error("error reading image stream: " + err.Error())
+	if !sent {
+		return adaptor.DoResponseResult{}, relaymodel.UnwrittenStreamError(meta.Mode, scanner.Err())
+	}
+
+	// A read failure before the stream finishes must not be reported to the
+	// client as a completed stream: the upstream failed mid-stream, so the
+	// error is passed on instead of ending the stream as a success. A stream
+	// that already finished or failed has nothing to add.
+	if scanner.Err() != nil && !finished && !failed {
+		log.Error("error reading image stream: " + scanner.Err().Error())
+
+		_ = render.ResponsesObjectData(c, imageStreamReadErrorEvent(scanner.Err()))
+
+		return adaptor.DoResponseResult{Usage: usage}, nil
+	}
+
+	// A clean EOF before the event that completes the image is a stream the
+	// upstream cut. The stream is passed on as the upstream sent it, so an
+	// error it did not send is not added either: the cut goes to the log.
+	if !finished && !failed {
+		log.Error("image stream ended before completion")
 	}
 
 	return adaptor.DoResponseResult{Usage: usage}, nil
+}
+
+type imageStreamErrorEvent struct {
+	Type    string `json:"type"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func imageStreamReadErrorEvent(err error) *imageStreamErrorEvent {
+	return &imageStreamErrorEvent{
+		Type:    relaymodel.EventError,
+		Code:    relaymodel.ErrorCodeBadResponse,
+		Message: err.Error(),
+	}
 }
 
 func getImageStreamUsage(node *ast.Node) (*relaymodel.ImageUsage, error) {
