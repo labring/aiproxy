@@ -232,8 +232,10 @@ func TestAudioStreamHandlersCleanEOF(t *testing.T) {
 						assert.Contains(t, out, h.stream.sentDone)
 					}
 				} else {
-					assert.Contains(t, out, `"error"`)
-					assert.Contains(t, out, "upstream_error")
+					// The stream ends the way the upstream ended it: with no
+					// completion event, and with no error the upstream did not
+					// send.
+					assert.NotContains(t, out, `"error"`)
 					assert.NotContains(t, out, h.stream.sentDone)
 					assert.NotContains(t, out, "data: [DONE]")
 				}
