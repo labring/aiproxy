@@ -213,6 +213,7 @@ func TestTTSDoResponseMidStreamError(t *testing.T) {
 
 	// Error frame (message type 0xf) with error code 1001 and message "upstream error".
 	const errMsg = "upstream error"
+
 	errorFrame := append(
 		[]byte{
 			0x11, 0xf0, 0x10, 0x00,
