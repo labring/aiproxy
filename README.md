@@ -185,9 +185,11 @@ GROUP_MAX_TOKEN_NUM=100        # Max tokens per group
 #### **Logging & Retention**
 
 ```bash
-LOG_STORAGE_HOURS=168          # Log retention (0 = unlimited)
-LOG_DETAIL_STORAGE_HOURS=72    # Detail log retention
-CLEAN_LOG_BATCH_SIZE=5000      # Log cleanup batch size
+LOG_STORAGE_HOURS=168                      # Log retention (0 = unlimited)
+LOG_DETAIL_STORAGE_HOURS=72                # Detail log retention (-1 = disable)
+GROUP_CHANNEL_LOG_STORAGE_HOURS=72         # Group channel log retention (0 = inherit LOG_STORAGE_HOURS, -1 = disable)
+GROUP_CHANNEL_LOG_DETAIL_STORAGE_HOURS=-1  # Group channel detail retention (0 = inherit LOG_DETAIL_STORAGE_HOURS, -1 = disable)
+CLEAN_LOG_BATCH_SIZE=5000                  # Log cleanup batch size
 ```
 
 #### **Security & Access Control**

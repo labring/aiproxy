@@ -45,6 +45,11 @@ var (
 func ReloadEnv() {
 	reloadLimits()
 	SetRetryBudget(GetRetryBudget())
+	SetLogStorageHours(GetLogStorageHours())
+	SetRetryLogStorageHours(GetRetryLogStorageHours())
+	SetLogDetailStorageHours(GetLogDetailStorageHours())
+	SetGroupChannelLogStorageHours(GetGroupChannelLogStorageHours())
+	SetGroupChannelLogDetailStorageHours(GetGroupChannelLogDetailStorageHours())
 
 	DebugEnabled = env.Bool("DEBUG", false)
 	DebugSQLEnabled = env.Bool("DEBUG_SQL", false)

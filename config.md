@@ -298,6 +298,8 @@ options:
   LogStorageHours: "168"  # 7 days
   RetryLogStorageHours: "72"  # 3 days
   LogDetailStorageHours: "24"  # 1 day
+  GroupChannelLogStorageHours: "0"  # 0 = inherit LogStorageHours, -1 = disable
+  GroupChannelLogDetailStorageHours: "0"  # 0 = inherit LogDetailStorageHours, -1 = disable
 
   # Log settings
   SaveAllLogDetail: "false"
@@ -332,7 +334,9 @@ options:
 
 - `LogStorageHours`: How long to keep logs (hours)
 - `RetryLogStorageHours`: How long to keep retry logs (hours)
-- `LogDetailStorageHours`: How long to keep detailed logs (hours)
+- `LogDetailStorageHours`: How long to keep detailed logs (hours; negative disables storing details)
+- `GroupChannelLogStorageHours`: How long to keep group channel logs in hours (`0` inherits `LogStorageHours`; negative disables storing group channel logs). Overridden by `GROUP_CHANNEL_LOG_STORAGE_HOURS`
+- `GroupChannelLogDetailStorageHours`: How long to keep group channel detailed logs in hours (`0` inherits `LogDetailStorageHours`; negative disables storing group channel request/response details). Overridden by `GROUP_CHANNEL_LOG_DETAIL_STORAGE_HOURS`
 - `CleanLogBatchSize`: Batch size for log cleanup operations
 - `IPGroupsThreshold`: Number of groups an IP uses within an hour to be reported
 - `IPGroupsBanThreshold`: Number of groups an IP uses within an hour to be banned, when it is at least `IPGroupsThreshold`. A ban also blocks the IP for 48 hours

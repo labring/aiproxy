@@ -584,14 +584,22 @@ func BatchRecordLogs(
 		asyncUsageStatus = AsyncUsageStatusNone
 	}
 
+	logStorageHours := config.GetLogStorageHours()
+
+	detailStorageHours := config.GetLogDetailStorageHours()
+	if channelScope == ChannelScopeGroup {
+		logStorageHours = config.GetEffectiveGroupChannelLogStorageHours()
+		detailStorageHours = config.GetEffectiveGroupChannelLogDetailStorageHours()
+	}
+
 	if code == http.StatusTooManyRequests ||
-		config.GetLogDetailStorageHours() < 0 ||
-		config.GetLogStorageHours() < 0 {
+		detailStorageHours < 0 ||
+		logStorageHours < 0 {
 		requestDetail = nil
 	}
 
 	if downstreamResult {
-		if config.GetLogStorageHours() >= 0 {
+		if logStorageHours >= 0 {
 			if channelScope == ChannelScopeGroup {
 				err = RecordGroupChannelConsumeLog(
 					requestID, now, requestAt, retryAt, firstByteAt, group, code, channelID,
@@ -610,7 +618,7 @@ func BatchRecordLogs(
 		}
 	} else {
 		if code != http.StatusTooManyRequests &&
-			config.GetLogStorageHours() >= 0 &&
+			logStorageHours >= 0 &&
 			config.GetRetryLogStorageHours() > 0 {
 			if channelScope == ChannelScopeGroup {
 				err = RecordGroupChannelRetryLog(

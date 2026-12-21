@@ -22,31 +22,33 @@ const (
 )
 
 var (
-	disableServe                 atomic.Bool
-	logStorageHours              atomic.Int64 // default 0 means no limit
-	retryLogStorageHours         atomic.Int64 // default 0 means no limit
-	saveAllLogDetail             atomic.Bool
-	preciseTokenCount            atomic.Bool
-	logDetailRequestBodyMaxSize  int64 = 8 * 1024 // 8KB
-	logDetailResponseBodyMaxSize int64 = 8 * 1024 // 8KB
-	logDetailStorageHours        int64 = 3 * 24   // 3 days
-	cleanLogBatchSize            int64 = 10000
-	notifyNote                   atomic.Value
-	ipGroupsThreshold            atomic.Int64
-	ipGroupsBanThreshold         atomic.Int64
-	ipGroupsBanMode              atomic.Value
-	ipGroupsWhitelist            atomic.Value
-	ipBlacklist                  atomic.Value
-	ipBlockList                  atomic.Pointer[network.IPList]
-	retryTimes                   atomic.Int64
-	retryBudget                  atomic.Int64
-	defaultChannelModels         atomic.Value
-	defaultChannelModelMapping   atomic.Value
-	groupMaxTokenNum             atomic.Int64
-	groupConsumeLevelRatio       atomic.Value
-	usageAlertThreshold          atomic.Int64 // default 0 means disabled
-	usageAlertWhitelist          atomic.Value
-	usageAlertMinAvgThreshold    atomic.Int64 // 前三天平均用量最低阈值，default 0 means no limit
+	disableServe                      atomic.Bool
+	logStorageHours                   atomic.Int64 // default 0 means no limit
+	retryLogStorageHours              atomic.Int64 // default 0 means no limit
+	groupChannelLogStorageHours       atomic.Int64 // default 0 means inherit logStorageHours
+	groupChannelLogDetailStorageHours atomic.Int64 // default 0 means inherit logDetailStorageHours
+	saveAllLogDetail                  atomic.Bool
+	preciseTokenCount                 atomic.Bool
+	logDetailRequestBodyMaxSize       int64 = 8 * 1024 // 8KB
+	logDetailResponseBodyMaxSize      int64 = 8 * 1024 // 8KB
+	logDetailStorageHours             int64 = 3 * 24   // 3 days
+	cleanLogBatchSize                 int64 = 10000
+	notifyNote                        atomic.Value
+	ipGroupsThreshold                 atomic.Int64
+	ipGroupsBanThreshold              atomic.Int64
+	ipGroupsBanMode                   atomic.Value
+	ipGroupsWhitelist                 atomic.Value
+	ipBlacklist                       atomic.Value
+	ipBlockList                       atomic.Pointer[network.IPList]
+	retryTimes                        atomic.Int64
+	retryBudget                       atomic.Int64
+	defaultChannelModels              atomic.Value
+	defaultChannelModelMapping        atomic.Value
+	groupMaxTokenNum                  atomic.Int64
+	groupConsumeLevelRatio            atomic.Value
+	usageAlertThreshold               atomic.Int64 // default 0 means disabled
+	usageAlertWhitelist               atomic.Value
+	usageAlertMinAvgThreshold         atomic.Int64 // 前三天平均用量最低阈值，default 0 means no limit
 
 	defaultWarnNotifyErrorRate uint64 = math.Float64bits(0.5)
 
@@ -119,6 +121,45 @@ func GetLogDetailStorageHours() int64 {
 func SetLogDetailStorageHours(hours int64) {
 	hours = env.Int64("LOG_DETAIL_STORAGE_HOURS", hours)
 	atomic.StoreInt64(&logDetailStorageHours, hours)
+}
+
+func GetGroupChannelLogStorageHours() int64 {
+	return groupChannelLogStorageHours.Load()
+}
+
+func SetGroupChannelLogStorageHours(hours int64) {
+	hours = env.Int64("GROUP_CHANNEL_LOG_STORAGE_HOURS", hours)
+	groupChannelLogStorageHours.Store(hours)
+}
+
+// GetEffectiveGroupChannelLogStorageHours returns the effective retention hours
+// for group channel logs: non-zero overrides LogStorageHours; 0 inherits it.
+func GetEffectiveGroupChannelLogStorageHours() int64 {
+	if hours := GetGroupChannelLogStorageHours(); hours != 0 {
+		return hours
+	}
+
+	return GetLogStorageHours()
+}
+
+func GetGroupChannelLogDetailStorageHours() int64 {
+	return groupChannelLogDetailStorageHours.Load()
+}
+
+func SetGroupChannelLogDetailStorageHours(hours int64) {
+	hours = env.Int64("GROUP_CHANNEL_LOG_DETAIL_STORAGE_HOURS", hours)
+	groupChannelLogDetailStorageHours.Store(hours)
+}
+
+// GetEffectiveGroupChannelLogDetailStorageHours returns the effective retention
+// hours for group channel request details: non-zero overrides
+// LogDetailStorageHours (negative disables storing details); 0 inherits it.
+func GetEffectiveGroupChannelLogDetailStorageHours() int64 {
+	if hours := GetGroupChannelLogDetailStorageHours(); hours != 0 {
+		return hours
+	}
+
+	return GetLogDetailStorageHours()
 }
 
 func GetCleanLogBatchSize() int64 {
