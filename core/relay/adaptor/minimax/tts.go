@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -356,6 +357,20 @@ func TTSHandler(
 	return adaptor.DoResponseResult{Usage: usage}, nil
 }
 
+const ttsStatusCompleted = 2
+
+func ttsStreamCutError(readErr error, finished bool) error {
+	if finished {
+		return nil
+	}
+
+	if readErr != nil {
+		return readErr
+	}
+
+	return io.ErrUnexpectedEOF
+}
+
 func ttsStreamHandler(
 	meta *meta.Meta,
 	c *gin.Context,
@@ -368,6 +383,7 @@ func ttsStreamHandler(
 
 	contextTypeWritten := false
 	written := false
+	finished := false
 	failed := false
 
 	log := common.GetLogger(c)
@@ -387,6 +403,8 @@ func ttsStreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
+			finished = true
+
 			break
 		}
 
@@ -410,6 +428,10 @@ func ttsStreamHandler(
 			failed = true
 
 			break
+		}
+
+		if result.Data.Status == ttsStatusCompleted {
+			finished = true
 		}
 
 		if result.ExtraInfo.UsageCharacters > 0 {
@@ -455,8 +477,9 @@ func ttsStreamHandler(
 		c.Writer.Flush()
 	}
 
-	if err := scanner.Err(); err != nil && !failed {
-		// A read failure must not end the stream as a completed one.
+	if err := ttsStreamCutError(scanner.Err(), finished); err != nil && !failed {
+		// A read failure or clean EOF before the stream finishes must not end
+		// the stream as a completed one.
 		log.Error("error reading tts stream: " + err.Error())
 
 		if !written {
