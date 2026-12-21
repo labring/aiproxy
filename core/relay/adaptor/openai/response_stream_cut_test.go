@@ -42,31 +42,55 @@ func newResponsesStreamTestContext(
 	return w, c, resp
 }
 
+// responsesStreamFrames is what a client of the Responses API receives when
+// the events of the upstream are forwarded as they are: each one with its type
+// as the event line.
+func responsesStreamFrames(events ...string) string {
+	var out strings.Builder
+
+	for _, event := range events {
+		// The type of the event is the first value of its data.
+		_, rest, _ := strings.Cut(event, `:"`)
+		typ, _, _ := strings.Cut(rest, `"`)
+
+		out.WriteString("event: " + typ + "\n" + event + "\n\n")
+	}
+
+	return out.String()
+}
+
+// A native stream is the one of the upstream: it ends the way the upstream
+// ended it, cut, completed or failed, and no error is added.
 func TestResponseStreamHandlerCleanEOF(t *testing.T) {
 	for _, tt := range []struct {
-		name      string
-		stream    string
-		wantCut   bool
-		wantError string
+		name   string
+		events []string
 	}{
 		{
-			name:      "cut mid answer",
-			stream:    responsesCutStreamCreated + "\n\n" + responsesCutStreamDelta + "\n\n",
-			wantCut:   true,
-			wantError: "response stream ended before completion",
+			name: "cut mid answer",
+			events: []string{
+				responsesCutStreamCreated, responsesCutStreamDelta,
+			},
 		},
 		{
-			name:   "completed normally",
-			stream: responsesCutStreamCreated + "\n\n" + responsesCutStreamDelta + "\n\n" + responsesCutStreamDone + "\n\n",
+			name: "completed normally",
+			events: []string{
+				responsesCutStreamCreated, responsesCutStreamDelta, responsesCutStreamDone,
+			},
 		},
 		{
-			name:      "failed after output",
-			stream:    responsesCutStreamCreated + "\n\n" + responsesCutStreamDelta + "\n\n" + responsesCutStreamFailed + "\n\n",
-			wantError: "upstream boom",
+			name: "failed after output",
+			events: []string{
+				responsesCutStreamCreated, responsesCutStreamDelta, responsesCutStreamFailed,
+			},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			w, c, resp := newResponsesStreamTestContext(t, "/v1/responses", tt.stream)
+			w, c, resp := newResponsesStreamTestContext(
+				t,
+				"/v1/responses",
+				strings.Join(tt.events, "\n\n")+"\n\n",
+			)
 			defer resp.Body.Close()
 
 			_, err := openai.ResponseStreamHandler(
@@ -81,19 +105,7 @@ func TestResponseStreamHandlerCleanEOF(t *testing.T) {
 			)
 			require.Nil(t, err)
 
-			out := w.Body.String()
-			assert.Contains(t, out, "Hel")
-
-			if tt.wantCut {
-				assert.Contains(t, out, `"type":"error"`)
-				assert.Contains(t, out, tt.wantError)
-			} else {
-				assert.NotContains(t, out, "response stream ended before completion")
-
-				if tt.wantError != "" {
-					assert.Contains(t, out, tt.wantError)
-				}
-			}
+			assert.Equal(t, responsesStreamFrames(tt.events...), w.Body.String())
 		})
 	}
 }

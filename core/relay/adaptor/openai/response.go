@@ -650,35 +650,19 @@ readLoop:
 		return errorState.result(), relaymodel.EmptyStreamError(meta.Mode)
 	}
 
-	reportResponseStreamCutError(
-		c,
-		log,
-		errorState.responseEnded,
-		wroteStream,
-		failed,
-		sequenceNum,
-	)
+	logResponseStreamCut(log, errorState.responseEnded, failed)
 
 	return errorState.result(), nil
 }
 
-func reportResponseStreamCutError(
-	c *gin.Context,
-	log *logrus.Entry,
-	responseEnded, wroteStream, failed bool,
-	sequenceNum int,
-) {
-	err := responseStreamCutError(nil, responseEnded, wroteStream, failed)
-	if err == nil {
-		return
+// logResponseStreamCut logs a stream the upstream closed before the event that
+// ends the response, as long as the upstream did not report a failure of its
+// own. Nothing is sent to the client: the stream is the one of the upstream,
+// so it ends the way the upstream ended it.
+func logResponseStreamCut(log *logrus.Entry, responseEnded, failed bool) {
+	if !responseEnded && !failed {
+		log.Error("response stream ended before completion")
 	}
-
-	log.Error("error reading response stream: " + err.Error())
-
-	_ = render.ResponsesObjectData(
-		c,
-		responseStreamReadErrorEvent(err, sequenceNum),
-	)
 }
 
 // responseStreamErrorEvent is the error event of a Responses API stream. Unlike
