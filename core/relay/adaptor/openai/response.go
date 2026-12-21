@@ -504,6 +504,7 @@ func responseStreamHandler(
 	var (
 		pendingEvents [][]byte
 		wroteStream   bool
+		failed        bool
 		sequenceNum   int
 		bufferTimer   *time.Timer
 	)
@@ -556,6 +557,8 @@ readLoop:
 				)
 			}
 
+			failed = true
+
 			break
 		}
 
@@ -594,6 +597,8 @@ readLoop:
 
 		if event.Type == relaymodel.EventResponseFailed || event.Type == relaymodel.EventError {
 			if wroteStream {
+				failed = true
+
 				log.Error(
 					"response stream failed after data was sent: " + responseStreamErrorMessage(
 						&event,
@@ -645,7 +650,19 @@ readLoop:
 		return errorState.result(), relaymodel.EmptyStreamError(meta.Mode)
 	}
 
+	logResponseStreamCut(log, errorState.responseEnded, failed)
+
 	return errorState.result(), nil
+}
+
+// logResponseStreamCut logs a stream the upstream closed before the event that
+// ends the response, as long as the upstream did not report a failure of its
+// own. Nothing is sent to the client: the stream is the one of the upstream,
+// so it ends the way the upstream ended it.
+func logResponseStreamCut(log *logrus.Entry, responseEnded, failed bool) {
+	if !responseEnded && !failed {
+		log.Error("response stream ended before completion")
+	}
 }
 
 // responseStreamErrorEvent is the error event of a Responses API stream. Unlike
