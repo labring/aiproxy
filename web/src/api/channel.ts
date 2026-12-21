@@ -71,9 +71,8 @@ export const channelApi = {
         return response
     },
 
-    createChannel: async (data: ChannelCreateRequest): Promise<void> => {
-        await post('channel/', data)
-        return
+    createChannel: (data: ChannelCreateRequest) => {
+        return post<Pick<Channel, 'id'>>('channel/', data)
     },
 
     updateChannel: async (id: number, data: ChannelUpdateRequest): Promise<void> => {

@@ -65,6 +65,13 @@ definitions:
       warn_error_rate:
         type: number
     type: object
+  controller.AddChannelResponse:
+    properties:
+      id:
+        type: integer
+    required:
+    - id
+    type: object
   controller.AddGroupChannelRequest:
     properties:
       backup_only:
@@ -5138,7 +5145,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: Adds a new channel to the system
+      description: Adds a new channel and returns its ID
       parameters:
       - description: Channel information
         in: body
@@ -5152,7 +5159,12 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/middleware.APIResponse'
+            allOf:
+            - $ref: '#/definitions/middleware.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/controller.AddChannelResponse'
+              type: object
       security:
       - ApiKeyAuth: []
       summary: Add a single channel

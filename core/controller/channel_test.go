@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/mode"
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestChannelRequestOptionsForModel(t *testing.T) {
@@ -54,7 +56,9 @@ func TestChannelRequestOptionsForModel(t *testing.T) {
 	require.Equal(t, testOptions{}, (&TestChannelRequest{}).optionsForModel("default"))
 }
 
-func TestGetChannelNotFound(t *testing.T) {
+func openChannelDB(t *testing.T) *gorm.DB {
+	t.Helper()
+
 	db, err := model.OpenSQLite(filepath.Join(t.TempDir(), "channels.db"))
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelTest{}))
@@ -67,6 +71,12 @@ func TestGetChannelNotFound(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, sqlDB.Close())
 	})
+
+	return db
+}
+
+func TestGetChannelNotFound(t *testing.T) {
+	db := openChannelDB(t)
 
 	deleted := &model.Channel{Name: "Deleted channel", Type: model.ChannelTypeOpenAI}
 	require.NoError(t, db.Create(deleted).Error)
@@ -92,6 +102,39 @@ func TestGetChannelNotFound(t *testing.T) {
 		GetChannel(c)
 		require.Equal(t, http.StatusInternalServerError, recorder.Code)
 	})
+}
+
+func TestAddChannelReturnsCreatedID(t *testing.T) {
+	db := openChannelDB(t)
+	require.NoError(t, db.AutoMigrate(&model.ModelConfig{}))
+
+	previousCaches := model.LoadModelCaches()
+	t.Cleanup(func() { *model.LoadModelCaches() = *previousCaches })
+
+	existing := &model.Channel{Name: "existing", Type: model.ChannelTypeOpenAI}
+	require.NoError(t, db.Create(existing).Error)
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/api/channel/",
+		strings.NewReader(`{"type":1,"name":"new-channel","key":"test-key"}`),
+	)
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	AddChannel(c)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	var created model.Channel
+	require.NoError(t, db.First(&created, "name = ?", "new-channel").Error)
+	require.Positive(t, created.ID)
+	require.JSONEq(
+		t,
+		`{"success":true,"data":{"id":`+strconv.Itoa(created.ID)+`}}`,
+		recorder.Body.String(),
+	)
 }
 
 func TestAddChannelRequestToChannelPreservesNewlinesInKey(t *testing.T) {
