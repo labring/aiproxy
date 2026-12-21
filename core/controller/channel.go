@@ -512,16 +512,20 @@ func (r *AddChannelRequest) ToChannel() (*model.Channel, error) {
 	}, nil
 }
 
+type AddChannelResponse struct {
+	ID int `json:"id" validate:"required"`
+}
+
 // AddChannel godoc
 //
 //	@Summary		Add a single channel
-//	@Description	Adds a new channel to the system
+//	@Description	Adds a new channel and returns its ID
 //	@Tags			channel
 //	@Accept			json
 //	@Produce		json
 //	@Security		ApiKeyAuth
 //	@Param			channel	body		AddChannelRequest	true	"Channel information"
-//	@Success		200		{object}	middleware.APIResponse
+//	@Success		200		{object}	middleware.APIResponse{data=AddChannelResponse}
 //	@Router			/api/channel/ [post]
 func AddChannel(c *gin.Context) {
 	channel := AddChannelRequest{}
@@ -544,7 +548,7 @@ func AddChannel(c *gin.Context) {
 		return
 	}
 
-	middleware.SuccessResponse(c, nil)
+	middleware.SuccessResponse(c, AddChannelResponse{ID: ch.ID})
 }
 
 // DeleteChannel godoc
