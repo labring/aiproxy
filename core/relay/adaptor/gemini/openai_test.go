@@ -686,6 +686,72 @@ func TestConvertRequest_ReasoningEffortToThinkingConfig(t *testing.T) {
 	}
 }
 
+func TestConvertRequest_HeliumThinkingLevels(t *testing.T) {
+	for _, tc := range []struct {
+		name, modelName, actualModel, effort, nativeLevel, wantLevel string
+	}{
+		{"minimal", "gemini-helium", "", "minimal", "", "minimal"},
+		{"low", "gemini-helium", "", "low", "", "low"},
+		{"medium", "gemini-helium", "", "medium", "", "medium"},
+		{"high", "gemini-helium", "", "high", "", "high"},
+		{"xhigh", "gemini-helium", "", "xhigh", "", "xhigh"},
+		{"provider default", "gemini-helium", "", "", "", ""},
+		{"native override", "gemini-helium", "", "xhigh", "low", "low"},
+		{"mapped alias", "chat", "models/gemini-helium", "xhigh", "", "xhigh"},
+		{"origin first", "gemini-3-flash", "gemini-helium", "xhigh", "", "high"},
+		{"legacy pro", "gemini-3-pro", "", "xhigh", "", "high"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := meta.NewMeta(
+				&model.Channel{Type: model.ChannelTypeGoogleGemini},
+				mode.ChatCompletions,
+				tc.modelName,
+				model.ModelConfig{},
+			)
+			if tc.actualModel != "" {
+				m.ActualModel = tc.actualModel
+			}
+
+			input := map[string]any{
+				"model":    tc.modelName,
+				"messages": []relaymodel.Message{{Role: "user", Content: "hello"}},
+			}
+			if tc.effort != "" {
+				input["reasoning_effort"] = tc.effort
+			}
+
+			if tc.nativeLevel != "" {
+				input["generationConfig"] = map[string]any{
+					"thinkingConfig": map[string]string{"thinkingLevel": tc.nativeLevel},
+				}
+			}
+
+			data, err := json.Marshal(input)
+			require.NoError(t, err)
+			req := httptest.NewRequestWithContext(
+				t.Context(), http.MethodPost, "/v1/chat/completions", bytes.NewReader(data),
+			)
+			result, err := (&gemini.Adaptor{}).ConvertRequest(m, nil, req)
+			require.NoError(t, err)
+
+			var output struct {
+				GenerationConfig map[string]json.RawMessage `json:"generationConfig"`
+			}
+			require.NoError(t, json.NewDecoder(result.Body).Decode(&output))
+
+			if tc.wantLevel == "" {
+				assert.NotContains(t, output.GenerationConfig, "thinkingConfig")
+				return
+			}
+
+			var thinking map[string]any
+			require.NoError(t, json.Unmarshal(output.GenerationConfig["thinkingConfig"], &thinking))
+			assert.Equal(t, tc.wantLevel, thinking["thinkingLevel"])
+			assert.NotContains(t, thinking, "thinkingBudget")
+		})
+	}
+}
+
 func TestConvertRequest_ReasoningBudgetNotClampedByMaxOutputTokens(t *testing.T) {
 	channel := &model.Channel{
 		Type: model.ChannelTypeGoogleGemini,
