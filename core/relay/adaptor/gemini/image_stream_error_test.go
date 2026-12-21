@@ -35,6 +35,16 @@ func TestImageStreamHandlerFailureAfterPartialImage(t *testing.T) {
 			wantError: `"message":"unexpected EOF"`,
 		},
 		{
+			name:      "clean EOF before finish reason",
+			body:      io.NopCloser(strings.NewReader(partial)),
+			wantError: `"message":"stream ended before finishReason"`,
+		},
+		{
+			name:      "done without finish reason",
+			body:      io.NopCloser(strings.NewReader(partial + "data: [DONE]\n\n")),
+			wantError: `"message":"stream ended before finishReason"`,
+		},
+		{
 			name:      "upstream error",
 			body:      io.NopCloser(strings.NewReader(partial + upstreamError)),
 			wantError: `"code":"RESOURCE_EXHAUSTED","message":"quota exhausted"`,
