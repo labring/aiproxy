@@ -267,45 +267,73 @@ func TTSDoResponse(
 
 	sseFormat := meta.GetString("stream_format") == "sse"
 
-	if !sseFormat {
-		if contentType := ttsContentType(meta.GetString("audio_encoding")); contentType != "" {
-			c.Writer.Header().Set("Content-Type", contentType)
-		}
-	}
-
 	ttsUsage := relaymodel.TextToSpeechUsage{
 		InputTokens: int64(meta.RequestUsage.InputTokens),
 		TotalTokens: int64(meta.RequestUsage.InputTokens),
 	}
 	usage := ttsUsage.ToModelUsage()
 
+	written := false
+
 	for {
 		_, message, err := conn.ReadMessage()
 		if err != nil {
-			return adaptor.DoResponseResult{Usage: usage}, relaymodel.WrapperOpenAIError(
+			relayErr := relaymodel.WrapperOpenAIError(
 				err,
 				"doubao_wss_read_msg_failed",
 				http.StatusInternalServerError,
 			)
+			if !written {
+				return adaptor.DoResponseResult{Usage: usage}, relayErr
+			}
+
+			log.Error("read tts websocket message failed after audio was sent: " + err.Error())
+
+			if sseFormat {
+				_ = render.OpenaiObjectData(c, relayErr)
+			}
+
+			return adaptor.DoResponseResult{Usage: usage}, nil
 		}
 
 		resp, err := parseResponse(message)
 		if err != nil {
-			return adaptor.DoResponseResult{Usage: usage}, relaymodel.WrapperOpenAIError(
+			relayErr := relaymodel.WrapperOpenAIError(
 				err,
 				"doubao_tts_parse_response_failed",
 				http.StatusInternalServerError,
 			)
+			if !written {
+				return adaptor.DoResponseResult{Usage: usage}, relayErr
+			}
+
+			log.Error("parse tts response failed after audio was sent: " + err.Error())
+
+			if sseFormat {
+				_ = render.OpenaiObjectData(c, relayErr)
+			}
+
+			return adaptor.DoResponseResult{Usage: usage}, nil
 		}
 
 		if sseFormat {
 			render.OpenaiAudioData(c, base64.StdEncoding.EncodeToString(resp.Audio))
 		} else {
+			if !written {
+				if contentType := ttsContentType(
+					meta.GetString("audio_encoding"),
+				); contentType != "" {
+					c.Writer.Header().Set("Content-Type", contentType)
+				}
+			}
+
 			_, err = c.Writer.Write(resp.Audio)
 			if err != nil {
 				log.Error("write tts response chunk failed: " + err.Error())
 			}
 		}
+
+		written = true
 
 		if resp.IsLast {
 			break

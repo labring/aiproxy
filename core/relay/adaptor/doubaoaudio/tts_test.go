@@ -165,6 +165,12 @@ func newTTSConn(t *testing.T) *websocket.Conn {
 		ttsTestAudio...,
 	)
 
+	return newTTSConnWithFrames(t, message)
+}
+
+func newTTSConnWithFrames(t *testing.T, frames ...[]byte) *websocket.Conn {
+	t.Helper()
+
 	upgrader := websocket.Upgrader{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
@@ -173,7 +179,11 @@ func newTTSConn(t *testing.T) *websocket.Conn {
 		}
 		defer conn.Close()
 
-		_ = conn.WriteMessage(websocket.BinaryMessage, message)
+		for _, frame := range frames {
+			if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+				return
+			}
+		}
 	}))
 	t.Cleanup(server.Close)
 
@@ -186,4 +196,155 @@ func newTTSConn(t *testing.T) *websocket.Conn {
 	resp.Body.Close()
 
 	return conn
+}
+
+func TestTTSDoResponseMidStreamError(t *testing.T) {
+	t.Parallel()
+
+	// Non-last audio frame (positive sequence number 1).
+	audioFrame := append(
+		[]byte{
+			0x11, 0xb1, 0x11, 0x00,
+			0x00, 0x00, 0x00, 0x01,
+			0x00, 0x00, 0x00, byte(len(ttsTestAudio)),
+		},
+		ttsTestAudio...,
+	)
+
+	// Error frame (message type 0xf) with error code 1001 and message "upstream error".
+	const errMsg = "upstream error"
+
+	errorFrame := append(
+		[]byte{
+			0x11, 0xf0, 0x10, 0x00,
+			0x00, 0x00, 0x03, 0xe9,
+			0x00, 0x00, 0x00, byte(len(errMsg)),
+		},
+		errMsg...,
+	)
+
+	t.Run("sse parse error after audio", func(t *testing.T) {
+		t.Parallel()
+
+		conn := newTTSConnWithFrames(t, audioFrame, errorFrame)
+
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			nil,
+		)
+
+		m := meta.NewMeta(
+			&model.Channel{Key: "app|token"},
+			mode.AudioSpeech,
+			"doubao-tts",
+			model.ModelConfig{},
+		)
+		m.Set("ws_conn", conn)
+		m.Set("stream_format", "sse")
+		m.RequestUsage.InputTokens = 16
+
+		result, err := TTSDoResponse(m, c, nil)
+		require.Nil(t, err)
+		require.EqualValues(t, 16, result.Usage.InputTokens)
+
+		body := recorder.Body.String()
+		require.Contains(t, body, `"type":"speech.audio.delta"`)
+		require.Contains(t, body, `"doubao_tts_parse_response_failed"`)
+		require.NotContains(t, body, `"type":"speech.audio.done"`)
+	})
+
+	t.Run("sse read error after audio", func(t *testing.T) {
+		t.Parallel()
+
+		conn := newTTSConnWithFrames(t, audioFrame)
+
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			nil,
+		)
+
+		m := meta.NewMeta(
+			&model.Channel{Key: "app|token"},
+			mode.AudioSpeech,
+			"doubao-tts",
+			model.ModelConfig{},
+		)
+		m.Set("ws_conn", conn)
+		m.Set("stream_format", "sse")
+		m.RequestUsage.InputTokens = 16
+
+		result, err := TTSDoResponse(m, c, nil)
+		require.Nil(t, err)
+		require.EqualValues(t, 16, result.Usage.InputTokens)
+
+		body := recorder.Body.String()
+		require.Contains(t, body, `"type":"speech.audio.delta"`)
+		require.Contains(t, body, `"doubao_wss_read_msg_failed"`)
+		require.NotContains(t, body, `"type":"speech.audio.done"`)
+	})
+
+	t.Run("binary error after audio", func(t *testing.T) {
+		t.Parallel()
+
+		conn := newTTSConnWithFrames(t, audioFrame, errorFrame)
+
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			nil,
+		)
+
+		m := meta.NewMeta(
+			&model.Channel{Key: "app|token"},
+			mode.AudioSpeech,
+			"doubao-tts",
+			model.ModelConfig{},
+		)
+		m.Set("ws_conn", conn)
+		m.Set("audio_encoding", "mp3")
+
+		_, err := TTSDoResponse(m, c, nil)
+		require.Nil(t, err)
+		require.Equal(t, "audio/mpeg", recorder.Header().Get("Content-Type"))
+		require.Equal(t, ttsTestAudio, recorder.Body.String())
+	})
+
+	t.Run("error before audio still returned", func(t *testing.T) {
+		t.Parallel()
+
+		conn := newTTSConnWithFrames(t, errorFrame)
+
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/audio/speech",
+			nil,
+		)
+
+		m := meta.NewMeta(
+			&model.Channel{Key: "app|token"},
+			mode.AudioSpeech,
+			"doubao-tts",
+			model.ModelConfig{},
+		)
+		m.Set("ws_conn", conn)
+		m.Set("audio_encoding", "mp3")
+
+		_, err := TTSDoResponse(m, c, nil)
+		require.NotNil(t, err)
+		require.Empty(t, recorder.Body.String())
+	})
 }
