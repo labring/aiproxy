@@ -187,3 +187,59 @@ func TestAudioStreamHandlersIgnoreReadErrorAfterDone(t *testing.T) {
 		})
 	}
 }
+
+func TestAudioStreamHandlersCleanEOF(t *testing.T) {
+	for _, h := range audioStreamHandlers {
+		for _, tc := range []struct {
+			name     string
+			body     string
+			complete bool
+			wantDone bool
+			usage    model.Usage
+		}{
+			{
+				name:  "cut mid answer",
+				body:  h.stream.delta,
+				usage: h.stream.cutUsage,
+			},
+			{
+				name:     "done event without [DONE]",
+				body:     h.stream.delta + h.stream.done,
+				complete: true,
+				wantDone: true,
+				usage:    h.stream.doneUsage,
+			},
+			{
+				name:     "[DONE] without done event",
+				body:     h.stream.delta + "data: [DONE]\n\n",
+				complete: true,
+				usage:    h.stream.cutUsage,
+			},
+		} {
+			t.Run(h.name+" "+tc.name, func(t *testing.T) {
+				w, result, err := runAudioStream(t, h.handler, h.m, tc.body, nil)
+				require.NoError(t, err)
+
+				out := w.Body.String()
+				assert.Contains(t, out, h.stream.output)
+				assert.Equal(t, tc.usage, result.Usage)
+
+				if tc.complete {
+					assert.Contains(t, out, "data: [DONE]")
+					assert.NotContains(t, out, `"error"`)
+
+					if tc.wantDone {
+						assert.Contains(t, out, h.stream.sentDone)
+					}
+				} else {
+					// The stream ends the way the upstream ended it: with no
+					// completion event, and with no error the upstream did not
+					// send.
+					assert.NotContains(t, out, `"error"`)
+					assert.NotContains(t, out, h.stream.sentDone)
+					assert.NotContains(t, out, "data: [DONE]")
+				}
+			})
+		}
+	}
+}

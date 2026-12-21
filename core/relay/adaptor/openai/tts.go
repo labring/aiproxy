@@ -186,6 +186,7 @@ func ttsStreamHandler(
 
 		data = render.ExtractSSEData(data)
 		if render.IsSSEDone(data) {
+			finished = true
 			break
 		}
 
@@ -235,14 +236,23 @@ func ttsStreamHandler(
 		}
 	}
 
-	// A read failure must not be reported to the client as a completed stream.
-	// A stream whose done event arrived is complete.
+	// A read failure must not be reported to the client as a completed stream:
+	// the upstream failed mid-stream, so the error is passed on instead of
+	// ending the stream as a success. A stream whose done event arrived is
+	// complete.
 	if err := scanner.Err(); err != nil && !finished {
 		log.Error("error reading TTS stream: " + err.Error())
 
-		// the upstream failed mid-stream: pass the error on instead of ending
-		// the stream as a success
 		_ = render.OpenaiObjectData(c, streamReadError(meta, err))
+
+		return adaptor.DoResponseResult{Usage: totalUsage.ToModelUsage()}, nil
+	}
+
+	// A clean EOF before the done event is a stream the upstream cut. Neither
+	// the done event nor the [DONE] that would end it is sent, and no error
+	// the upstream did not send is added either: the cut goes to the log.
+	if !finished {
+		log.Error("TTS stream ended before the audio was done")
 
 		return adaptor.DoResponseResult{Usage: totalUsage.ToModelUsage()}, nil
 	}
