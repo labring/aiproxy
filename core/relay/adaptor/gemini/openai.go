@@ -937,6 +937,17 @@ func buildContents(
 
 		switch {
 		case message.Role == relaymodel.RoleAssistant && len(message.ToolCalls) > 0:
+			parts, imageTaskParts, audioTaskParts, videoTaskParts := buildRegularMessageParts(
+				message,
+				collectImageTasks,
+				collectAudioTasks,
+				collectVideoTasks,
+			)
+			content.Parts = append(content.Parts, parts...)
+			imageTasks = append(imageTasks, imageTaskParts...)
+			audioTasks = append(audioTasks, audioTaskParts...)
+			videoTasks = append(videoTasks, videoTaskParts...)
+
 			appendAssistantToolCalls(&content, message.ToolCalls, toolCallMap)
 		case message.Role == "tool" && message.ToolCallID != "":
 			appendToolResponse(&content, message, toolCallMap)
