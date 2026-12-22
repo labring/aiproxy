@@ -312,6 +312,53 @@ func CleanLogTask(ctx context.Context) {
 	}
 }
 
+// CleanAuditLogTask drops the audit logs of the requests the admin API
+// rejected once they are out of retention. The audit logs of the requests it
+// allowed are kept.
+func CleanAuditLogTask(ctx context.Context) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			// The lock lasts less than the interval, so the replicas take turns.
+			if !trylock.Lock("runCleanAuditLog", time.Minute*55) {
+				continue
+			}
+
+			err := cleanAuditLog()
+			if err != nil {
+				notify.ErrorThrottle(
+					"cleanAuditLogError",
+					time.Minute*30,
+					"failed to clean the audit logs of the admin API",
+					err.Error(),
+				)
+			}
+		}
+	}
+}
+
+// cleanAuditLog deletes the audit logs that are out of retention a batch at
+// a time.
+func cleanAuditLog() error {
+	batchSize := int(config.GetCleanLogBatchSize())
+
+	for {
+		deleted, err := model.CleanAuditLog(batchSize)
+		if err != nil {
+			return err
+		}
+
+		if deleted == 0 {
+			return nil
+		}
+	}
+}
+
 const (
 	asyncUsagePollInterval    = time.Second * 3
 	asyncUsageProcessingLease = time.Minute * 3
