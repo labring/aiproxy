@@ -69,16 +69,20 @@ func processFormValues(
 			continue
 		}
 
-		value := values[0]
-
 		switch key {
 		case "model":
 			if err := writer.WriteField(key, meta.ActualModel); err != nil {
 				return fmt.Errorf("write model field: %w", err)
 			}
+
+			continue
 		case "response_format":
-			meta.Set(MetaResponseFormat, value)
-		default:
+			// also needed locally to parse the upstream response
+			meta.Set(MetaResponseFormat, values[0])
+		}
+
+		// array fields such as timestamp_granularities[] repeat the key
+		for _, value := range values {
 			if err := writer.WriteField(key, value); err != nil {
 				return fmt.Errorf("write field %s: %w", key, err)
 			}
