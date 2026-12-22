@@ -87,6 +87,15 @@ type ClaudeContent struct {
 	Signature    string              `json:"signature,omitempty"`
 }
 
+var claudeContentJSON = sonic.Config{UseNumber: true}.Froze()
+
+// UnmarshalJSON preserves large integer precision in tool_use input payloads.
+func (c *ClaudeContent) UnmarshalJSON(data []byte) error {
+	type content ClaudeContent
+
+	return claudeContentJSON.Unmarshal(data, (*content)(c))
+}
+
 // MarshalJSON retains required empty text/thinking fields in stream block starts.
 func (c ClaudeContent) MarshalJSON() ([]byte, error) {
 	type content ClaudeContent
