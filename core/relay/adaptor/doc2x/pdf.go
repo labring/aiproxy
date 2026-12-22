@@ -660,7 +660,11 @@ type StatusResponseDataResultPage struct {
 }
 
 func GetStatus(ctx context.Context, meta *meta.Meta, uid string) (*StatusResponseData, error) {
-	url := fmt.Sprintf("%s/api/v2/parse/status?uid=%s", meta.Channel.BaseURL, uid)
+	url := fmt.Sprintf(
+		"%s/api/v2/parse/status?uid=%s",
+		strings.TrimRight(meta.Channel.BaseURL, "/"),
+		uid,
+	)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
