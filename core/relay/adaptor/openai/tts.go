@@ -138,7 +138,11 @@ func TTSHandler(
 	if sseFormat {
 		_, err := io.Copy(render.NewOpenaiAudioDataWriter(c), reader)
 		if err != nil {
-			log.Warnf("write response body failed: %v", err)
+			log.Error("error reading TTS stream: " + err.Error())
+
+			_ = render.OpenaiObjectData(c, streamReadError(meta, err))
+
+			return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
 		}
 
 		render.OpenaiAudioDone(c, usage)
