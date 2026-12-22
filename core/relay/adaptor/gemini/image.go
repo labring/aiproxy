@@ -720,11 +720,10 @@ func imageStreamHandler(
 	// answer complete.
 	var failure *imageStreamErrorEvent
 
-	switch {
-	case upstreamError != nil:
+	if upstreamError != nil {
 		failure = newImageStreamErrorEvent(upstreamError.Status, upstreamError.Message)
-	case scanner.Err() != nil && !finished:
-		failure = newImageStreamErrorEvent("", scanner.Err().Error())
+	} else if err := streamEndErr(scanner.Err(), true, finished, false); err != nil {
+		failure = newImageStreamErrorEvent("", err.Error())
 	}
 
 	if failure != nil {
