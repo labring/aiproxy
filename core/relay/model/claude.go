@@ -145,6 +145,13 @@ type ClaudeAnyContentMessage struct {
 	Content any    `json:"content"`
 }
 
+// UnmarshalJSON preserves large integer precision in untyped content blocks.
+func (m *ClaudeAnyContentMessage) UnmarshalJSON(data []byte) error {
+	type message ClaudeAnyContentMessage
+
+	return claudeContentJSON.Unmarshal(data, (*message)(m))
+}
+
 type ClaudeMessage struct {
 	Role    string          `json:"role"`
 	Content []ClaudeContent `json:"content"`

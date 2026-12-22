@@ -1579,3 +1579,15 @@ func TestConvertResponsesToClaudeStreamResponsePreservesRefusal(t *testing.T) {
 	assert.Contains(t, body, `"delta":{"type":"text_delta","text":"I can't "}`)
 	assert.Contains(t, body, `"delta":{"type":"text_delta","text":"help with that."}`)
 }
+
+func TestConvertClaudeRequestModelPreservesLargeToolIntegers(t *testing.T) {
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages",
+		strings.NewReader(`{"model":"claude","messages":[{"role":"assistant","content":[`+
+			`{"type":"tool_use","id":"toolu_1","name":"get","input":{"id":1234567890123456789}}]}]}`))
+
+	converted, err := openai.ConvertClaudeRequestModel(&meta.Meta{ActualModel: "gpt"}, req)
+	require.NoError(t, err)
+	require.Len(t, converted.Messages, 1)
+	require.Len(t, converted.Messages[0].ToolCalls, 1)
+	assert.Equal(t, `{"id":1234567890123456789}`, converted.Messages[0].ToolCalls[0].Function.Arguments)
+}
