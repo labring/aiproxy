@@ -990,9 +990,22 @@ func DeleteResponseHandler(
 
 	defer resp.Body.Close()
 
-	c.Writer.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
-	c.Writer.Header().Set("Content-Length", resp.Header.Get("Content-Length"))
-	c.Status(http.StatusNoContent)
+	if resp.StatusCode == http.StatusNoContent {
+		c.Status(http.StatusNoContent)
+		c.Writer.WriteHeaderNow()
+
+		return adaptor.DoResponseResult{}, nil
+	}
+
+	if contentType := resp.Header.Get("Content-Type"); contentType != "" {
+		c.Writer.Header().Set("Content-Type", contentType)
+	}
+
+	if contentLength := resp.Header.Get("Content-Length"); contentLength != "" {
+		c.Writer.Header().Set("Content-Length", contentLength)
+	}
+
+	c.Status(resp.StatusCode)
 	_, _ = io.Copy(c.Writer, resp.Body)
 
 	return adaptor.DoResponseResult{}, nil

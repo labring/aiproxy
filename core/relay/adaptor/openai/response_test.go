@@ -1436,3 +1436,68 @@ func TestConvertResponseRequestStoresImageGenerationFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteResponseHandler(t *testing.T) {
+	t.Parallel()
+	gin.SetMode(gin.TestMode)
+
+	t.Run("preserves 200 OK status and JSON body", func(t *testing.T) {
+		t.Parallel()
+
+		body := `{"id":"resp_123","object":"response.deleted","deleted":true}`
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header: http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {"60"},
+			},
+			Body: io.NopCloser(strings.NewReader(body)),
+		}
+
+		_, err := DeleteResponseHandler(&meta.Meta{Mode: mode.ResponsesDelete}, ctx, resp)
+		require.Nil(t, err)
+		assert.Equal(t, http.StatusOK, recorder.Code)
+		assert.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
+		assert.Equal(t, "60", recorder.Header().Get("Content-Length"))
+		assert.Equal(t, body, recorder.Body.String())
+	})
+
+	t.Run("preserves 204 No Content without body", func(t *testing.T) {
+		t.Parallel()
+
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		resp := &http.Response{
+			StatusCode: http.StatusNoContent,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(http.NoBody),
+		}
+
+		_, err := DeleteResponseHandler(&meta.Meta{Mode: mode.ResponsesDelete}, ctx, resp)
+		require.Nil(t, err)
+		assert.Equal(t, http.StatusNoContent, recorder.Code)
+		assert.Empty(t, recorder.Header().Get("Content-Type"))
+		assert.Empty(t, recorder.Header().Get("Content-Length"))
+		assert.Empty(t, recorder.Body.String())
+	})
+
+	t.Run("returns error on non-success status", func(t *testing.T) {
+		t.Parallel()
+
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		resp := &http.Response{
+			StatusCode: http.StatusNotFound,
+			Header: http.Header{
+				"Content-Type": {"application/json"},
+			},
+			Body: io.NopCloser(strings.NewReader(`{"error":{"message":"not found"}}`)),
+		}
+
+		_, err := DeleteResponseHandler(&meta.Meta{Mode: mode.ResponsesDelete}, ctx, resp)
+		require.NotNil(t, err)
+		assert.Equal(t, http.StatusNotFound, err.StatusCode())
+	})
+}
