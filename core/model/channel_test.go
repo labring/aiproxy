@@ -97,8 +97,10 @@ func TestSearchChannelsEscapesLikeWildcards(t *testing.T) {
 	DB, common.UsingSQLite = db, true
 	t.Cleanup(func() {
 		DB, common.UsingSQLite = previousDB, previousSQLite
+
 		require.NoError(t, sqlDB.Close())
 	})
+
 	require.NoError(t, db.AutoMigrate(&Channel{}))
 
 	for _, name := range []string{"dev_1", "dev-1", "devX1", "100%", "plain", "bang!", "bangX"} {

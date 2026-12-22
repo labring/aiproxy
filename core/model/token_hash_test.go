@@ -173,7 +173,10 @@ func TestSearchTokensHashAware(t *testing.T) {
 func TestSearchTokensEscapesLikeWildcards(t *testing.T) {
 	withTestModelCacheDB(t, func() {
 		for _, name := range []string{"dev_1", "dev-1", "devX1", "100%", "plain", "bang!", "bangX"} {
-			require.NoError(t, DB.Create(&Token{Name: EmptyNullString(name), GroupID: "wildcard-group"}).Error)
+			require.NoError(
+				t,
+				DB.Create(&Token{Name: EmptyNullString(name), GroupID: "wildcard-group"}).Error,
+			)
 		}
 
 		for _, test := range []struct {
@@ -191,7 +194,16 @@ func TestSearchTokensEscapesLikeWildcards(t *testing.T) {
 			require.Len(t, tokens, 1)
 			require.Equal(t, test.want, string(tokens[0].Name))
 
-			tokens, total, err = SearchGroupTokens("wildcard-group", test.keyword, 1, 20, "", 0, "", "")
+			tokens, total, err = SearchGroupTokens(
+				"wildcard-group",
+				test.keyword,
+				1,
+				20,
+				"",
+				0,
+				"",
+				"",
+			)
 			require.NoError(t, err)
 			require.EqualValues(t, 1, total, "keyword %q", test.keyword)
 			require.Len(t, tokens, 1)
