@@ -1824,6 +1824,45 @@ definitions:
       voice:
         type: string
     type: object
+  model.AuditLog:
+    properties:
+      action:
+        type: string
+      actor:
+        type: string
+      created_at:
+        type: string
+      detail:
+        type: string
+      group:
+        type: string
+      id:
+        type: integer
+      ip:
+        type: string
+      latency_ms:
+        type: integer
+      method:
+        type: string
+      path:
+        type: string
+      query:
+        type: string
+      request_id:
+        type: string
+      resource_id:
+        type: string
+      resource_type:
+        type: string
+      route:
+        type: string
+      status_code:
+        type: integer
+      user_agent:
+        type: string
+      x_forwarded_for:
+        type: string
+    type: object
   model.Channel:
     properties:
       backup_only:
@@ -2338,6 +2377,8 @@ definitions:
         $ref: '#/definitions/model.SummaryDataSet'
       status_2xx_count:
         type: integer
+      status_5xx_count:
+        type: integer
       status_400_count:
         type: integer
       status_429_count:
@@ -2345,8 +2386,6 @@ definitions:
       status_4xx_count:
         type: integer
       status_500_count:
-        type: integer
-      status_5xx_count:
         type: integer
       status_other_count:
         type: integer
@@ -2723,6 +2762,15 @@ definitions:
       type:
         $ref: '#/definitions/model.ClaudeThinkingType'
     type: object
+  model.GetAuditLogsResult:
+    properties:
+      audit_logs:
+        items:
+          $ref: '#/definitions/model.AuditLog'
+        type: array
+      total:
+        type: integer
+    type: object
   model.GetGroupChannelLogsResult:
     properties:
       logs:
@@ -3069,13 +3117,13 @@ definitions:
         type: integer
       status_400_count:
         type: integer
+      status_429_count:
+        type: integer
       status_4xx_count:
         type: integer
       status_500_count:
         type: integer
       status_5xx_count:
-        type: integer
-      status_429_count:
         type: integer
       status_other_count:
         type: integer
@@ -4398,13 +4446,13 @@ definitions:
         type: integer
       status_400_count:
         type: integer
-      status_429_count:
-        type: integer
       status_4xx_count:
         type: integer
       status_500_count:
         type: integer
       status_5xx_count:
+        type: integer
+      status_429_count:
         type: integer
       status_other_count:
         type: integer
@@ -4491,15 +4539,15 @@ definitions:
         $ref: '#/definitions/model.SummaryDataSet'
       status_2xx_count:
         type: integer
-      status_400_count:
-        type: integer
-      status_429_count:
-        type: integer
       status_4xx_count:
         type: integer
       status_500_count:
         type: integer
       status_5xx_count:
+        type: integer
+      status_400_count:
+        type: integer
+      status_429_count:
         type: integer
       status_other_count:
         type: integer
@@ -5141,6 +5189,68 @@ paths:
       summary: Gemini Operation API
       tags:
       - relay
+  /api/audit_logs/:
+    get:
+      description: Returns a page of the audit logs of the admin API, the latest first,
+        from a time range of at most 30 days
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Items per page
+        in: query
+        name: per_page
+        type: integer
+      - description: Start timestamp (seconds or milliseconds)
+        in: query
+        name: start_timestamp
+        type: integer
+      - description: End timestamp (seconds or milliseconds)
+        in: query
+        name: end_timestamp
+        type: integer
+      - description: 'Filter by actor: admin_key or anonymous'
+        in: query
+        name: actor
+        type: string
+      - description: Filter by action
+        in: query
+        name: action
+        type: string
+      - description: Filter by resource type
+        in: query
+        name: resource_type
+        type: string
+      - description: Filter by resource id
+        in: query
+        name: resource_id
+        type: string
+      - description: Filter by group
+        in: query
+        name: group
+        type: string
+      - description: Filter by client address
+        in: query
+        name: ip
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/middleware.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.GetAuditLogsResult'
+              type: object
+      security:
+      - ApiKeyAuth: []
+      summary: Get audit logs
+      tags:
+      - audit
   /api/channel/:
     post:
       consumes:

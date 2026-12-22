@@ -19,7 +19,8 @@ func SetAPIRouter(router *gin.Engine) {
 	healthRouter.GET("/status", controller.GetStatus)
 
 	apiRouter := api.Group("")
-	apiRouter.Use(middleware.AdminAuth)
+	// The audit runs first: a request the authentication rejects is audited too.
+	apiRouter.Use(middleware.AuditAdminAPI(), middleware.AdminAuth)
 	{
 		modelsRoute := apiRouter.Group("/models")
 		{
@@ -315,6 +316,11 @@ func SetAPIRouter(router *gin.Engine) {
 			logRoute.GET("/:group", controller.GetGroupLogs)
 			logRoute.GET("/:group/search", controller.SearchGroupLogs)
 			logRoute.GET("/:group/detail/:log_id", controller.GetGroupLogDetail)
+		}
+
+		auditLogsRoute := apiRouter.Group("/audit_logs")
+		{
+			auditLogsRoute.GET("/", controller.GetAuditLogs)
 		}
 
 		modelConfigsRoute := apiRouter.Group("/model_configs")

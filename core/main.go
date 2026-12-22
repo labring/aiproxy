@@ -76,6 +76,10 @@ func main() {
 
 	go task.CleanLogTask(ctx)
 
+	log.Info("clean audit log task started")
+
+	go task.CleanAuditLogTask(ctx)
+
 	log.Info("detect ip groups task started")
 
 	go task.DetectIPGroupsTask(ctx)
