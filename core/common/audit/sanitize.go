@@ -21,6 +21,8 @@ const (
 	Empty = "<empty>"
 	// Oversized marks a body that was too long to be kept.
 	Oversized = "<oversized>"
+	// Cut marks the end of a body that was kept in part.
+	Cut = "<cut>"
 )
 
 // secretNames are the keys whose value is never kept, whatever they hold.
@@ -124,28 +126,57 @@ func SanitizeQuery(values url.Values, limit int) string {
 
 // SanitizeJSON returns a JSON body as it may be kept: compact, with the
 // values that grant access replaced by markers, and no longer than limit
-// bytes. A body that is not JSON yields an empty string.
+// bytes. A longer body is cut and ends with Cut. A body that is not JSON
+// yields an empty string.
 func SanitizeJSON(body []byte, limit int) string {
+	return sanitize(body, limit, false)
+}
+
+// SanitizeOptions returns the body of an option update as it may be kept. The
+// keys of its top-level object name options, so none of them is read as the
+// name of a credential.
+func SanitizeOptions(body []byte, limit int) string {
+	return sanitize(body, limit, true)
+}
+
+func sanitize(body []byte, limit int, namesKeys bool) string {
 	node, err := common.GetValidatedJSONNode(body)
 	if err != nil {
 		return ""
 	}
 
-	kept := redacted(&node)
+	kept := redacted(&node, namesKeys)
 
 	out, err := kept.MarshalJSON()
 	if err != nil {
 		return ""
 	}
 
-	return string(common.TruncateBytesByRune(out, limit))
+	return cut(out, limit)
 }
 
-// redacted copies a node without the values that are not kept.
-func redacted(node *ast.Node) ast.Node {
+// cut keeps the start of a sanitized body, and marks it when it had to be
+// cut. Cutting it is safe: nothing that grants access is left in it.
+func cut(body []byte, limit int) string {
+	if len(body) <= limit {
+		return string(body)
+	}
+
+	room := limit - len(Cut) - 1
+	if room <= 0 {
+		return Cut
+	}
+
+	return string(common.TruncateBytesByRune(body, room)) + " " + Cut
+}
+
+// redacted copies a node without the values that are not kept. Only the keys
+// of the top-level object can be names; below it a key marks a value that is
+// not kept.
+func redacted(node *ast.Node, namesKeys bool) ast.Node {
 	switch node.TypeSafe() {
 	case ast.V_OBJECT:
-		return redactedObject(node)
+		return redactedObject(node, namesKeys)
 	case ast.V_ARRAY:
 		return redactedArray(node)
 	default:
@@ -153,7 +184,7 @@ func redacted(node *ast.Node) ast.Node {
 	}
 }
 
-func redactedObject(node *ast.Node) ast.Node {
+func redactedObject(node *ast.Node, namesKeys bool) ast.Node {
 	members, err := node.MapUseNode()
 	if err != nil {
 		return ast.NewString(Set)
@@ -173,12 +204,14 @@ func redactedObject(node *ast.Node) ast.Node {
 		value := members[key]
 
 		switch {
+		case namesKeys:
+			value = redacted(&value, false)
 		case IsSecret(key):
 			value = ast.NewString(secretMarker(&value))
 		case isAddress(key):
 			value = redactedAddress(&value)
 		default:
-			value = redacted(&value)
+			value = redacted(&value, false)
 		}
 
 		pairs = append(pairs, ast.Pair{Key: key, Value: value})
@@ -196,7 +229,7 @@ func redactedArray(node *ast.Node) ast.Node {
 	items := make([]ast.Node, 0, len(members))
 
 	for i := range members {
-		items = append(items, redacted(&members[i]))
+		items = append(items, redacted(&members[i], false))
 	}
 
 	return ast.NewArray(items)

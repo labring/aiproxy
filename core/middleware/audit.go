@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,10 +29,11 @@ const (
 	// auditMaxBodyLength is the longest request body that is read as a whole
 	// to be kept. A longer one leaves a marker instead, and its handler reads
 	// the rest of it on its own.
-	auditMaxBodyLength = 64 * 1024
+	auditMaxBodyLength = 256 * 1024
 
-	// auditMaxDetailLength is the longest body an audit log keeps.
-	auditMaxDetailLength = 4096
+	// auditMaxDetailLength is the longest body an audit log keeps. A longer
+	// one is cut, and the record says so.
+	auditMaxDetailLength = 16 * 1024
 
 	// auditAuthFailureWindow is the time over which the rejected requests of
 	// one address are counted.
@@ -128,7 +131,11 @@ var auditQueryWrites = map[string]struct{}{
 // ends a rejected request.
 func AuditAdminAPI() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		action, resource, audited := AuditRoute(c.Request.Method, c.FullPath())
+		action, resource, audited := AuditRoute(
+			c.Request.Method,
+			c.FullPath(),
+			c.Request.URL.Query(),
+		)
 		if !audited {
 			c.Next()
 
@@ -137,16 +144,25 @@ func AuditAdminAPI() gin.HandlerFunc {
 
 		body := captureAuditBody(c)
 
-		c.Next()
+		// The record of a call that panics is written too, before the recovery
+		// of the server answers it with a 500.
+		defer func() {
+			if failure := recover(); failure != nil {
+				recordAudit(c, action, resource, body, http.StatusInternalServerError)
+				panic(failure)
+			}
 
-		recordAudit(c, action, resource, body)
+			recordAudit(c, action, resource, body, c.Writer.Status())
+		}()
+
+		c.Next()
 	}
 }
 
 // AuditRoute tells whether a call to the admin API is audited, and names the
 // action and the resource it is audited as: every write, save for the ones
 // that only read, and among the reads the sensitive ones.
-func AuditRoute(method, route string) (action, resource string, audited bool) {
+func AuditRoute(method, route string, query url.Values) (action, resource string, audited bool) {
 	resource = auditResource(route)
 	if resource == "" {
 		return "", "", false
@@ -155,6 +171,9 @@ func AuditRoute(method, route string) (action, resource string, audited bool) {
 	switch method {
 	case http.MethodGet, http.MethodHead:
 		_, audited = auditSensitiveReads[route]
+		// A list of logs is audited when it asks for the detail of the requests,
+		// which carries their content.
+		audited = audited || (resource == "log" && asksForDetail(query))
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 		_, audited = auditQueryWrites[route]
 		audited = !audited
@@ -167,6 +186,14 @@ func AuditRoute(method, route string) (action, resource string, audited bool) {
 	}
 
 	return auditAction(method, route, resource), resource, true
+}
+
+// asksForDetail tells whether a read of the logs asks for the detail of the
+// requests, the way the handlers of the logs read the parameter.
+func asksForDetail(query url.Values) bool {
+	detail, _ := strconv.ParseBool(query.Get("include_detail"))
+
+	return detail
 }
 
 // under reports whether a route is the prefix itself or lies below it.
@@ -365,20 +392,45 @@ func (b *auditBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// detail returns the body as an audit log keeps it.
-func (b *auditBody) detail() string {
-	if b == nil || b.seen == 0 {
+// auditDetail returns the body of a call as its record keeps it.
+func auditDetail(body *auditBody, resource string) string {
+	if body == nil || body.seen == 0 {
 		return ""
 	}
 
-	if b.seen > b.limit {
+	if body.seen > body.limit {
 		return audit.Oversized
 	}
 
-	return audit.SanitizeJSON(b.kept.Bytes(), auditMaxDetailLength)
+	// The keys of the body of an option update name options.
+	if resource == "option" {
+		return audit.SanitizeOptions(body.kept.Bytes(), auditMaxDetailLength)
+	}
+
+	return audit.SanitizeJSON(body.kept.Bytes(), auditMaxDetailLength)
 }
 
-func recordAudit(c *gin.Context, action, resource string, body *auditBody) {
+// auditOptionKey reads the name of the option an update is about from the
+// body, for the routes whose path does not carry it.
+func auditOptionKey(body *auditBody) string {
+	if body == nil || body.seen == 0 || body.seen > body.limit {
+		return ""
+	}
+
+	node, err := common.GetValidatedJSONNode(body.kept.Bytes())
+	if err != nil {
+		return ""
+	}
+
+	name, err := node.Get("key").String()
+	if err != nil {
+		return ""
+	}
+
+	return common.TruncateByRune(name, auditMaxResourceIDLength)
+}
+
+func recordAudit(c *gin.Context, action, resource string, body *auditBody, status int) {
 	_, allowed := c.Get(Token)
 
 	actor := model.AuditActorAnonymous
@@ -387,6 +439,9 @@ func recordAudit(c *gin.Context, action, resource string, body *auditBody) {
 	}
 
 	id, group := auditIdentifiers(c, c.FullPath(), resource)
+	if id == "" && resource == "option" {
+		id = auditOptionKey(body)
+	}
 
 	entry := &model.AuditLog{
 		Actor:         actor,
@@ -398,7 +453,7 @@ func recordAudit(c *gin.Context, action, resource string, body *auditBody) {
 		Path:          common.TruncateByRune(c.Request.URL.Path, auditMaxPathLength),
 		Route:         c.FullPath(),
 		Query:         audit.SanitizeQuery(c.Request.URL.Query(), auditMaxQueryLength),
-		StatusCode:    c.Writer.Status(),
+		StatusCode:    status,
 		IP:            c.ClientIP(),
 		XForwardedFor: GetXForwardedFor(c),
 		UserAgent:     common.TruncateByRune(c.Request.UserAgent(), auditMaxUserAgentLength),
@@ -406,7 +461,7 @@ func recordAudit(c *gin.Context, action, resource string, body *auditBody) {
 	}
 
 	if allowed {
-		entry.Detail = body.detail()
+		entry.Detail = auditDetail(body, resource)
 	} else {
 		recorded, alert := authFailures.record(entry.IP, time.Now())
 		if !recorded {

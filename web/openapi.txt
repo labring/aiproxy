@@ -182,3 +182,53 @@ code_type 状态 'all' | 'success' | 'error' string
   "message": "string",
   "success": true
 }
+
+---
+
+/api/audit_logs/
+描述信息：获取 管理接口 的审计记录，按时间倒序，默认返回最近 30 天，单次查询时间范围最长 30 天
+方法：get
+参数：
+query
+page 页码 number
+per_page 每页条数 number
+start_timestamp 开始时间 timestamp 毫秒级别时间戳
+end_timestamp 结束时间 timestamp 毫秒级别时间戳
+actor 操作方 'admin_key' | 'anonymous' string
+action 操作，如 'create' | 'update' | 'delete' | 'rotate' | 'test' | 'read' | 'list' string
+resource_type 资源类型，如 'channel' | 'group_channel' | 'token' | 'group' | 'mcp' | 'option' string
+resource_id 资源 ID string
+group 分组 string
+ip 客户端地址 string
+
+
+响应结构：
+{
+  "data": {
+    "audit_logs": [
+      {
+        "id": 0,
+        "created_at": "string",
+        "actor": "string",
+        "action": "string",
+        "group": "string",
+        "method": "string",
+        "path": "string",
+        "route": "string",
+        "query": "string",
+        "status_code": 0,
+        "resource_type": "string",
+        "resource_id": "string",
+        "ip": "string",
+        "x_forwarded_for": "string",
+        "user_agent": "string",
+        "request_id": "string",
+        "latency_ms": 0,
+        "detail": "string"
+      }
+    ],
+    "total": 0
+  },
+  "message": "string",
+  "success": true
+}

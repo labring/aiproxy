@@ -2,6 +2,7 @@ package router_test
 
 import (
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,22 @@ import (
 	aiproxyrouter "github.com/labring/aiproxy/core/router"
 	"github.com/stretchr/testify/require"
 )
+
+// logsWithDetail are the lists of the logs that answer with the detail of the
+// requests, which carries their content, when they are asked for it. Only then
+// are they audited: a list of the logs alone is asked for again and again by
+// the console.
+var logsWithDetail = []string{
+	"GET /api/log/:group",
+	"GET /api/log/:group/group_channel",
+	"GET /api/log/:group/group_channel/search",
+	"GET /api/log/:group/search",
+	"GET /api/logs/",
+	"GET /api/logs/consume_error",
+	"GET /api/logs/group_channel",
+	"GET /api/logs/group_channel/search",
+	"GET /api/logs/search",
+}
 
 // auditedAdminRoutes is the audit of the admin API: every route it audits,
 // with the resource and the action the call is recorded as. A route of the
@@ -176,7 +193,7 @@ func TestAdminAPIAuditRoutes(t *testing.T) {
 
 		key := route.Method + " " + route.Path
 
-		action, resource, ok := middleware.AuditRoute(route.Method, route.Path)
+		action, resource, ok := middleware.AuditRoute(route.Method, route.Path, nil)
 
 		recorded := ""
 		if ok {
@@ -190,4 +207,22 @@ func TestAdminAPIAuditRoutes(t *testing.T) {
 
 	// Every route of the table is still one of the admin API.
 	require.ElementsMatch(t, audited, slices.Collect(maps.Keys(auditedAdminRoutes)))
+
+	// Asking the lists for the detail of the requests adds the lists of the
+	// logs, and nothing else.
+	withDetail := make([]string, 0, len(audited)+len(logsWithDetail))
+
+	for _, route := range engine.Routes() {
+		if !strings.HasPrefix(route.Path, "/api/") || route.Path == "/api/status" {
+			continue
+		}
+
+		query := url.Values{"include_detail": {"true"}}
+
+		if _, _, ok := middleware.AuditRoute(route.Method, route.Path, query); ok {
+			withDetail = append(withDetail, route.Method+" "+route.Path)
+		}
+	}
+
+	require.ElementsMatch(t, withDetail, append(audited, logsWithDetail...))
 }

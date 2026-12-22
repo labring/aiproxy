@@ -98,7 +98,8 @@ func setupAuditTest(t *testing.T) (*gin.Engine, *auditNotifier) {
 	// The requests of the test arrived two seconds before they are answered.
 	requestAt := time.Now().Truncate(time.Second).Add(-2 * time.Second)
 
-	engine.Use(GuardForwardedHeaders(), func(c *gin.Context) {
+	// The recovery comes first, as it does on the server.
+	engine.Use(GinRecoveryHandler, GuardForwardedHeaders(), func(c *gin.Context) {
 		SetRequestID(c, "1234567890123456")
 		SetRequestAt(c, requestAt)
 		c.Next()
@@ -124,6 +125,20 @@ func setupAuditTest(t *testing.T) (*gin.Engine, *auditNotifier) {
 	api.POST("/group/:group/channel/", readBody)
 	api.POST("/channel/test-preview", readBody)
 	api.GET("/channels/search", func(c *gin.Context) { c.String(http.StatusOK, "channels") })
+
+	api.PUT("/option/", readBody)
+	api.PUT("/option/:key", readBody)
+	api.POST("/option/batch", readBody)
+
+	api.GET("/log/:group/search", func(c *gin.Context) { c.String(http.StatusOK, "logs") })
+	api.GET("/logs/search", func(c *gin.Context) { c.String(http.StatusOK, "logs") })
+
+	// A call that fails after its body was read.
+	api.PUT("/token/panic", func(c *gin.Context) {
+		_, _ = io.ReadAll(c.Request.Body)
+
+		panic("the handler failed")
+	})
 
 	// The routes that leave no record.
 	api.GET("/dashboard/", func(c *gin.Context) { c.String(http.StatusOK, "dashboard") })
@@ -283,6 +298,84 @@ func TestAuditAdminAPIRecordsATestWithAnUnsavedKey(t *testing.T) {
 		`{"key": "<set>", "base_url": "https://api.example.com/v1", "model": "gpt-4o"}`,
 		rows[0].Detail,
 	)
+}
+
+func TestAuditAdminAPINamesTheOptionOfAnUpdate(t *testing.T) {
+	engine, _ := setupAuditTest(t)
+
+	responses := []*httptest.ResponseRecorder{
+		auditCallAsAdmin(engine, http.MethodPut, "/api/option/",
+			`{"key": "LogStorageHours", "value": "0"}`),
+		auditCallAsAdmin(engine, http.MethodPost, "/api/option/batch",
+			`{"LogStorageHours": "0", "RetryTimes": "3"}`),
+		auditCallAsAdmin(engine, http.MethodPut, "/api/option/RetryTimes", `"3"`),
+	}
+
+	for _, response := range responses {
+		require.Equal(t, http.StatusOK, response.Code)
+	}
+
+	rows := auditRows(t)
+	require.Len(t, rows, 3)
+
+	// The records come latest first. The key of the body names an option, and
+	// is kept: it tells which option was changed.
+	for i, want := range []struct{ id, detail string }{
+		{"RetryTimes", `"3"`},
+		{"", `{"LogStorageHours": "0", "RetryTimes": "3"}`},
+		{"LogStorageHours", `{"key": "LogStorageHours", "value": "0"}`},
+	} {
+		require.Equal(t, "option", rows[i].ResourceType)
+		require.Equal(t, "update", rows[i].Action)
+		require.Equal(t, want.id, rows[i].ResourceID, i)
+		require.JSONEq(t, want.detail, rows[i].Detail, i)
+	}
+}
+
+func TestAuditAdminAPIRecordsACallThatPanics(t *testing.T) {
+	engine, _ := setupAuditTest(t)
+
+	// The recovery of the server answers 500, once the record is written.
+	response := auditCallAsAdmin(engine, http.MethodPut, "/api/token/panic", `{"name": "team-a"}`)
+	require.Equal(t, http.StatusInternalServerError, response.Code)
+
+	rows := auditRows(t)
+	require.Len(t, rows, 1)
+
+	require.Equal(t, "token", rows[0].ResourceType)
+	require.Equal(t, http.StatusInternalServerError, rows[0].StatusCode)
+	require.JSONEq(t, `{"name": "team-a"}`, rows[0].Detail)
+}
+
+func TestAuditAdminAPIRecordsAListOfTheLogsThatAsksForTheirDetail(t *testing.T) {
+	engine, _ := setupAuditTest(t)
+
+	// The console asks for a list of the logs again and again: it leaves a
+	// record only when it asks for the content of the requests.
+	require.Equal(t, http.StatusOK,
+		auditCallAsAdmin(engine, http.MethodGet, "/api/logs/search?model_name=gpt-4o", "").Code)
+	require.Equal(t, http.StatusOK,
+		auditCallAsAdmin(engine, http.MethodGet, "/api/logs/search?include_detail=false", "").Code)
+	require.Empty(t, auditRows(t))
+
+	require.Equal(
+		t,
+		http.StatusOK,
+		auditCallAsAdmin(
+			engine,
+			http.MethodGet,
+			"/api/log/team-a/search?include_detail=true",
+			"",
+		).Code,
+	)
+
+	rows := auditRows(t)
+	require.Len(t, rows, 1)
+
+	require.Equal(t, "log", rows[0].ResourceType)
+	require.Equal(t, "search", rows[0].Action)
+	require.Equal(t, "team-a", rows[0].GroupID)
+	require.Equal(t, "include_detail=true", rows[0].Query)
 }
 
 func TestAuditAdminAPILeavesTheOtherRoutesOut(t *testing.T) {
@@ -478,9 +571,9 @@ func TestAuditAdminAPIRecordsNoBodyThatIsNotJSON(t *testing.T) {
 func TestAuditAdminAPIKeepsARecordWhenTheBodyIsTooLong(t *testing.T) {
 	engine, _ := setupAuditTest(t)
 
-	models := make([]string, 0, 3000)
+	models := make([]string, 0, 20000)
 
-	for i := range 8000 {
+	for i := range 20000 {
 		models = append(models, `"model-`+strconv.Itoa(i)+`"`)
 	}
 

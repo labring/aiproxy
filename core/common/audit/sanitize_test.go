@@ -101,7 +101,36 @@ func TestSanitizeJSONCutsTheBody(t *testing.T) {
 
 	require.Len(t, kept, 4096)
 	require.True(t, strings.HasPrefix(kept, `{"key":"<set>","models":["model-with`))
+	require.True(t, strings.HasSuffix(kept, " <cut>"))
+
+	// A limit too small for any of the body leaves the mark alone.
+	require.Equal(t, "<cut>", audit.SanitizeJSON([]byte(`{"key": "the-key"}`), 6))
+
 	require.NotContains(t, kept, "the-key")
+}
+
+func TestSanitizeOptionsKeepsTheNamesOfTheOptions(t *testing.T) {
+	// The key names the option here, and the names of a batch are the keys of
+	// the object itself.
+	require.JSONEq(t,
+		`{"key": "LogStorageHours", "value": "0"}`,
+		audit.SanitizeOptions([]byte(`{"key": "LogStorageHours", "value": "0"}`), 4096),
+	)
+	require.JSONEq(t,
+		`{"LogStorageHours": "0", "RetryTimes": "3"}`,
+		audit.SanitizeOptions([]byte(`{"LogStorageHours": "0", "RetryTimes": "3"}`), 4096),
+	)
+
+	// Below the names, a credential is still left out.
+	require.JSONEq(t,
+		`{"key": "Notify", "value": {"password": "<set>", "address": "smtp.example.com"}}`,
+		audit.SanitizeOptions(
+			[]byte(
+				`{"key": "Notify", "value": {"password": "smtp-password", "address": "smtp.example.com"}}`,
+			),
+			4096,
+		),
+	)
 }
 
 func TestSanitizeJSONOfABodyThatIsNotJSON(t *testing.T) {
