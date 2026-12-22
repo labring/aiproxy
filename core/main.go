@@ -48,6 +48,8 @@ func main() {
 
 	common.InitLog(log.StandardLogger(), config.DebugEnabled)
 
+	warnAdminAPIAllowlist()
+
 	printLoadedEnvFiles()
 
 	if err := initializeServices(pprofPort); err != nil {
