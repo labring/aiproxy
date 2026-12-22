@@ -60,3 +60,37 @@ func TestNewLogReportsNoForwardedListTheRequestLacked(t *testing.T) {
 
 	require.NotContains(t, logged, "xff=")
 }
+
+func TestNewLogHidesTheKeyOfTheQuery(t *testing.T) {
+	// A browser cannot set a header on an event stream, so the console sends
+	// the admin key of the test routes in the query.
+	logged := accessLog(t, func(c *gin.Context) {
+		c.Request.URL.RawQuery = "key=the-admin-key&config[key1]=value1&model=m"
+	})
+
+	require.NotContains(t, logged, "the-admin-key")
+	require.Contains(t, logged, `/?key=<set>&config[key1]=value1&model=m`)
+}
+
+func TestHideKey(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, want string
+	}{
+		{"first", "key=abc&model=m", "key=<set>&model=m"},
+		{"middle", "model=m&key=abc&page=2", "model=m&key=<set>&page=2"},
+		{"last", "model=m&key=abc", "model=m&key=<set>"},
+		{"empty", "key=", "key=<set>"},
+		{"repeated", "key=abc&key=def", "key=<set>&key=<set>"},
+		{
+			// A parameter that merely holds the word names something else.
+			"a name that holds the word",
+			"monkey=1&token_id=3&config[key1]=value1&key_name=k",
+			"monkey=1&token_id=3&config[key1]=value1&key_name=k",
+		},
+		{"no query", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, hideKey(tc.query))
+		})
+	}
+}
