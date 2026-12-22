@@ -270,3 +270,16 @@ func ensureAdminKey() error {
 
 	return nil
 }
+
+// warnAdminAPIAllowlist reports the entries of ADMIN_API_ALLOWED_IPS that were
+// left out: an address that cannot call the admin API is then explained.
+func warnAdminAPIAllowlist() {
+	if len(config.InvalidAdminAPIAllowedIPs) == 0 {
+		return
+	}
+
+	log.Warn(
+		"ADMIN_API_ALLOWED_IPS leaves out what is neither an IP address nor a CIDR range: " +
+			strings.Join(config.InvalidAdminAPIAllowedIPs, ", "),
+	)
+}
