@@ -3,12 +3,33 @@ package middleware
 import (
 	"fmt"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/sirupsen/logrus"
 )
+
+// hiddenKeyMark takes the place of what the key parameter of a query carries
+// in a log.
+const hiddenKeyMark = "<set>"
+
+// queryKey matches the key parameter of a query, wherever it stands. It
+// carries a credential where a header cannot go: the admin key of an event
+// stream the console opens, the key of an MCP client.
+var queryKey = regexp.MustCompile(`(^|[?&])key=[^&]*`)
+
+// hideKey replaces what the key parameter of a query carries, and leaves the
+// query as it is otherwise.
+func hideKey(query string) string {
+	if !strings.Contains(query, "key=") {
+		return query
+	}
+
+	return queryKey.ReplaceAllString(query, "${1}key="+hiddenKeyMark)
+}
 
 func SetRequestAt(c *gin.Context, requestAt time.Time) {
 	c.Set(RequestAt, requestAt)
@@ -55,7 +76,7 @@ func NewLog(l *logrus.Logger) gin.HandlerFunc {
 		param.BodySize = c.Writer.Size()
 
 		if raw != "" {
-			path = path + "?" + raw
+			path = path + "?" + hideKey(raw)
 		}
 
 		param.Path = path

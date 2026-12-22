@@ -357,3 +357,40 @@ func TestTTSHandlerForwardsSpeech(t *testing.T) {
 		})
 	}
 }
+
+func TestTTSHandlerSSEMidStreamReadError(t *testing.T) {
+	t.Parallel()
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/audio/speech",
+		nil,
+	)
+
+	mt := meta.NewMeta(nil, mode.AudioSpeech, "tts-1", model.ModelConfig{})
+	mt.Set("stream_format", "sse")
+	mt.RequestUsage.InputTokens = 11
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"audio/mpeg"}},
+		Body: io.NopCloser(
+			io.MultiReader(
+				strings.NewReader("raw-mp3"),
+				&failingStreamReader{err: io.ErrUnexpectedEOF},
+			),
+		),
+	}
+
+	result, err := openai.TTSHandler(mt, c, resp)
+	require.Nil(t, err)
+	assert.EqualValues(t, 11, result.Usage.TotalTokens)
+
+	body := recorder.Body.String()
+	assert.Contains(t, body, base64.StdEncoding.EncodeToString([]byte("raw-mp3")))
+	assert.NotContains(t, body, "speech.audio.done")
+	assert.Contains(t, body, `"error"`)
+}

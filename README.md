@@ -142,8 +142,11 @@ docker-compose up -d
 ```bash
 LISTEN=:3000                    # Server listen address
 ADMIN_KEY=your-admin-key        # Admin API key
+ADMIN_API_ALLOWED_IPS=10.0.0.0/8,192.168.1.10  # Only these addresses (IP or CIDR) may call the admin API; unset allows any
 DISABLE_WEB_ROOT=true           # Redirect only `/` to GitHub, keep other web routes available
 ```
+
+Behind a reverse proxy, `ADMIN_API_ALLOWED_IPS` matches the client address that `X-Forwarded-For` names, which is trusted from the proxies of `TRUSTED_PROXIES` only.
 
 #### **Body limits**
 

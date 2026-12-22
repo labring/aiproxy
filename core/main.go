@@ -48,6 +48,8 @@ func main() {
 
 	common.InitLog(log.StandardLogger(), config.DebugEnabled)
 
+	warnAdminAPIAllowlist()
+
 	printLoadedEnvFiles()
 
 	if err := initializeServices(pprofPort); err != nil {
@@ -75,6 +77,10 @@ func main() {
 	log.Info("clean log task started")
 
 	go task.CleanLogTask(ctx)
+
+	log.Info("clean audit log task started")
+
+	go task.CleanAuditLogTask(ctx)
 
 	log.Info("detect ip groups task started")
 

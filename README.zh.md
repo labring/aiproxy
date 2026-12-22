@@ -143,8 +143,11 @@ docker-compose up -d
 ```bash
 LISTEN=:3000                    # 服务器监听地址
 ADMIN_KEY=your-admin-key        # 管理员 API 密钥
+ADMIN_API_ALLOWED_IPS=10.0.0.0/8,192.168.1.10  # 仅这些地址（IP 或 CIDR）可调用管理员 API；不设置则不限制
 DISABLE_WEB_ROOT=true           # 仅将 `/` 重定向到 GitHub，其他 Web 路径保持可访问
 ```
+
+使用反向代理时，`ADMIN_API_ALLOWED_IPS` 匹配的是 `X-Forwarded-For` 中的客户端地址，仅信任 `TRUSTED_PROXIES` 列出的代理。
 
 #### **请求大小限制**
 

@@ -32,6 +32,15 @@ var (
 	// X-Gateway-Secret header for its forwarding headers to be trusted.
 	GatewaySecret string
 
+	// AdminAPIAllowedIPs is a comma-separated list of the IP addresses and
+	// CIDR ranges the admin API may be called from. Unset, every address may.
+	// The address is the one of the IP blacklist: behind a reverse proxy, the
+	// proxies of TRUSTED_PROXIES tell whose X-Forwarded-For it is.
+	AdminAPIAllowedIPs string
+	// InvalidAdminAPIAllowedIPs are the entries of AdminAPIAllowedIPs that are
+	// neither an IP address nor a CIDR range. They are left out of the list.
+	InvalidAdminAPIAllowedIPs []string
+
 	// MaskChannelKeys replaces channel keys with a preview in every API
 	// response when set.
 	MaskChannelKeys bool
@@ -67,6 +76,8 @@ func ReloadEnv() {
 	ConfigFilePath = env.String("CONFIG_FILE_PATH", "./config.yaml")
 	TrustedProxies = os.Getenv("TRUSTED_PROXIES")
 	GatewaySecret = os.Getenv("GATEWAY_SECRET")
+	AdminAPIAllowedIPs = os.Getenv("ADMIN_API_ALLOWED_IPS")
+	InvalidAdminAPIAllowedIPs = setAdminAPIAllowlist(AdminAPIAllowedIPs)
 	MaskChannelKeys = env.Bool("MASK_CHANNEL_KEYS", false)
 
 	// OnCall Lark configuration

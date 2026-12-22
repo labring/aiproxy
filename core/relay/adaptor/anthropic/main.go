@@ -256,10 +256,7 @@ func convertRequestBodyToBytes(
 		)
 	}
 
-	if node.Get("thinking").Exists() {
-		// Remove temperature when thinking is enabled
-		_, _ = node.Unset("temperature")
-	}
+	removeThinkingSamplingParams(meta, node)
 
 	if node.Get("temperature").Exists() && node.Get("top_p").Exists() {
 		// Claude does not allow both temperature and top_p to be specified
@@ -277,6 +274,48 @@ func convertRequestBodyToBytes(
 	}
 
 	return node.MarshalJSON()
+}
+
+// removeThinkingSamplingParams removes temperature while thinking is on, and
+// also top_k and a low top_p when the request goes to Claude, which rejects them.
+func removeThinkingSamplingParams(meta *meta.Meta, node *ast.Node) {
+	thinking := node.Get("thinking")
+	if !thinking.Exists() {
+		return
+	}
+
+	thinkingType, _ := thinking.Get("type").String()
+	if thinkingType == relaymodel.ClaudeThinkingTypeDisabled {
+		return
+	}
+
+	_, _ = node.Unset("temperature")
+
+	if !isClaudeUpstream(meta) {
+		return
+	}
+
+	_, _ = node.Unset("top_k")
+
+	topP, err := node.Get("top_p").Float64()
+	if err == nil && topP < 0.95 {
+		_, _ = node.Unset("top_p")
+	}
+}
+
+// isClaudeUpstream reports whether the request goes to a Claude model. Channels
+// such as Ali or DeepSeek share this conversion but serve their own models, even
+// when the requested model name is a Claude one mapped to them.
+func isClaudeUpstream(meta *meta.Meta) bool {
+	switch meta.Channel.Type {
+	case model.ChannelTypeAnthropic, model.ChannelTypeAWS, model.ChannelTypeVertexAI:
+	default:
+		return false
+	}
+
+	modelName := strings.ToLower(ResolveModelName(meta.OriginModel, meta.ActualModel))
+
+	return strings.Contains(modelName, "claude") || strings.Contains(modelName, "mythos")
 }
 
 // ConvertImage2Base64 handles converting image URLs to base64 encoded data

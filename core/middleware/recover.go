@@ -43,7 +43,7 @@ func GinRecoveryHandler(c *gin.Context) {
 				}
 			}
 
-			headersToStr := strings.Join(headers, "\r\n")
+			headersToStr := hideKey(strings.Join(headers, "\r\n"))
 			switch {
 			case brokenPipe:
 				notify.ErrorThrottle("ginPanicRecovery:"+fileLine,

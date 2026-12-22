@@ -772,7 +772,7 @@ func TestImageStreamHandlerConvertsGeminiStreamToOpenAIImageEvents(t *testing.T)
 		Header:     http.Header{"Content-Type": {"text/event-stream"}},
 		Body: io.NopCloser(bytes.NewBufferString(
 			"data: {\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"cGFydGlhbA==\"}}]}}]}\n\n" +
-				"data: {\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":8,\"totalTokenCount\":12,\"promptTokensDetails\":[],\"candidatesTokensDetails\":[{\"modality\":\"IMAGE\",\"tokenCount\":8}]}}\n\n",
+				"data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":8,\"totalTokenCount\":12,\"promptTokensDetails\":[],\"candidatesTokensDetails\":[{\"modality\":\"IMAGE\",\"tokenCount\":8}]}}\n\n",
 		)),
 	}
 

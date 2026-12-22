@@ -118,7 +118,8 @@ func TestHandlersSkipNullElements(t *testing.T) {
 	t.Run("image", func(t *testing.T) {
 		t.Parallel()
 
-		body := `{"candidates":[null,{"content":{"role":"model","parts":[null,` + image + `]}}]}`
+		body := `{"candidates":[null,{"content":{"role":"model","parts":[null,` + image +
+			`]},"finishReason":"STOP"}]}`
 
 		w, _, err := forwardGeminiResponse(t, gemini.ImageHandler, mode.Gemini, body, false)
 		require.Nil(t, err)

@@ -46,6 +46,12 @@ func ErrorResponse(c *gin.Context, code int, message string) {
 }
 
 func AdminAuth(c *gin.Context) {
+	// The addresses the admin API may be called from come before the key: a
+	// key that leaked is of no use from anywhere else.
+	if !adminAPIAllowedFrom(c) {
+		return
+	}
+
 	if config.AdminKey == "" {
 		ErrorResponse(c, http.StatusUnauthorized, "unauthorized, admin key is not set")
 		c.Abort()
@@ -77,6 +83,21 @@ func AdminAuth(c *gin.Context) {
 	}
 
 	c.Next()
+}
+
+// adminAPIAllowedFrom answers the request with a 403 when its address is not
+// one the admin API may be called from.
+func adminAPIAllowedFrom(c *gin.Context) bool {
+	if config.AdminAPIAllowed(c.ClientIP()) {
+		return true
+	}
+
+	const message = "forbidden, the admin API is not allowed from this address"
+
+	ErrorResponse(c, http.StatusForbidden, message)
+	c.Abort()
+
+	return false
 }
 
 func TokenAuth(c *gin.Context) {

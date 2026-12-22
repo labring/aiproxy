@@ -40,6 +40,7 @@ var (
 	ipGroupsWhitelist                 atomic.Value
 	ipBlacklist                       atomic.Value
 	ipBlockList                       atomic.Pointer[network.IPList]
+	adminAPIAllowlist                 atomic.Pointer[network.IPList]
 	retryTimes                        atomic.Int64
 	retryBudget                       atomic.Int64
 	defaultChannelModels              atomic.Value
@@ -238,6 +239,51 @@ func SetIPBlacklist(blacklist []string) {
 // GetIPBlockList returns GetIPBlacklist parsed. A nil list blocks nothing.
 func GetIPBlockList() *network.IPList {
 	return ipBlockList.Load()
+}
+
+// AdminAPIAllowed reports whether the admin API may be called from the
+// address. Without ADMIN_API_ALLOWED_IPS, every address may.
+func AdminAPIAllowed(ip string) bool {
+	allowlist := adminAPIAllowlist.Load()
+
+	return allowlist == nil || allowlist.Contains(ip)
+}
+
+// setAdminAPIAllowlist parses the addresses the admin API may be called from,
+// and returns the entries that are neither an IP address nor a CIDR range:
+// they are left out. An empty setting leaves no list, which allows every
+// address; a setting made of invalid entries only leaves an empty list, which
+// allows none.
+func setAdminAPIAllowlist(setting string) []string {
+	if strings.TrimSpace(setting) == "" {
+		adminAPIAllowlist.Store(nil)
+
+		return nil
+	}
+
+	var (
+		entries []string
+		invalid []string
+	)
+
+	for entry := range strings.SplitSeq(setting, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+
+		if network.IsIPListEntry(entry) {
+			entries = append(entries, entry)
+
+			continue
+		}
+
+		invalid = append(invalid, entry)
+	}
+
+	adminAPIAllowlist.Store(network.ParseIPList(entries))
+
+	return invalid
 }
 
 func GetSaveAllLogDetail() bool {

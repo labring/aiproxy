@@ -170,6 +170,7 @@ func migrateDB() error {
 		&Group{},
 		&Option{},
 		&ModelConfig{},
+		&AuditLog{},
 	)
 	if err != nil {
 		return err
