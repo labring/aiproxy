@@ -320,7 +320,7 @@ func StreamHandler(
 
 		var ollamaResponse ChatResponse
 
-		err := sonic.Unmarshal(data, &ollamaResponse)
+		err := utils.UnmarshalToolResponse(data, &ollamaResponse)
 		if err != nil {
 			log.Error("error unmarshalling stream response: " + err.Error())
 			continue
@@ -523,7 +523,7 @@ func Handler(
 
 	var ollamaResponse ChatResponse
 
-	err := sonic.ConfigDefault.NewDecoder(resp.Body).Decode(&ollamaResponse)
+	err := utils.NewToolResponseDecoder(resp.Body).Decode(&ollamaResponse)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,

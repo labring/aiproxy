@@ -1757,7 +1757,7 @@ func StreamHandler(
 
 		var geminiResponse relaymodel.GeminiChatResponse
 
-		err := sonic.Unmarshal(data, &geminiResponse)
+		err := utils.UnmarshalToolResponse(data, &geminiResponse)
 		if err != nil {
 			log.Error("error unmarshalling stream response: " + err.Error())
 			continue
@@ -1886,7 +1886,7 @@ func Handler(
 
 	var geminiResponse relaymodel.GeminiChatResponse
 
-	err := sonic.ConfigDefault.NewDecoder(resp.Body).Decode(&geminiResponse)
+	err := utils.NewToolResponseDecoder(resp.Body).Decode(&geminiResponse)
 	if err != nil {
 		return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 			err,
