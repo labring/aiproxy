@@ -1589,5 +1589,9 @@ func TestConvertClaudeRequestModelPreservesLargeToolIntegers(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, converted.Messages, 1)
 	require.Len(t, converted.Messages[0].ToolCalls, 1)
-	assert.Equal(t, `{"id":1234567890123456789}`, converted.Messages[0].ToolCalls[0].Function.Arguments)
+	assert.Equal(
+		t,
+		`{"id":1234567890123456789}`,
+		converted.Messages[0].ToolCalls[0].Function.Arguments,
+	)
 }
