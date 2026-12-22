@@ -799,7 +799,7 @@ func parseToolResponseContent(content any) map[string]any {
 		return c
 	case string:
 		var contentMap map[string]any
-		if err := sonic.UnmarshalString(c, &contentMap); err != nil {
+		if err := utils.UnmarshalToolArguments(c, &contentMap); err != nil {
 			return map[string]any{"result": c}
 		}
 
