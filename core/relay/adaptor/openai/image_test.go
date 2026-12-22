@@ -502,3 +502,80 @@ func TestConvertVideosRequestMultipartRewritesModel(t *testing.T) {
 	assert.Equal(t, "Animate the reference", convertedReq.MultipartForm.Value["prompt"][0])
 	require.Len(t, convertedReq.MultipartForm.File["input_reference"], 1)
 }
+
+func TestConvertImagesEditsRequestPreservesMultipleFiles(t *testing.T) {
+	m := meta.NewMeta(nil, mode.ImagesEdits, "gpt-image-1", model.ModelConfig{})
+
+	var body bytes.Buffer
+
+	writer := multipart.NewWriter(&body)
+	require.NoError(t, writer.WriteField("model", "ignored"))
+	require.NoError(t, writer.WriteField("prompt", "Combine both reference images"))
+
+	firstPart, err := writer.CreateFormFile("image[]", "first.png")
+	require.NoError(t, err)
+
+	_, err = firstPart.Write([]byte("first-png-bytes"))
+	require.NoError(t, err)
+
+	secondPart, err := writer.CreateFormFile("image[]", "second.png")
+	require.NoError(t, err)
+
+	_, err = secondPart.Write([]byte("second-png-bytes"))
+	require.NoError(t, err)
+
+	require.NoError(t, writer.Close())
+
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		"http://example.com/v1/images/edits",
+		bytes.NewReader(body.Bytes()),
+	)
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.ContentLength = int64(body.Len())
+
+	result, err := ConvertImagesEditsRequest(m, req, true)
+	require.NoError(t, err)
+
+	convertedBody, err := io.ReadAll(result.Body)
+	require.NoError(t, err)
+
+	convertedReq, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		"http://example.com/v1/images/edits",
+		bytes.NewReader(convertedBody),
+	)
+	require.NoError(t, err)
+	convertedReq.Header.Set("Content-Type", result.Header.Get("Content-Type"))
+	convertedReq.ContentLength = int64(len(convertedBody))
+
+	err = convertedReq.ParseMultipartForm(1024 * 1024 * 4)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"gpt-image-1"}, convertedReq.MultipartForm.Value["model"])
+	assert.Equal(t, []string{"Combine both reference images"}, convertedReq.MultipartForm.Value["prompt"])
+
+	files := convertedReq.MultipartForm.File["image[]"]
+	require.Len(t, files, 2)
+	assert.Equal(t, "first.png", files[0].Filename)
+	assert.Equal(t, "second.png", files[1].Filename)
+
+	f0, err := files[0].Open()
+	require.NoError(t, err)
+	defer f0.Close()
+
+	b0, err := io.ReadAll(f0)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("first-png-bytes"), b0)
+
+	f1, err := files[1].Open()
+	require.NoError(t, err)
+	defer f1.Close()
+
+	b1, err := io.ReadAll(f1)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("second-png-bytes"), b1)
+}

@@ -112,28 +112,24 @@ func ConvertImagesEditsRequest(
 	}
 
 	for _, files := range request.MultipartForm.File {
-		if len(files) == 0 {
-			continue
-		}
+		for _, fileHeader := range files {
+			file, err := fileHeader.Open()
+			if err != nil {
+				return adaptor.ConvertResult{}, err
+			}
 
-		fileHeader := files[0]
+			w, err := multipartWriter.CreatePart(fileHeader.Header)
+			if err != nil {
+				file.Close()
+				return adaptor.ConvertResult{}, err
+			}
 
-		file, err := fileHeader.Open()
-		if err != nil {
-			return adaptor.ConvertResult{}, err
-		}
-
-		w, err := multipartWriter.CreatePart(fileHeader.Header)
-		if err != nil {
+			_, err = io.Copy(w, file)
 			file.Close()
-			return adaptor.ConvertResult{}, err
-		}
 
-		_, err = io.Copy(w, file)
-		file.Close()
-
-		if err != nil {
-			return adaptor.ConvertResult{}, err
+			if err != nil {
+				return adaptor.ConvertResult{}, err
+			}
 		}
 	}
 
