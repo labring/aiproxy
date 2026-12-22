@@ -92,42 +92,42 @@ func SearchConsumeError(
 
 		if requestID == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "request_id ILIKE ?")
+				conditions = append(conditions, "request_id ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "request_id LIKE ?")
+				conditions = append(conditions, "request_id LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if group == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "group_id ILIKE ?")
+				conditions = append(conditions, "group_id ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "group_id LIKE ?")
+				conditions = append(conditions, "group_id LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if tokenName == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "token_name ILIKE ?")
+				conditions = append(conditions, "token_name ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "token_name LIKE ?")
+				conditions = append(conditions, "token_name LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if model == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "model ILIKE ?")
+				conditions = append(conditions, "model ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "model LIKE ?")
+				conditions = append(conditions, "model LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if len(conditions) > 0 {

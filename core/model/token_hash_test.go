@@ -169,3 +169,57 @@ func TestSearchTokensHashAware(t *testing.T) {
 		require.Equal(t, hashed.ID, tokens[0].ID)
 	})
 }
+
+func TestSearchTokensEscapesLikeWildcards(t *testing.T) {
+	withTestModelCacheDB(t, func() {
+		for _, name := range []string{"dev_1", "dev-1", "devX1", "100%", "plain", "bang!", "bangX"} {
+			require.NoError(t, DB.Create(&Token{Name: EmptyNullString(name), GroupID: "wildcard-group"}).Error)
+		}
+
+		for _, test := range []struct {
+			keyword string
+			want    string
+		}{
+			{"dev_1", "dev_1"},
+			{"%", "100%"},
+			{"_", "dev_1"},
+			{"bang!", "bang!"},
+		} {
+			tokens, total, err := SearchTokens("wildcard-group", test.keyword, 1, 20, "", 0, "", "")
+			require.NoError(t, err)
+			require.EqualValues(t, 1, total, "keyword %q", test.keyword)
+			require.Len(t, tokens, 1)
+			require.Equal(t, test.want, string(tokens[0].Name))
+
+			tokens, total, err = SearchGroupTokens("wildcard-group", test.keyword, 1, 20, "", 0, "", "")
+			require.NoError(t, err)
+			require.EqualValues(t, 1, total, "keyword %q", test.keyword)
+			require.Len(t, tokens, 1)
+			require.Equal(t, test.want, string(tokens[0].Name))
+		}
+	})
+}
+
+func TestSearchGroupsEscapesLikeWildcards(t *testing.T) {
+	withTestModelCacheDB(t, func() {
+		for _, id := range []string{"dev_1", "dev-1", "devX1", "100%", "plain", "bang!", "bangX"} {
+			require.NoError(t, DB.Create(&Group{ID: id}).Error)
+		}
+
+		for _, test := range []struct {
+			keyword string
+			want    string
+		}{
+			{"dev_1", "dev_1"},
+			{"%", "100%"},
+			{"_", "dev_1"},
+			{"bang!", "bang!"},
+		} {
+			groups, total, err := SearchGroup(test.keyword, 1, 20, "", 0)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, total, "keyword %q", test.keyword)
+			require.Len(t, groups, 1)
+			require.Equal(t, test.want, groups[0].ID)
+		}
+	})
+}

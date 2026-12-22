@@ -152,6 +152,15 @@ func (ns EmptyNullString) Value() (driver.Value, error) {
 	return string(ns), nil
 }
 
+// likePattern wraps keyword in % wildcards, escaping the LIKE/ILIKE
+// wildcards % and _ (and the escape character itself) so the keyword is
+// matched literally. Pair it with ESCAPE '!' in the condition.
+func likePattern(keyword string) string {
+	escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(keyword)
+
+	return "%" + escaped + "%"
+}
+
 func String2Int(keyword string) int {
 	if keyword == "" {
 		return 0

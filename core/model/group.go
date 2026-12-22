@@ -567,9 +567,9 @@ func SearchGroup(
 	}
 
 	if !common.UsingSQLite {
-		tx = tx.Where("id ILIKE ? OR available_sets ILIKE ?", "%"+keyword+"%", "%"+keyword+"%")
+		tx = tx.Where("id ILIKE ? ESCAPE '!' OR available_sets ILIKE ? ESCAPE '!'", likePattern(keyword), likePattern(keyword))
 	} else {
-		tx = tx.Where("id LIKE ? OR available_sets LIKE ?", "%"+keyword+"%", "%"+keyword+"%")
+		tx = tx.Where("id LIKE ? ESCAPE '!' OR available_sets LIKE ? ESCAPE '!'", likePattern(keyword), likePattern(keyword))
 	}
 
 	err = tx.Count(&total).Error

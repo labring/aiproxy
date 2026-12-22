@@ -361,48 +361,48 @@ func SearchGlobalGroupChannels(
 
 		if name == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "name ILIKE ?")
+				conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "name LIKE ?")
+				conditions = append(conditions, "name LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
-		conditions = append(conditions, "remark LIKE ?")
+		conditions = append(conditions, "remark LIKE ? ESCAPE '!'")
 		if !common.UsingSQLite {
-			conditions[len(conditions)-1] = "remark ILIKE ?"
+			conditions[len(conditions)-1] = "remark ILIKE ? ESCAPE '!'"
 		}
 
-		values = append(values, "%"+keyword+"%")
+		values = append(values, likePattern(keyword))
 
 		if key == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "key ILIKE ?")
+				conditions = append(conditions, "key ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "key LIKE ?")
+				conditions = append(conditions, "key LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if baseURL == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "base_url ILIKE ?")
+				conditions = append(conditions, "base_url ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "base_url LIKE ?")
+				conditions = append(conditions, "base_url LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "models ILIKE ?", "sets ILIKE ?")
+			conditions = append(conditions, "models ILIKE ? ESCAPE '!'", "sets ILIKE ? ESCAPE '!'")
 		} else {
-			conditions = append(conditions, "models LIKE ?", "sets LIKE ?")
+			conditions = append(conditions, "models LIKE ? ESCAPE '!'", "sets LIKE ? ESCAPE '!'")
 		}
 
-		values = append(values, "%"+keyword+"%", "%"+keyword+"%")
+		values = append(values, likePattern(keyword), likePattern(keyword))
 		if len(conditions) > 0 {
 			tx = tx.Where(fmt.Sprintf("(%s)", strings.Join(conditions, " OR ")), values...)
 		}

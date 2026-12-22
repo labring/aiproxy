@@ -399,60 +399,60 @@ func GetPublicMCPs(
 
 		if id == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "id ILIKE ?")
-				values = append(values, "%"+keyword+"%")
+				conditions = append(conditions, "id ILIKE ? ESCAPE '!'")
+				values = append(values, likePattern(keyword))
 			} else {
-				conditions = append(conditions, "id LIKE ?")
-				values = append(values, "%"+keyword+"%")
+				conditions = append(conditions, "id LIKE ? ESCAPE '!'")
+				values = append(values, likePattern(keyword))
 			}
 		}
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "name ILIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		} else {
-			conditions = append(conditions, "name LIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "name LIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		}
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "name_cn ILIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "name_cn ILIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		} else {
-			conditions = append(conditions, "name_cn LIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "name_cn LIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		}
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "description ILIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "description ILIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		} else {
-			conditions = append(conditions, "description LIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "description LIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		}
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "description_cn ILIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "description_cn ILIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		} else {
-			conditions = append(conditions, "description_cn LIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "description_cn LIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		}
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "readme ILIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "readme ILIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		} else {
-			conditions = append(conditions, "readme LIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "readme LIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		}
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "readme_cn ILIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "readme_cn ILIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		} else {
-			conditions = append(conditions, "readme_cn LIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "readme_cn LIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		}
 
 		if len(conditions) > 0 {

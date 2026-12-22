@@ -225,28 +225,28 @@ func GetGroupMCPs(
 
 		if id == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "id ILIKE ?")
-				values = append(values, "%"+keyword+"%")
+				conditions = append(conditions, "id ILIKE ? ESCAPE '!'")
+				values = append(values, likePattern(keyword))
 			} else {
-				conditions = append(conditions, "id LIKE ?")
-				values = append(values, "%"+keyword+"%")
+				conditions = append(conditions, "id LIKE ? ESCAPE '!'")
+				values = append(values, likePattern(keyword))
 			}
 		}
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "name ILIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		} else {
-			conditions = append(conditions, "name LIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "name LIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		}
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "description ILIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "description ILIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		} else {
-			conditions = append(conditions, "description LIKE ?")
-			values = append(values, "%"+keyword+"%")
+			conditions = append(conditions, "description LIKE ? ESCAPE '!'")
+			values = append(values, likePattern(keyword))
 		}
 
 		if len(conditions) > 0 {
