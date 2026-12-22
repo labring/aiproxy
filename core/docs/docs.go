@@ -10376,7 +10376,8 @@ const docTemplate = `{
                             59,
                             60,
                             61,
-                            62
+                            62,
+                            63
                         ],
                         "type": "integer",
                         "description": "Channel type",
@@ -18741,7 +18742,8 @@ const docTemplate = `{
                 59,
                 60,
                 61,
-                62
+                62,
+                63
             ],
             "x-enum-varnames": [
                 "ChannelTypeOpenAI",
@@ -18793,7 +18795,8 @@ const docTemplate = `{
                 "ChannelTypeTokenDance",
                 "ChannelTypeVoyage",
                 "ChannelTypeTypeSafeAI",
-                "ChannelTypeAssetFeed"
+                "ChannelTypeAssetFeed",
+                "ChannelTypeHopscotch"
             ]
         },
         "model.ChartData": {
