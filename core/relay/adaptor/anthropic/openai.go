@@ -213,11 +213,7 @@ func openAIConvertRequest(
 	}
 
 	applyThinkingConstraints(&claudeRequest, toolChoiceType, maxTokensWithoutThinking)
-
-	if claudeRequest.Temperature != nil && claudeRequest.TopP != nil {
-		// Claude does not allow both temperature and top_p to be specified
-		claudeRequest.TopP = nil
-	}
+	applySamplingConstraints(resolvedModel, &claudeRequest)
 
 	disableAutoImageURLToBase64 := autoImageURLToBase64Disabled(meta, adaptorConfig)
 

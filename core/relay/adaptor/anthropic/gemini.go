@@ -140,11 +140,7 @@ func ConvertGeminiRequestToStruct(
 	}
 
 	applyThinkingConstraints(&claudeReq, toolChoiceType, maxTokensWithoutThinking)
-
-	if claudeReq.Temperature != nil && claudeReq.TopP != nil {
-		// Claude does not allow both temperature and top_p to be specified
-		claudeReq.TopP = nil
-	}
+	applySamplingConstraints(resolvedModel, &claudeReq)
 
 	return &claudeReq, nil
 }
