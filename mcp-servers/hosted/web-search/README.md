@@ -1,10 +1,10 @@
 # Web Search MCP Server
 
-A comprehensive web search MCP server that provides access to multiple search engines including Google, Bing, Bing CN(Free), and Arxiv.
+A comprehensive web search MCP server that provides access to multiple search engines including Google, Bing, Bing CN(Free), Arxiv and TinyFish.
 
 ## Features
 
-- **Multiple Search Engines**: Integrated support for Google, Bing, Bing CN(Free), and Arxiv
+- **Multiple Search Engines**: Integrated support for Google, Bing, Bing CN(Free), Arxiv and TinyFish
 - **Flexible Configuration**: Configure only the search engines you need
 - **Multi-Engine Search**: Search across multiple engines simultaneously
 - **Smart Search**: Intelligent query optimization and result aggregation
@@ -41,9 +41,14 @@ No configuration required - Arxiv is free to use.
 
 - `searchxng_base_url`: Base URL for SearchXNG
 
+#### TinyFish Search
+
+- `tinyfish_api_key`: Your TinyFish API key ([get one](https://agent.tinyfish.ai/api-keys), [docs](https://docs.tinyfish.ai/tinysearch))
+- `tinyfish_base_url` (optional): TinyFish Search endpoint, default `https://api.search.tinyfish.ai`
+
 ### Optional Configuration
 
-- `default_engine`: Default search engine to use (google, bing, arxiv)
+- `default_engine`: Default search engine to use (google, bing, arxiv, searchxng, bingcn, tinyfish)
 - `max_results`: Maximum number of search results to return (1-50, default: 10)
 
 ## How to test in aiproxy
