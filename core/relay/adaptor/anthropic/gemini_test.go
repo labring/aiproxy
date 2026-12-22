@@ -329,6 +329,54 @@ func TestConvertGeminiRequestToStruct_NormalizesThinkingForAdaptiveModels(t *tes
 	}
 }
 
+func TestConvertGeminiRequestToStruct_Opus47OmitsSamplingParams(t *testing.T) {
+	requestJSON := `{
+		"contents": [
+			{
+				"role": "user",
+				"parts": [{"text": "Hello"}]
+			}
+		],
+		"generationConfig": {
+			"temperature": 0.7,
+			"topP": 0.9
+		}
+	}`
+
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		"/v1beta/models/claude-opus-4-7:generateContent",
+		strings.NewReader(requestJSON),
+	)
+	if err != nil {
+		t.Fatalf("failed to create request: %v", err)
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+
+	m := &meta.Meta{
+		ActualModel: "claude-opus-4-7",
+	}
+
+	claudeReq, err := anthropic.ConvertGeminiRequestToStruct(m, req)
+	if err != nil {
+		t.Fatalf("ConvertGeminiRequestToStruct failed: %v", err)
+	}
+
+	if claudeReq.Temperature != nil {
+		t.Fatalf("expected Temperature to be nil, got %v", *claudeReq.Temperature)
+	}
+
+	if claudeReq.TopP != nil {
+		t.Fatalf("expected TopP to be nil, got %v", *claudeReq.TopP)
+	}
+
+	if claudeReq.TopK != 0 {
+		t.Fatalf("expected TopK to be 0, got %d", claudeReq.TopK)
+	}
+}
+
 func TestClaudeGeminiUsageIncludesCache(t *testing.T) {
 	m := &meta.Meta{ActualModel: "claude-sonnet-4"}
 	usage := relaymodel.ClaudeUsage{

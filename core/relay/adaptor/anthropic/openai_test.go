@@ -635,6 +635,126 @@ func TestOpenAIConvertRequest_UsesOriginModelNameFirst(t *testing.T) {
 	assert.Equal(t, "low", *claudeReq.OutputConfig.Effort)
 }
 
+func TestOpenAIConvertRequest_Opus47OmitsSamplingParams(t *testing.T) {
+	t.Run("without thinking", func(t *testing.T) {
+		m := &meta.Meta{
+			ActualModel: "claude-opus-4-7",
+			OriginModel: "claude-opus-4-7",
+			Mode:        mode.ChatCompletions,
+		}
+
+		reqBody := relaymodel.ClaudeOpenAIRequest{
+			Model:       "claude-opus-4-7",
+			Temperature: new(0.7),
+			TopP:        new(0.9),
+			TopK:        40,
+			Messages: []*relaymodel.ClaudeOpenaiMessage{
+				{
+					Message: relaymodel.Message{
+						Role:    relaymodel.RoleUser,
+						Content: "hello",
+					},
+				},
+			},
+		}
+
+		data, err := sonic.Marshal(reqBody)
+		require.NoError(t, err)
+
+		req, err := http.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"http://localhost/v1/chat/completions",
+			bytes.NewBuffer(data),
+		)
+		require.NoError(t, err)
+
+		claudeReq, err := anthropic.OpenAIConvertRequest(m, req)
+		require.NoError(t, err)
+		assert.Nil(t, claudeReq.Temperature)
+		assert.Nil(t, claudeReq.TopP)
+		assert.Equal(t, 0, claudeReq.TopK)
+	})
+
+	t.Run("with adaptive thinking and high top_p", func(t *testing.T) {
+		m := &meta.Meta{
+			ActualModel: "claude-opus-4-7",
+			OriginModel: "claude-opus-4-7",
+			Mode:        mode.ChatCompletions,
+		}
+
+		reqBody := relaymodel.ClaudeOpenAIRequest{
+			Model:           "claude-opus-4-7",
+			ReasoningEffort: new("low"),
+			TopP:            new(0.98),
+			Messages: []*relaymodel.ClaudeOpenaiMessage{
+				{
+					Message: relaymodel.Message{
+						Role:    relaymodel.RoleUser,
+						Content: "hello",
+					},
+				},
+			},
+		}
+
+		data, err := sonic.Marshal(reqBody)
+		require.NoError(t, err)
+
+		req, err := http.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"http://localhost/v1/chat/completions",
+			bytes.NewBuffer(data),
+		)
+		require.NoError(t, err)
+
+		claudeReq, err := anthropic.OpenAIConvertRequest(m, req)
+		require.NoError(t, err)
+		assert.Nil(t, claudeReq.Temperature)
+		assert.Nil(t, claudeReq.TopP)
+		assert.Equal(t, 0, claudeReq.TopK)
+	})
+
+	t.Run("older model keeps sampling params", func(t *testing.T) {
+		m := &meta.Meta{
+			ActualModel: "claude-opus-4-6",
+			OriginModel: "claude-opus-4-6",
+			Mode:        mode.ChatCompletions,
+		}
+
+		reqBody := relaymodel.ClaudeOpenAIRequest{
+			Model:       "claude-opus-4-6",
+			Temperature: new(0.7),
+			TopK:        40,
+			Messages: []*relaymodel.ClaudeOpenaiMessage{
+				{
+					Message: relaymodel.Message{
+						Role:    relaymodel.RoleUser,
+						Content: "hello",
+					},
+				},
+			},
+		}
+
+		data, err := sonic.Marshal(reqBody)
+		require.NoError(t, err)
+
+		req, err := http.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"http://localhost/v1/chat/completions",
+			bytes.NewBuffer(data),
+		)
+		require.NoError(t, err)
+
+		claudeReq, err := anthropic.OpenAIConvertRequest(m, req)
+		require.NoError(t, err)
+		require.NotNil(t, claudeReq.Temperature)
+		assert.InDelta(t, 0.7, *claudeReq.Temperature, 1e-9)
+		assert.Equal(t, 40, claudeReq.TopK)
+	})
+}
+
 func TestResponse2OpenAI_StopReasonMapping(t *testing.T) {
 	cases := map[string]string{
 		"end_turn":                      "stop",

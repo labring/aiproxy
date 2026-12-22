@@ -268,6 +268,24 @@ func applyThinkingConstraints(
 	}
 }
 
+// applySamplingConstraints clears sampling parameters that Claude rejects on
+// models where custom sampling is unsupported (Opus 4.7+) and drops top_p when
+// both temperature and top_p are set.
+func applySamplingConstraints(model string, request *relaymodel.ClaudeRequest) {
+	if isClaudeAdaptiveOnlyModel(model) {
+		request.Temperature = nil
+		request.TopP = nil
+		request.TopK = 0
+
+		return
+	}
+
+	if request.Temperature != nil && request.TopP != nil {
+		// Claude does not allow both temperature and top_p to be specified
+		request.TopP = nil
+	}
+}
+
 // adjustThinkingBudgetTokens adjusts thinking.budget_tokens to ensure it's less than max_tokens
 // according to the following rules:
 // 1. If budget_tokens is 0 or >= max_tokens, set it to max_tokens / 2
