@@ -333,9 +333,11 @@ func auditPostAction(route, resource string) string {
 }
 
 // auditIdentifiers names the resource a call is about: its id, and the group
-// it belongs to.
+// it belongs to. The route of a group's resources names the group before its
+// other parameters, or ends with it.
 func auditIdentifiers(c *gin.Context, route, resource string) (id, group string) {
-	if resource != "group" && strings.Contains(route, "/:group/") {
+	if resource != "group" &&
+		(strings.Contains(route, "/:group/") || strings.HasSuffix(route, "/:group")) {
 		group = c.Param("group")
 	}
 

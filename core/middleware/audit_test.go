@@ -126,6 +126,10 @@ func setupAuditTest(t *testing.T) (*gin.Engine, *auditNotifier) {
 	api.POST("/channel/test-preview", readBody)
 	api.GET("/channels/search", func(c *gin.Context) { c.String(http.StatusOK, "channels") })
 
+	// Their routes end with the group.
+	api.POST("/token/:group", readBody)
+	api.GET("/token/:group", func(c *gin.Context) { c.String(http.StatusOK, "tokens") })
+
 	api.PUT("/option/", readBody)
 	api.PUT("/option/:key", readBody)
 	api.POST("/option/batch", readBody)
@@ -277,6 +281,27 @@ func TestAuditAdminAPIRecordsTheGroupOfAResource(t *testing.T) {
 	require.Equal(t, "team-a", rows[0].GroupID)
 	require.Empty(t, rows[0].ResourceID)
 	require.JSONEq(t, `{"channel_id": 12, "key": "<set>"}`, rows[0].Detail)
+
+	// The routes of a group's tokens end with the group.
+	calls := []struct {
+		method, target, body, action string
+	}{
+		{http.MethodPost, "/api/token/team-a", `{"name": "team-a-token"}`, "create"},
+		{http.MethodGet, "/api/token/team-a", "", "list"},
+	}
+
+	for i, call := range calls {
+		require.Equal(t, http.StatusOK,
+			auditCallAsAdmin(engine, call.method, call.target, call.body).Code)
+
+		// The records come latest first.
+		rows = auditRows(t)
+		require.Len(t, rows, i+2)
+
+		require.Equal(t, "token", rows[0].ResourceType)
+		require.Equal(t, call.action, rows[0].Action)
+		require.Equal(t, "team-a", rows[0].GroupID)
+	}
 }
 
 func TestAuditAdminAPIRecordsATestWithAnUnsavedKey(t *testing.T) {
