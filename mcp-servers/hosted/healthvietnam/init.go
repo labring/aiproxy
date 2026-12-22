@@ -22,7 +22,9 @@ func init() {
 			model.PublicMCPTypeProxyStreamable,
 			mcpservers.WithNameCN("Health Vietnam 越南健康百科与临床工具"),
 			mcpservers.WithProxyConfigTemplates(configTemplates),
-			mcpservers.WithTags([]string{"health", "medical", "calculators", "multilingual", "vietnam"}),
+			mcpservers.WithTags(
+				[]string{"health", "medical", "calculators", "multilingual", "vietnam"},
+			),
 			mcpservers.WithGitHubURL(
 				"https://github.com/healthvietnam/healthvietnam.com",
 			),
