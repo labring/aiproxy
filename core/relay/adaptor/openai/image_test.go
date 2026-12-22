@@ -556,7 +556,11 @@ func TestConvertImagesEditsRequestPreservesMultipleFiles(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"gpt-image-1"}, convertedReq.MultipartForm.Value["model"])
-	assert.Equal(t, []string{"Combine both reference images"}, convertedReq.MultipartForm.Value["prompt"])
+	assert.Equal(
+		t,
+		[]string{"Combine both reference images"},
+		convertedReq.MultipartForm.Value["prompt"],
+	)
 
 	files := convertedReq.MultipartForm.File["image[]"]
 	require.Len(t, files, 2)
@@ -565,6 +569,7 @@ func TestConvertImagesEditsRequestPreservesMultipleFiles(t *testing.T) {
 
 	f0, err := files[0].Open()
 	require.NoError(t, err)
+
 	defer f0.Close()
 
 	b0, err := io.ReadAll(f0)
@@ -573,6 +578,7 @@ func TestConvertImagesEditsRequestPreservesMultipleFiles(t *testing.T) {
 
 	f1, err := files[1].Open()
 	require.NoError(t, err)
+
 	defer f1.Close()
 
 	b1, err := io.ReadAll(f1)
