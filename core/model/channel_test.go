@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic"
+	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/relay/mode"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -84,6 +85,43 @@ func TestChannelMetadataPersistence(t *testing.T) {
 	require.Len(t, infos, 1)
 	require.Equal(t, "test-channel", infos[0].Name)
 	require.Equal(t, ChannelStatusDisabled, infos[0].Status)
+}
+
+func TestSearchChannelsEscapesLikeWildcards(t *testing.T) {
+	db, err := OpenSQLite(filepath.Join(t.TempDir(), "channels-wildcard.db"))
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+
+	previousDB, previousSQLite := DB, common.UsingSQLite
+	DB, common.UsingSQLite = db, true
+	t.Cleanup(func() {
+		DB, common.UsingSQLite = previousDB, previousSQLite
+
+		require.NoError(t, sqlDB.Close())
+	})
+
+	require.NoError(t, db.AutoMigrate(&Channel{}))
+
+	for _, name := range []string{"dev_1", "dev-1", "devX1", "100%", "plain", "bang!", "bangX"} {
+		require.NoError(t, DB.Create(&Channel{Name: name, Type: ChannelTypeOpenAI}).Error)
+	}
+
+	for _, test := range []struct {
+		keyword string
+		want    string
+	}{
+		{"dev_1", "dev_1"},
+		{"%", "100%"},
+		{"_", "dev_1"},
+		{"bang!", "bang!"},
+	} {
+		channels, total, err := SearchChannels(test.keyword, 1, 20, ChannelFilter{}, "")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, total, "keyword %q", test.keyword)
+		require.Len(t, channels, 1)
+		require.Equal(t, test.want, channels[0].Name)
+	}
 }
 
 func TestChannelBackupOnlyYAMLAndJSON(t *testing.T) {

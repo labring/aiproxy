@@ -356,7 +356,7 @@ func SearchModelConfigs(
 	model string,
 	owner ModelOwner,
 ) (configs []ModelConfig, total int64, err error) {
-	tx := DB.Model(&ModelConfig{}).Where("model LIKE ?", "%"+keyword+"%")
+	tx := DB.Model(&ModelConfig{}).Where("model LIKE ? ESCAPE '!'", likePattern(keyword))
 	if model != "" {
 		tx = tx.Where("model = ?", model)
 	}
@@ -373,22 +373,22 @@ func SearchModelConfigs(
 
 		if model == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "model ILIKE ?")
+				conditions = append(conditions, "model ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "model LIKE ?")
+				conditions = append(conditions, "model LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if owner != "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "owner ILIKE ?")
+				conditions = append(conditions, "owner ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "owner LIKE ?")
+				conditions = append(conditions, "owner LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+string(owner)+"%")
+			values = append(values, likePattern(string(owner)))
 		}
 
 		if len(conditions) > 0 {

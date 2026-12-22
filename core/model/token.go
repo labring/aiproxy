@@ -325,50 +325,50 @@ func SearchTokens(
 
 		if group == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "group_id ILIKE ?")
+				conditions = append(conditions, "group_id ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "group_id LIKE ?")
+				conditions = append(conditions, "group_id LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if name == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "name ILIKE ?")
+				conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "name LIKE ?")
+				conditions = append(conditions, "name LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if key == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "key ILIKE ?")
+				conditions = append(conditions, "key ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "key LIKE ?")
+				conditions = append(conditions, "key LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		// the only searchable fragment of a hashed key is its preview
 		if !common.UsingSQLite {
-			conditions = append(conditions, "key_preview ILIKE ?")
+			conditions = append(conditions, "key_preview ILIKE ? ESCAPE '!'")
 		} else {
-			conditions = append(conditions, "key_preview LIKE ?")
+			conditions = append(conditions, "key_preview LIKE ? ESCAPE '!'")
 		}
 
-		values = append(values, "%"+keyword+"%")
+		values = append(values, likePattern(keyword))
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "models ILIKE ?")
+			conditions = append(conditions, "models ILIKE ? ESCAPE '!'")
 		} else {
-			conditions = append(conditions, "models LIKE ?")
+			conditions = append(conditions, "models LIKE ? ESCAPE '!'")
 		}
 
-		values = append(values, "%"+keyword+"%")
+		values = append(values, likePattern(keyword))
 
 		if len(conditions) > 0 {
 			tx = tx.Where(fmt.Sprintf("(%s)", strings.Join(conditions, " OR ")), values...)
@@ -423,40 +423,40 @@ func SearchGroupTokens(
 
 		if name == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "name ILIKE ?")
+				conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "name LIKE ?")
+				conditions = append(conditions, "name LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if key == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "key ILIKE ?")
+				conditions = append(conditions, "key ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "key LIKE ?")
+				conditions = append(conditions, "key LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		// the only searchable fragment of a hashed key is its preview
 		if !common.UsingSQLite {
-			conditions = append(conditions, "key_preview ILIKE ?")
+			conditions = append(conditions, "key_preview ILIKE ? ESCAPE '!'")
 		} else {
-			conditions = append(conditions, "key_preview LIKE ?")
+			conditions = append(conditions, "key_preview LIKE ? ESCAPE '!'")
 		}
 
-		values = append(values, "%"+keyword+"%")
+		values = append(values, likePattern(keyword))
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "models ILIKE ?")
+			conditions = append(conditions, "models ILIKE ? ESCAPE '!'")
 		} else {
-			conditions = append(conditions, "models LIKE ?")
+			conditions = append(conditions, "models LIKE ? ESCAPE '!'")
 		}
 
-		values = append(values, "%"+keyword+"%")
+		values = append(values, likePattern(keyword))
 
 		if len(conditions) > 0 {
 			tx = tx.Where(fmt.Sprintf("(%s)", strings.Join(conditions, " OR ")), values...)

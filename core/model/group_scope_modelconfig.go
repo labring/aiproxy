@@ -130,9 +130,9 @@ func SearchGroupScopeModelConfigs(
 
 	if keyword != "" {
 		if !common.UsingSQLite {
-			tx = tx.Where("model ILIKE ?", "%"+keyword+"%")
+			tx = tx.Where("model ILIKE ? ESCAPE '!'", likePattern(keyword))
 		} else {
-			tx = tx.Where("model LIKE ?", "%"+keyword+"%")
+			tx = tx.Where("model LIKE ? ESCAPE '!'", likePattern(keyword))
 		}
 	}
 

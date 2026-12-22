@@ -371,57 +371,57 @@ func SearchChannels(
 
 		if filter.Name == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "name ILIKE ?")
+				conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "name LIKE ?")
+				conditions = append(conditions, "name LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "remark ILIKE ?")
+			conditions = append(conditions, "remark ILIKE ? ESCAPE '!'")
 		} else {
-			conditions = append(conditions, "remark LIKE ?")
+			conditions = append(conditions, "remark LIKE ? ESCAPE '!'")
 		}
 
-		values = append(values, "%"+keyword+"%")
+		values = append(values, likePattern(keyword))
 
 		if filter.Key == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "key ILIKE ?")
+				conditions = append(conditions, "key ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "key LIKE ?")
+				conditions = append(conditions, "key LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if filter.BaseURL == "" {
 			if !common.UsingSQLite {
-				conditions = append(conditions, "base_url ILIKE ?")
+				conditions = append(conditions, "base_url ILIKE ? ESCAPE '!'")
 			} else {
-				conditions = append(conditions, "base_url LIKE ?")
+				conditions = append(conditions, "base_url LIKE ? ESCAPE '!'")
 			}
 
-			values = append(values, "%"+keyword+"%")
+			values = append(values, likePattern(keyword))
 		}
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "models ILIKE ?")
+			conditions = append(conditions, "models ILIKE ? ESCAPE '!'")
 		} else {
-			conditions = append(conditions, "models LIKE ?")
+			conditions = append(conditions, "models LIKE ? ESCAPE '!'")
 		}
 
-		values = append(values, "%"+keyword+"%")
+		values = append(values, likePattern(keyword))
 
 		if !common.UsingSQLite {
-			conditions = append(conditions, "sets ILIKE ?")
+			conditions = append(conditions, "sets ILIKE ? ESCAPE '!'")
 		} else {
-			conditions = append(conditions, "sets LIKE ?")
+			conditions = append(conditions, "sets LIKE ? ESCAPE '!'")
 		}
 
-		values = append(values, "%"+keyword+"%")
+		values = append(values, likePattern(keyword))
 
 		if len(conditions) > 0 {
 			tx = tx.Where(fmt.Sprintf("(%s)", strings.Join(conditions, " OR ")), values...)
