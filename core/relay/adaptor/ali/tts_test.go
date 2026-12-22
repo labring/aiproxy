@@ -963,3 +963,176 @@ func TestTTSWebSocketCancellationAndHandshakeErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestTTSDoResponseMidStreamError(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		streamFormat string
+		sendAudio    bool
+		failMode     string
+		wantErr      bool
+		wantBody     string
+		wantContains []string
+		wantMissing  []string
+		wantCT       string
+	}{
+		{
+			name:         "sse read error after audio",
+			streamFormat: "sse",
+			sendAudio:    true,
+			failMode:     "close",
+			wantErr:      false,
+			wantContains: []string{`"type":"speech.audio.delta"`, "ali_wss_read_msg_failed"},
+			wantMissing:  []string{`"type":"speech.audio.done"`},
+		},
+		{
+			name:         "sse unmarshal error after audio",
+			streamFormat: "sse",
+			sendAudio:    true,
+			failMode:     "bad_json",
+			wantErr:      false,
+			wantContains: []string{`"type":"speech.audio.delta"`, "ali_wss_read_msg_failed"},
+			wantMissing:  []string{`"type":"speech.audio.done"`},
+		},
+		{
+			name:      "binary read error after audio",
+			sendAudio: true,
+			failMode:  "close",
+			wantErr:   false,
+			wantBody:  "audio",
+			wantCT:    "audio/wav",
+		},
+		{
+			name:      "binary unmarshal error after audio",
+			sendAudio: true,
+			failMode:  "bad_json",
+			wantErr:   false,
+			wantBody:  "audio",
+			wantCT:    "audio/wav",
+		},
+		{
+			name:      "binary task-failed after audio",
+			sendAudio: true,
+			failMode:  "task_failed",
+			wantErr:   false,
+			wantBody:  "audio",
+			wantCT:    "audio/wav",
+		},
+		{
+			name:      "pre-audio read error returns adaptor error",
+			sendAudio: false,
+			failMode:  "close",
+			wantErr:   true,
+		},
+		{
+			name:      "pre-audio unmarshal error returns adaptor error",
+			sendAudio: false,
+			failMode:  "bad_json",
+			wantErr:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			upstream := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+					require.NoError(t, err)
+
+					defer conn.Close()
+
+					var runMsg ali.TTSMessage
+					require.NoError(t, conn.ReadJSON(&runMsg))
+
+					if tc.sendAudio {
+						require.NoError(
+							t,
+							conn.WriteMessage(websocket.BinaryMessage, []byte("audio")),
+						)
+					}
+
+					switch tc.failMode {
+					case "close":
+						return
+					case "bad_json":
+						require.NoError(
+							t,
+							conn.WriteMessage(websocket.TextMessage, []byte("{invalid")),
+						)
+					case "task_failed":
+						require.NoError(
+							t,
+							conn.WriteMessage(
+								websocket.TextMessage,
+								[]byte(
+									`{"header":{"event":"task-failed","error_code":"InternalError","error_message":"synthesis failed"}}`,
+								),
+							),
+						)
+					}
+
+					for {
+						if _, _, err := conn.ReadMessage(); err != nil {
+							return
+						}
+					}
+				}),
+			)
+			defer upstream.Close()
+
+			mt := meta.NewMeta(
+				&model.Channel{BaseURL: upstream.URL, Key: "channel-key"},
+				mode.AudioSpeech,
+				"qwen-audio-3.1-tts-plus",
+				model.ModelConfig{},
+			)
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+
+			reqBody := `{"model":"qwen-audio-3.1-tts-plus","voice":"longanlingxin_v3.1","input":"hello"}`
+			if tc.streamFormat != "" {
+				reqBody = `{"model":"qwen-audio-3.1-tts-plus","voice":"longanlingxin_v3.1","input":"hello","stream_format":"` + tc.streamFormat + `"}`
+			}
+
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/audio/speech",
+				strings.NewReader(reqBody),
+			)
+			c.Request.Header.Set("Content-Type", "application/json")
+
+			_, _, relayErr := controller.DoHelper(&ali.Adaptor{}, c, mt, nil)
+			if tc.wantErr {
+				require.NotNil(t, relayErr)
+				assert.Equal(t, http.StatusInternalServerError, relayErr.StatusCode())
+				assert.Empty(t, recorder.Body.String())
+
+				return
+			}
+
+			require.Nil(t, relayErr)
+
+			body := recorder.Body.String()
+			if tc.wantBody != "" {
+				assert.Equal(t, tc.wantBody, body)
+			}
+
+			if tc.wantCT != "" {
+				assert.Equal(t, tc.wantCT, recorder.Header().Get("Content-Type"))
+			}
+
+			for _, s := range tc.wantContains {
+				assert.Contains(t, body, s)
+			}
+
+			for _, s := range tc.wantMissing {
+				assert.NotContains(t, body, s)
+			}
+		})
+	}
+}
