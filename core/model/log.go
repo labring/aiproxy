@@ -294,6 +294,61 @@ func CleanLog(batchSize int, optimize bool) (err error) {
 	return nil
 }
 
+func resolveRetryLogStorageHours() int64 {
+	if hours := config.GetRetryLogStorageHours(); hours != 0 {
+		return hours
+	}
+
+	return config.GetLogStorageHours()
+}
+
+func resolveGroupChannelRetryLogStorageHours() int64 {
+	groupLogHours := config.GetEffectiveGroupChannelLogStorageHours()
+	if groupLogHours < 0 {
+		return groupLogHours
+	}
+
+	retryHours := config.GetRetryLogStorageHours()
+	if retryHours == 0 {
+		return groupLogHours
+	}
+
+	if groupLogHours > 0 && retryHours > 0 {
+		return min(retryHours, groupLogHours)
+	}
+
+	return retryHours
+}
+
+func resolveLogDetailStorageHours() int64 {
+	if hours := config.GetLogDetailStorageHours(); hours != 0 {
+		return hours
+	}
+
+	return config.GetLogStorageHours()
+}
+
+func resolveGroupChannelLogDetailStorageHours() int64 {
+	if hours := config.GetGroupChannelLogDetailStorageHours(); hours != 0 {
+		return hours
+	}
+
+	groupLogHours := config.GetEffectiveGroupChannelLogStorageHours()
+	if groupLogHours < 0 {
+		return groupLogHours
+	}
+
+	if hours := config.GetLogDetailStorageHours(); hours != 0 {
+		if groupLogHours > 0 && hours > 0 {
+			return min(hours, groupLogHours)
+		}
+
+		return hours
+	}
+
+	return groupLogHours
+}
+
 func cleanLog(batchSize int) error {
 	if batchSize <= 0 {
 		batchSize = defaultCleanLogBatchSize
@@ -305,23 +360,27 @@ func cleanLog(batchSize int) error {
 		if err := cleanLogTable[Log](cutoff, batchSize); err != nil {
 			return err
 		}
+	}
 
+	groupChannelLogStorageHours := config.GetEffectiveGroupChannelLogStorageHours()
+	if groupChannelLogStorageHours != 0 {
+		cutoff := time.Now().Add(-time.Duration(groupChannelLogStorageHours) * time.Hour)
 		if err := cleanLogTable[GroupChannelLog](cutoff, batchSize); err != nil {
 			return err
 		}
 	}
 
-	retryLogStorageHours := config.GetRetryLogStorageHours()
-	if retryLogStorageHours == 0 {
-		retryLogStorageHours = logStorageHours
-	}
-
+	retryLogStorageHours := resolveRetryLogStorageHours()
 	if retryLogStorageHours != 0 {
 		cutoff := time.Now().Add(-time.Duration(retryLogStorageHours) * time.Hour)
 		if err := cleanLogTable[RetryLog](cutoff, batchSize); err != nil {
 			return err
 		}
+	}
 
+	groupChannelRetryLogStorageHours := resolveGroupChannelRetryLogStorageHours()
+	if groupChannelRetryLogStorageHours != 0 {
+		cutoff := time.Now().Add(-time.Duration(groupChannelRetryLogStorageHours) * time.Hour)
 		if err := cleanLogTable[GroupChannelRetryLog](cutoff, batchSize); err != nil {
 			return err
 		}
@@ -375,25 +434,27 @@ func optimizeLog() error {
 }
 
 func cleanLogDetail(batchSize int) error {
-	detailStorageHours := config.GetLogDetailStorageHours()
-	if detailStorageHours == 0 {
-		detailStorageHours = config.GetLogStorageHours()
-	}
-
-	if detailStorageHours == 0 {
-		return nil
-	}
-
 	if batchSize <= 0 {
 		batchSize = defaultCleanLogBatchSize
 	}
 
-	cutoff := time.Now().Add(-time.Duration(detailStorageHours) * time.Hour)
-	if err := cleanLogDetailTable[RequestDetail](cutoff, batchSize); err != nil {
-		return err
+	detailStorageHours := resolveLogDetailStorageHours()
+	if detailStorageHours != 0 {
+		cutoff := time.Now().Add(-time.Duration(detailStorageHours) * time.Hour)
+		if err := cleanLogDetailTable[RequestDetail](cutoff, batchSize); err != nil {
+			return err
+		}
 	}
 
-	return cleanLogDetailTable[GroupChannelRequestDetail](cutoff, batchSize)
+	groupChannelDetailStorageHours := resolveGroupChannelLogDetailStorageHours()
+	if groupChannelDetailStorageHours != 0 {
+		cutoff := time.Now().Add(-time.Duration(groupChannelDetailStorageHours) * time.Hour)
+		if err := cleanLogDetailTable[GroupChannelRequestDetail](cutoff, batchSize); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func cleanLogDetailTable[T any](cutoff time.Time, batchSize int) error {

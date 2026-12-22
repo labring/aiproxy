@@ -4,4 +4,5 @@ package model
 var (
 	ToLimitOffset              = toLimitOffset
 	AggregateDataToSpanForTest = aggregateDataToSpan
+	PreMigrationCleanupForTest = preMigrationCleanup
 )

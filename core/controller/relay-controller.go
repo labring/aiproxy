@@ -685,8 +685,14 @@ func recordResult(
 		firstByteAt = result.BodyDetail.FirstByteAt
 	}
 
+	detailEnabled := config.GetLogDetailStorageHours() >= 0 && config.GetLogStorageHours() >= 0
+	if meta.Channel.Scope == model.ChannelScopeGroup {
+		detailEnabled = config.GetEffectiveGroupChannelLogDetailStorageHours() >= 0 &&
+			config.GetEffectiveGroupChannelLogStorageHours() >= 0
+	}
+
 	forceSaveDetail := config.GetSaveAllLogDetail() || meta.ModelConfig.ForceSaveDetail
-	if forceSaveDetail || code != http.StatusOK {
+	if detailEnabled && (forceSaveDetail || code != http.StatusOK) {
 		detail = buildRequestDetailForLog(
 			result.BodyDetail,
 			meta.ModelConfig,

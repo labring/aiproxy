@@ -67,6 +67,14 @@ func initOptionMap() error {
 	optionMap["LogStorageHours"] = strconv.FormatInt(config.GetLogStorageHours(), 10)
 	optionMap["RetryLogStorageHours"] = strconv.FormatInt(config.GetRetryLogStorageHours(), 10)
 	optionMap["LogDetailStorageHours"] = strconv.FormatInt(config.GetLogDetailStorageHours(), 10)
+	optionMap["GroupChannelLogStorageHours"] = strconv.FormatInt(
+		config.GetGroupChannelLogStorageHours(),
+		10,
+	)
+	optionMap["GroupChannelLogDetailStorageHours"] = strconv.FormatInt(
+		config.GetGroupChannelLogDetailStorageHours(),
+		10,
+	)
 	optionMap["CleanLogBatchSize"] = strconv.FormatInt(config.GetCleanLogBatchSize(), 10)
 	optionMap["IPGroupsThreshold"] = strconv.FormatInt(config.GetIPGroupsThreshold(), 10)
 	optionMap["IPGroupsBanThreshold"] = strconv.FormatInt(config.GetIPGroupsBanThreshold(), 10)
@@ -304,6 +312,20 @@ func updateOption(key, value string, isInit bool) (err error) {
 		}
 
 		config.SetLogDetailStorageHours(logDetailStorageHours)
+	case "GroupChannelLogStorageHours":
+		groupChannelLogStorageHours, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return err
+		}
+
+		config.SetGroupChannelLogStorageHours(groupChannelLogStorageHours)
+	case "GroupChannelLogDetailStorageHours":
+		groupChannelLogDetailStorageHours, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return err
+		}
+
+		config.SetGroupChannelLogDetailStorageHours(groupChannelLogDetailStorageHours)
 	case "IPGroupsThreshold":
 		ipGroupsThreshold, err := strconv.ParseInt(value, 10, 64)
 		if err != nil {

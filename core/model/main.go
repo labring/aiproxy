@@ -622,7 +622,7 @@ func preMigrationCleanupLogs(batchSize int) error {
 }
 
 func preMigrationCleanupGroupChannelLogs(batchSize int) error {
-	logStorageHours := config.GetLogStorageHours()
+	logStorageHours := config.GetEffectiveGroupChannelLogStorageHours()
 	if logStorageHours == 0 {
 		return nil
 	}
@@ -677,35 +677,32 @@ func preMigrationCleanupLogTable[T any](cutoffTime time.Time, batchSize int, nam
 
 // preMigrationCleanupRetryLogs cleans up expired logs using ID-based batch deletion
 func preMigrationCleanupRetryLogs(batchSize int) error {
-	logStorageHours := config.GetRetryLogStorageHours()
-	if logStorageHours == 0 {
-		logStorageHours = config.GetLogStorageHours()
-	}
-
-	if logStorageHours == 0 {
-		return nil
-	}
-
 	if batchSize <= 0 {
 		batchSize = defaultCleanLogBatchSize
 	}
 
-	cutoffTime := time.Now().Add(-time.Duration(logStorageHours) * time.Hour)
-
-	if err := preMigrationCleanupLogTable[RetryLog](
-		cutoffTime,
-		batchSize,
-		"retry log",
-	); err != nil {
-		return err
+	logStorageHours := resolveRetryLogStorageHours()
+	if logStorageHours != 0 {
+		cutoffTime := time.Now().Add(-time.Duration(logStorageHours) * time.Hour)
+		if err := preMigrationCleanupLogTable[RetryLog](
+			cutoffTime,
+			batchSize,
+			"retry log",
+		); err != nil {
+			return err
+		}
 	}
 
-	if err := preMigrationCleanupLogTable[GroupChannelRetryLog](
-		cutoffTime,
-		batchSize,
-		"group channel retry log",
-	); err != nil {
-		return err
+	groupLogStorageHours := resolveGroupChannelRetryLogStorageHours()
+	if groupLogStorageHours != 0 {
+		cutoffTime := time.Now().Add(-time.Duration(groupLogStorageHours) * time.Hour)
+		if err := preMigrationCleanupLogTable[GroupChannelRetryLog](
+			cutoffTime,
+			batchSize,
+			"group channel retry log",
+		); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -713,34 +710,35 @@ func preMigrationCleanupRetryLogs(batchSize int) error {
 
 // preMigrationCleanupRequestDetails cleans up expired request details using ID-based batch deletion
 func preMigrationCleanupRequestDetails(batchSize int) error {
-	detailStorageHours := config.GetLogDetailStorageHours()
-	if detailStorageHours == 0 {
-		detailStorageHours = config.GetLogStorageHours()
-	}
-
-	if detailStorageHours == 0 {
-		return nil
-	}
-
 	if batchSize <= 0 {
 		batchSize = defaultCleanLogBatchSize
 	}
 
-	cutoffTime := time.Now().Add(-time.Duration(detailStorageHours) * time.Hour)
-
-	if err := preMigrationCleanupRequestDetailTable[RequestDetail](
-		cutoffTime,
-		batchSize,
-		"request detail",
-	); err != nil {
-		return err
+	detailStorageHours := resolveLogDetailStorageHours()
+	if detailStorageHours != 0 {
+		cutoffTime := time.Now().Add(-time.Duration(detailStorageHours) * time.Hour)
+		if err := preMigrationCleanupRequestDetailTable[RequestDetail](
+			cutoffTime,
+			batchSize,
+			"request detail",
+		); err != nil {
+			return err
+		}
 	}
 
-	return preMigrationCleanupRequestDetailTable[GroupChannelRequestDetail](
-		cutoffTime,
-		batchSize,
-		"group channel request detail",
-	)
+	groupDetailStorageHours := resolveGroupChannelLogDetailStorageHours()
+	if groupDetailStorageHours != 0 {
+		cutoffTime := time.Now().Add(-time.Duration(groupDetailStorageHours) * time.Hour)
+		if err := preMigrationCleanupRequestDetailTable[GroupChannelRequestDetail](
+			cutoffTime,
+			batchSize,
+			"group channel request detail",
+		); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func preMigrationCleanupRequestDetailTable[T any](

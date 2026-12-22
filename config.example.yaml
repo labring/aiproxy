@@ -227,6 +227,8 @@ options:
   LogStorageHours: "168"  # 7 days
   RetryLogStorageHours: "72"  # 3 days
   LogDetailStorageHours: "24"  # 1 day
+  GroupChannelLogStorageHours: "0"  # 0 = inherit LogStorageHours, -1 = disable
+  GroupChannelLogDetailStorageHours: "0"  # 0 = inherit LogDetailStorageHours, -1 = disable
 
   # Clean log batch size
   CleanLogBatchSize: "1000"
