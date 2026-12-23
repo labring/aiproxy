@@ -419,6 +419,113 @@ func sendClaudeMessageStart(
 	)
 }
 
+// claudeStreamBlock is one content block and the deltas not sent yet
+type claudeStreamBlock struct {
+	content *relaymodel.ClaudeContent
+	args    strings.Builder
+	pending []*relaymodel.ClaudeDelta
+}
+
+// claudeStreamBlocks keeps one Claude content block open at a time. The head of
+// the queue is sent as it arrives, the blocks behind it wait for their turn.
+type claudeStreamBlocks struct {
+	c     *gin.Context
+	index int
+	queue []*claudeStreamBlock
+}
+
+func (b *claudeStreamBlocks) add(content *relaymodel.ClaudeContent) *claudeStreamBlock {
+	block := &claudeStreamBlock{content: content}
+
+	b.queue = append(b.queue, block)
+	if len(b.queue) == 1 {
+		b.start()
+	}
+
+	b.advance()
+
+	return block
+}
+
+// last returns the newest block if it has the given type
+func (b *claudeStreamBlocks) last(contentType string) *claudeStreamBlock {
+	if len(b.queue) == 0 || b.queue[len(b.queue)-1].content.Type != contentType {
+		return nil
+	}
+
+	return b.queue[len(b.queue)-1]
+}
+
+func (b *claudeStreamBlocks) write(block *claudeStreamBlock, delta *relaymodel.ClaudeDelta) {
+	block.args.WriteString(delta.PartialJSON)
+
+	if block != b.queue[0] {
+		block.pending = append(block.pending, delta)
+		return
+	}
+
+	b.send(delta)
+	b.advance()
+}
+
+// advance stops the head once another block waits and nothing more is expected
+// for it: a tool call is complete when its arguments are valid JSON.
+func (b *claudeStreamBlocks) advance() {
+	for len(b.queue) > 1 {
+		head := b.queue[0]
+		if head.content.Type == relaymodel.ClaudeContentTypeToolUse &&
+			!sonic.ValidString(head.args.String()) {
+			return
+		}
+
+		b.next()
+	}
+}
+
+// drain sends every waiting block and stops the last one
+func (b *claudeStreamBlocks) drain() {
+	for len(b.queue) > 0 {
+		b.next()
+	}
+}
+
+func (b *claudeStreamBlocks) next() {
+	_ = render.ClaudeObjectData(b.c, relaymodel.ClaudeStreamResponse{
+		Type:  relaymodel.ClaudeStreamTypeContentBlockStop,
+		Index: b.index,
+	})
+
+	b.queue = b.queue[1:]
+	if len(b.queue) > 0 {
+		b.start()
+	}
+}
+
+func (b *claudeStreamBlocks) start() {
+	head := b.queue[0]
+	b.index++
+
+	_ = render.ClaudeObjectData(b.c, relaymodel.ClaudeStreamResponse{
+		Type:         relaymodel.ClaudeStreamTypeContentBlockStart,
+		Index:        b.index,
+		ContentBlock: head.content,
+	})
+
+	for _, delta := range head.pending {
+		b.send(delta)
+	}
+
+	head.pending = nil
+}
+
+func (b *claudeStreamBlocks) send(delta *relaymodel.ClaudeDelta) {
+	_ = render.ClaudeObjectData(b.c, relaymodel.ClaudeStreamResponse{
+		Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
+		Index: b.index,
+		Delta: delta,
+	})
+}
+
 // ClaudeStreamHandler handles OpenAI streaming responses and converts them to Claude format
 func ClaudeStreamHandler(
 	meta *meta.Meta,
@@ -437,28 +544,17 @@ func ClaudeStreamHandler(
 
 	// Initialize Claude response tracking
 	var (
-		messageID           = "msg_" + common.ShortUUID()
-		contentText         strings.Builder
-		thinkingText        strings.Builder
-		usage               relaymodel.ChatUsage
-		stopReason          string
-		currentContentIndex = -1
-		currentContentType  = ""
-		sentMessageStart    = false
-		finished            = false
-		toolCallsBuffer     = make(map[int]*relaymodel.ClaudeContent)
-		streamErr           adaptor.Error
+		messageID        = "msg_" + common.ShortUUID()
+		contentText      strings.Builder
+		thinkingText     strings.Builder
+		usage            relaymodel.ChatUsage
+		stopReason       string
+		blocks           = &claudeStreamBlocks{c: c, index: -1}
+		sentMessageStart = false
+		finished         = false
+		toolCallsBuffer  = make(map[int]*claudeStreamBlock)
+		streamErr        adaptor.Error
 	)
-
-	// Helper function to close current content block
-	closeCurrentBlock := func() {
-		if currentContentIndex >= 0 {
-			_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
-				Type:  relaymodel.ClaudeStreamTypeContentBlockStop,
-				Index: currentContentIndex,
-			})
-		}
-	}
 
 	for scanner.Scan() {
 		data := scanner.Bytes()
@@ -513,31 +609,19 @@ func ClaudeStreamHandler(
 			// Handle reasoning/thinking content
 			if choice.Delta.ReasoningContent != "" {
 				// If we're not in a thinking block, start one
-				if currentContentType != relaymodel.ClaudeContentTypeThinking {
-					closeCurrentBlock()
-
-					currentContentIndex++
-					currentContentType = relaymodel.ClaudeContentTypeThinking
-
-					_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
-						Type:  relaymodel.ClaudeStreamTypeContentBlockStart,
-						Index: currentContentIndex,
-						ContentBlock: &relaymodel.ClaudeContent{
-							Type:     relaymodel.ClaudeContentTypeThinking,
-							Thinking: "",
-						},
+				block := blocks.last(relaymodel.ClaudeContentTypeThinking)
+				if block == nil {
+					block = blocks.add(&relaymodel.ClaudeContent{
+						Type:     relaymodel.ClaudeContentTypeThinking,
+						Thinking: "",
 					})
 				}
 
 				thinkingText.WriteString(choice.Delta.ReasoningContent)
 
-				_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
-					Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
-					Index: currentContentIndex,
-					Delta: &relaymodel.ClaudeDelta{
-						Type:     relaymodel.ClaudeDeltaTypeThinkingDelta,
-						Thinking: choice.Delta.ReasoningContent,
-					},
+				blocks.write(block, &relaymodel.ClaudeDelta{
+					Type:     relaymodel.ClaudeDeltaTypeThinkingDelta,
+					Thinking: choice.Delta.ReasoningContent,
 				})
 			}
 
@@ -553,31 +637,19 @@ func ClaudeStreamHandler(
 
 			if textDelta != "" {
 				// If we're not in a text block, start one
-				if currentContentType != relaymodel.ClaudeContentTypeText {
-					closeCurrentBlock()
-
-					currentContentIndex++
-					currentContentType = relaymodel.ClaudeContentTypeText
-
-					_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
-						Type:  relaymodel.ClaudeStreamTypeContentBlockStart,
-						Index: currentContentIndex,
-						ContentBlock: &relaymodel.ClaudeContent{
-							Type: relaymodel.ClaudeContentTypeText,
-							Text: "",
-						},
+				block := blocks.last(relaymodel.ClaudeContentTypeText)
+				if block == nil {
+					block = blocks.add(&relaymodel.ClaudeContent{
+						Type: relaymodel.ClaudeContentTypeText,
+						Text: "",
 					})
 				}
 
 				contentText.WriteString(textDelta)
 
-				_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
-					Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
-					Index: currentContentIndex,
-					Delta: &relaymodel.ClaudeDelta{
-						Type: relaymodel.ClaudeDeltaTypeTextDelta,
-						Text: textDelta,
-					},
+				blocks.write(block, &relaymodel.ClaudeDelta{
+					Type: relaymodel.ClaudeDeltaTypeTextDelta,
+					Text: textDelta,
 				})
 			}
 
@@ -588,37 +660,21 @@ func ClaudeStreamHandler(
 
 					// Initialize tool call if new
 					current, exists := toolCallsBuffer[idx]
-					if !exists || startsNewToolCall(current.ID, toolCall) {
-						// Close current block if needed
-						closeCurrentBlock()
-
-						currentContentIndex++
-						currentContentType = relaymodel.ClaudeContentTypeToolUse
-
-						toolCallsBuffer[idx] = &relaymodel.ClaudeContent{
+					if !exists || startsNewToolCall(current.content.ID, toolCall) {
+						current = blocks.add(&relaymodel.ClaudeContent{
 							Type:  relaymodel.ClaudeContentTypeToolUse,
 							ID:    toolCall.ID,
 							Name:  toolCall.Function.Name,
 							Input: make(map[string]any),
-						}
-
-						// Send content_block_start for tool use
-						_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
-							Type:         relaymodel.ClaudeStreamTypeContentBlockStart,
-							Index:        currentContentIndex,
-							ContentBlock: toolCallsBuffer[idx],
 						})
+						toolCallsBuffer[idx] = current
 					}
 
 					// Send tool arguments delta
 					if toolCall.Function.Arguments != "" {
-						_ = render.ClaudeObjectData(c, relaymodel.ClaudeStreamResponse{
-							Type:  relaymodel.ClaudeStreamTypeContentBlockDelta,
-							Index: currentContentIndex,
-							Delta: &relaymodel.ClaudeDelta{
-								Type:        relaymodel.ClaudeDeltaTypeInputJSONDelta,
-								PartialJSON: toolCall.Function.Arguments,
-							},
+						blocks.write(current, &relaymodel.ClaudeDelta{
+							Type:        relaymodel.ClaudeDeltaTypeInputJSONDelta,
+							PartialJSON: toolCall.Function.Arguments,
 						})
 					}
 				}
@@ -661,8 +717,8 @@ func ClaudeStreamHandler(
 		}, relaymodel.EmptyStreamError(meta.Mode)
 	}
 
-	// Close the last open content block
-	closeCurrentBlock()
+	// Send the blocks still waiting and close the last one
+	blocks.drain()
 
 	usage = streamUsage(usage, contentText.String(), thinkingText.String(), meta)
 
