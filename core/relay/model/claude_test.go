@@ -243,3 +243,29 @@ func TestClaudeCacheControl(t *testing.T) {
 		})
 	})
 }
+
+func TestClaudeContentUnmarshalJSONPreservesLargeIntegers(t *testing.T) {
+	t.Parallel()
+
+	payload := `{"type":"tool_use","id":"toolu_1","name":"lookup","input":{"id":1234567890123456789,"nested":{"ids":[9007199254740993]}}}`
+
+	decoders := map[string]func([]byte, any) error{
+		"encoding/json": json.Unmarshal,
+		"sonic":         sonic.Unmarshal,
+	}
+
+	for name, decode := range decoders {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var content model.ClaudeContent
+
+			require.NoError(t, decode([]byte(payload), &content))
+
+			args, err := sonic.MarshalString(content.Input)
+			require.NoError(t, err)
+			assert.Contains(t, args, `"id":1234567890123456789`)
+			assert.Contains(t, args, `9007199254740993`)
+		})
+	}
+}
