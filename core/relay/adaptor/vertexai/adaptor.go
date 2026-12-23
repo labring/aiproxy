@@ -190,12 +190,14 @@ func (a *Adaptor) getOperationRequestURL(
 		return adaptor.RequestURL{}, errors.New("operation name is empty")
 	}
 
+	baseURL := strings.TrimRight(meta.Channel.BaseURL, "/")
+
 	if strings.HasPrefix(operationName, "projects/") ||
 		strings.HasPrefix(operationName, "publishers/") {
-		if meta.Channel.BaseURL != "" {
+		if baseURL != "" {
 			return adaptor.RequestURL{
 				Method: http.MethodGet,
-				URL:    fmt.Sprintf("%s/v1/%s", meta.Channel.BaseURL, operationName),
+				URL:    fmt.Sprintf("%s/v1/%s", baseURL, operationName),
 			}, nil
 		}
 
@@ -212,13 +214,13 @@ func (a *Adaptor) getOperationRequestURL(
 
 	operationName = vertexModelScopedOperationName(operationName)
 
-	if meta.Channel.BaseURL != "" {
+	if baseURL != "" {
 		if config.ProjectID == "" || config.Region == "" {
 			return adaptor.RequestURL{
 				Method: http.MethodGet,
 				URL: fmt.Sprintf(
 					"%s/v1/publishers/%s/models/%s/%s",
-					meta.Channel.BaseURL,
+					baseURL,
 					publisher,
 					meta.ActualModel,
 					operationName,
@@ -230,7 +232,7 @@ func (a *Adaptor) getOperationRequestURL(
 			Method: http.MethodGet,
 			URL: fmt.Sprintf(
 				"%s/v1/projects/%s/locations/%s/publishers/%s/models/%s/%s",
-				meta.Channel.BaseURL,
+				baseURL,
 				config.ProjectID,
 				config.Region,
 				publisher,
@@ -292,13 +294,13 @@ func (a *Adaptor) getModelActionRequestURL(
 	publisher string,
 	suffix string,
 ) adaptor.RequestURL {
-	if meta.Channel.BaseURL != "" {
+	if baseURL := strings.TrimRight(meta.Channel.BaseURL, "/"); baseURL != "" {
 		if config.ProjectID == "" || config.Region == "" {
 			return adaptor.RequestURL{
 				Method: http.MethodPost,
 				URL: fmt.Sprintf(
 					"%s/v1/publishers/%s/models/%s:%s",
-					meta.Channel.BaseURL,
+					baseURL,
 					publisher,
 					meta.ActualModel,
 					suffix,
@@ -310,7 +312,7 @@ func (a *Adaptor) getModelActionRequestURL(
 			Method: http.MethodPost,
 			URL: fmt.Sprintf(
 				"%s/v1/projects/%s/locations/%s/publishers/%s/models/%s:%s",
-				meta.Channel.BaseURL,
+				baseURL,
 				config.ProjectID,
 				config.Region,
 				publisher,

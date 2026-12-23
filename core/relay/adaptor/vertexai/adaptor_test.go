@@ -591,3 +591,111 @@ func TestFetchAsyncUsageGeminiVideoTreatsPartialRAIFilterAsSuccess(t *testing.T)
 	require.Equal(t, coremodel.ZeroNullInt64(8), usage.OutputTokens)
 	require.Equal(t, coremodel.ZeroNullInt64(8), usage.TotalTokens)
 }
+
+func TestGetRequestURL_TrimsTrailingSlashFromBaseURL(t *testing.T) {
+	adaptor := &vertexai.Adaptor{}
+
+	t.Run("model action without project", func(t *testing.T) {
+		m := meta.NewMeta(nil, mode.ChatCompletions, "gemini-2.5-pro", coremodel.ModelConfig{})
+		m.ActualModel = "gemini-2.5-pro"
+		m.Channel.Key = "us-central1|apikey"
+		m.Channel.BaseURL = "https://proxy.example.com/"
+		m.Set("stream", false)
+
+		reqURL, err := adaptor.GetRequestURL(m, nil, nil)
+		require.NoError(t, err)
+		assert.Equal(
+			t,
+			"https://proxy.example.com/v1/publishers/google/models/gemini-2.5-pro:generateContent",
+			reqURL.URL,
+		)
+	})
+
+	t.Run("model action with project and region", func(t *testing.T) {
+		m := meta.NewMeta(nil, mode.ChatCompletions, "gemini-2.5-pro", coremodel.ModelConfig{})
+		m.ActualModel = "gemini-2.5-pro"
+		m.Channel.Key = "us-central1|project-1|apikey"
+		m.Channel.BaseURL = "https://proxy.example.com///"
+		m.Set("stream", false)
+
+		reqURL, err := adaptor.GetRequestURL(m, nil, nil)
+		require.NoError(t, err)
+		assert.Equal(
+			t,
+			"https://proxy.example.com/v1/projects/project-1/locations/us-central1/publishers/google/models/gemini-2.5-pro:generateContent",
+			reqURL.URL,
+		)
+	})
+
+	t.Run("full operation name", func(t *testing.T) {
+		store := &vertexVideoTestStore{
+			items: map[string]adaptorapi.StoreCache{
+				coremodel.VideoJobStoreID("video-123"): {
+					Metadata: "projects/project-1/locations/us-central1/publishers/google/models/veo-3.1-generate-preview/operations/video-123",
+				},
+			},
+		}
+		m := meta.NewMeta(
+			nil,
+			mode.GeminiVideoOperations,
+			"veo-3.1-generate-preview",
+			coremodel.ModelConfig{},
+			meta.WithGroup(coremodel.GroupCache{ID: "group-1"}),
+			meta.WithToken(coremodel.TokenCache{ID: 7}),
+			meta.WithOperationID("video-123"),
+		)
+		m.ActualModel = "veo-3.1-generate-preview"
+		m.Channel.Key = "us-central1|project-1|apikey"
+		m.Channel.BaseURL = "https://proxy.example.com/"
+
+		reqURL, err := adaptor.GetRequestURL(m, store, nil)
+		require.NoError(t, err)
+		assert.Equal(
+			t,
+			"https://proxy.example.com/v1/projects/project-1/locations/us-central1/publishers/google/models/veo-3.1-generate-preview/operations/video-123",
+			reqURL.URL,
+		)
+	})
+
+	t.Run("model-scoped operation without project", func(t *testing.T) {
+		m := meta.NewMeta(
+			nil,
+			mode.GeminiVideoOperations,
+			"veo-3.1-generate-preview",
+			coremodel.ModelConfig{},
+			meta.WithOperationID("video-123"),
+		)
+		m.ActualModel = "veo-3.1-generate-preview"
+		m.Channel.Key = "us-central1|apikey"
+		m.Channel.BaseURL = "https://proxy.example.com/"
+
+		reqURL, err := adaptor.GetRequestURL(m, nil, nil)
+		require.NoError(t, err)
+		assert.Equal(
+			t,
+			"https://proxy.example.com/v1/publishers/google/models/veo-3.1-generate-preview/operations/video-123",
+			reqURL.URL,
+		)
+	})
+
+	t.Run("model-scoped operation with project and region", func(t *testing.T) {
+		m := meta.NewMeta(
+			nil,
+			mode.GeminiVideoOperations,
+			"veo-3.1-generate-preview",
+			coremodel.ModelConfig{},
+			meta.WithOperationID("video-123"),
+		)
+		m.ActualModel = "veo-3.1-generate-preview"
+		m.Channel.Key = "us-central1|project-1|apikey"
+		m.Channel.BaseURL = "https://proxy.example.com/"
+
+		reqURL, err := adaptor.GetRequestURL(m, nil, nil)
+		require.NoError(t, err)
+		assert.Equal(
+			t,
+			"https://proxy.example.com/v1/projects/project-1/locations/us-central1/publishers/google/models/veo-3.1-generate-preview/operations/video-123",
+			reqURL.URL,
+		)
+	})
+}
