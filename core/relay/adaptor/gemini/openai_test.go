@@ -2462,3 +2462,83 @@ func TestConvertRequest_SeedIsForwardedOnlyAsInt32(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertRequest_ToolResponsePreservesLargeInt64(t *testing.T) {
+	t.Parallel()
+
+	requestMeta := meta.NewMeta(
+		&model.Channel{Type: model.ChannelTypeGoogleGemini},
+		mode.ChatCompletions,
+		"gemini-2.5-flash",
+		model.ModelConfig{},
+	)
+	req := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/chat/completions",
+		strings.NewReader(`{
+		"model": "gemini-2.5-flash",
+		"messages": [
+			{"role": "user", "content": "Get user 1"},
+			{
+				"role": "assistant",
+				"tool_calls": [
+					{
+						"id": "call_1",
+						"type": "function",
+						"function": {
+							"name": "get_user",
+							"arguments": "{\"id\": 9007199254740993}"
+						}
+					}
+				]
+			},
+			{
+				"role": "tool",
+				"tool_call_id": "call_1",
+				"content": "{\"id\": 9007199254740993, \"nested\": {\"snowflake\": 1234567890123456789}}"
+			}
+		]
+	}`),
+	)
+
+	result, err := gemini.ConvertRequest(requestMeta, req)
+	require.NoError(t, err)
+
+	bodyBytes, err := io.ReadAll(result.Body)
+	require.NoError(t, err)
+
+	dec := json.NewDecoder(bytes.NewReader(bodyBytes))
+	dec.UseNumber()
+
+	var converted map[string]any
+	require.NoError(t, dec.Decode(&converted))
+
+	contents, ok := converted["contents"].([]any)
+	require.True(t, ok)
+	require.Len(t, contents, 3)
+
+	toolMsg, ok := contents[2].(map[string]any)
+	require.True(t, ok)
+
+	parts, ok := toolMsg["parts"].([]any)
+	require.True(t, ok)
+	require.Len(t, parts, 1)
+
+	part, ok := parts[0].(map[string]any)
+	require.True(t, ok)
+
+	funcResp, ok := part["functionResponse"].(map[string]any)
+	require.True(t, ok)
+
+	respObj, ok := funcResp["response"].(map[string]any)
+	require.True(t, ok)
+
+	contentObj, ok := respObj["content"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, json.Number("9007199254740993"), contentObj["id"])
+
+	nestedObj, ok := contentObj["nested"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, json.Number("1234567890123456789"), nestedObj["snowflake"])
+}
