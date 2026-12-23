@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/model"
@@ -86,6 +87,8 @@ func getRequestURL(meta *meta.Meta, action string) adaptor.RequestURL {
 	if u == "" {
 		u = baseURL
 	}
+
+	u = strings.TrimRight(u, "/")
 
 	version := "v1beta"
 	if _, ok := v1ModelMap[requestVersionModel(meta)]; ok {
