@@ -2033,6 +2033,7 @@ definitions:
     - 60
     - 61
     - 62
+    - 63
     type: integer
     x-enum-varnames:
     - ChannelTypeOpenAI
@@ -2085,6 +2086,7 @@ definitions:
     - ChannelTypeVoyage
     - ChannelTypeTypeSafeAI
     - ChannelTypeAssetFeed
+    - ChannelTypeHopscotch
   model.ChartData:
     properties:
       audio_input_amount:
@@ -11579,6 +11581,7 @@ paths:
         - 60
         - 61
         - 62
+        - 63
         in: path
         name: type
         required: true

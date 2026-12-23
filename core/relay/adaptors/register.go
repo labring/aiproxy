@@ -26,6 +26,7 @@ import (
 	_ "github.com/labring/aiproxy/core/relay/adaptor/gemini"
 	_ "github.com/labring/aiproxy/core/relay/adaptor/geminiopenai"
 	_ "github.com/labring/aiproxy/core/relay/adaptor/groq"
+	_ "github.com/labring/aiproxy/core/relay/adaptor/hopscotch"
 	_ "github.com/labring/aiproxy/core/relay/adaptor/jina"
 	_ "github.com/labring/aiproxy/core/relay/adaptor/lingyiwanwu"
 	_ "github.com/labring/aiproxy/core/relay/adaptor/minimax"
