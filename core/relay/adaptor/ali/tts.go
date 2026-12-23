@@ -470,14 +470,15 @@ func TTSDoResponse(
 	for {
 		messageType, data, err := conn.ReadMessage()
 		if err != nil {
-			partialUsage := state.usage.toTTSUsage(state.preferTokens, 0)
-
-			return adaptor.DoResponseResult{
-				Usage: partialUsage.ToModelUsage(),
-			}, relaymodel.WrapperOpenAIErrorWithMessage(
+			relayErr := relaymodel.WrapperOpenAIErrorWithMessage(
 				"ali_wss_read_msg_failed",
 				nil,
 				http.StatusInternalServerError,
+			)
+
+			return state.handleMidStreamError(
+				"read tts websocket message failed after audio was sent: "+err.Error(),
+				relayErr,
 			)
 		}
 
@@ -515,15 +516,17 @@ func (s *ttsResponseState) handleTextMessage(
 ) (bool, adaptor.DoResponseResult, adaptor.Error) {
 	var msg TTSMessage
 	if err := sonic.Unmarshal(data, &msg); err != nil {
-		partialUsage := s.usage.toTTSUsage(s.preferTokens, 0)
-
-		return true, adaptor.DoResponseResult{
-			Usage: partialUsage.ToModelUsage(),
-		}, relaymodel.WrapperOpenAIErrorWithMessage(
+		relayErr := relaymodel.WrapperOpenAIErrorWithMessage(
 			"ali_wss_read_msg_failed",
 			nil,
 			http.StatusInternalServerError,
 		)
+		result, respErr := s.handleMidStreamError(
+			"parse tts websocket message failed after audio was sent: "+err.Error(),
+			relayErr,
+		)
+
+		return true, result, respErr
 	}
 
 	s.usage.observe(msg.Payload.Usage)
@@ -557,7 +560,6 @@ func (s *ttsResponseState) handleTextMessage(
 
 		return true, adaptor.DoResponseResult{Usage: finalUsage.ToModelUsage()}, nil
 	case "task-failed":
-		partialUsage := s.usage.toTTSUsage(s.preferTokens, 0)
 		errMsg := firstNonEmpty(
 			msg.Header.ErrorMessage,
 			msg.Header.ErrorCode,
@@ -571,17 +573,33 @@ func (s *ttsResponseState) handleTextMessage(
 			ttsTaskFailedStatusCode(msg.Header.ErrorCode),
 		)
 
-		// The SSE response is already under way: send the error as an event
-		// instead of completing the stream with speech.audio.done.
-		if s.sseFormat && s.wroteAudio {
-			_ = render.OpenaiObjectData(s.c, taskErr)
-			return true, adaptor.DoResponseResult{Usage: partialUsage.ToModelUsage()}, nil
-		}
+		result, respErr := s.handleMidStreamError(
+			"ali tts task failed after audio was sent: "+errMsg,
+			taskErr,
+		)
 
-		return true, adaptor.DoResponseResult{Usage: partialUsage.ToModelUsage()}, taskErr
+		return true, result, respErr
 	default:
 		return false, adaptor.DoResponseResult{}, nil
 	}
+}
+
+func (s *ttsResponseState) handleMidStreamError(
+	logMsg string,
+	relayErr adaptor.Error,
+) (adaptor.DoResponseResult, adaptor.Error) {
+	partialUsage := s.usage.toTTSUsage(s.preferTokens, 0)
+	if !s.wroteAudio {
+		return adaptor.DoResponseResult{Usage: partialUsage.ToModelUsage()}, relayErr
+	}
+
+	common.GetLogger(s.c).Error(logMsg)
+
+	if s.sseFormat {
+		_ = render.OpenaiObjectData(s.c, relayErr)
+	}
+
+	return adaptor.DoResponseResult{Usage: partialUsage.ToModelUsage()}, nil
 }
 
 func (s *ttsResponseState) writeAudioChunk(data []byte) {
