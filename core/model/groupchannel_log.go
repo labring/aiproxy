@@ -41,8 +41,8 @@ type GroupChannelLog struct {
 
 type GroupChannelRequestDetail struct {
 	CreatedAt             time.Time `gorm:"autoCreateTime;index" json:"-"`
-	RequestBody           string    `gorm:"type:text"            json:"request_body,omitempty"`
-	ResponseBody          string    `gorm:"type:text"            json:"response_body,omitempty"`
+	RequestBody           string    `                            json:"request_body,omitempty"`
+	ResponseBody          string    `                            json:"response_body,omitempty"`
 	RequestBodyTruncated  bool      `                            json:"request_body_truncated,omitempty"`
 	ResponseBodyTruncated bool      `                            json:"response_body_truncated,omitempty"`
 	ID                    int       `gorm:"primaryKey"           json:"id"`
@@ -50,22 +50,22 @@ type GroupChannelRequestDetail struct {
 }
 
 type GroupChannelRetryLog struct {
-	RequestBody           string          `gorm:"type:text"                                         json:"request_body,omitempty"`
-	ResponseBody          string          `gorm:"type:text"                                         json:"response_body,omitempty"`
-	RequestBodyTruncated  bool            `                                                         json:"request_body_truncated,omitempty"`
-	ResponseBodyTruncated bool            `                                                         json:"response_body_truncated,omitempty"`
-	RequestAt             time.Time       `                                                         json:"request_at"`
-	RetryAt               time.Time       `                                                         json:"retry_at,omitempty"`
-	TTFBMilliseconds      ZeroNullInt64   `                                                         json:"ttfb_milliseconds,omitempty"`
-	CreatedAt             time.Time       `gorm:"autoCreateTime;index"                              json:"created_at"`
-	GroupID               string          `gorm:"size:64;index"                                     json:"group,omitempty"`
-	Model                 string          `gorm:"size:128"                                          json:"model"`
-	RequestID             EmptyNullString `gorm:"type:char(16);index:,where:request_id is not null" json:"request_id"`
-	ID                    int             `gorm:"primaryKey"                                        json:"id"`
-	GroupChannelID        int             `                                                         json:"group_channel_id,omitempty"`
-	Code                  int             `gorm:"index"                                             json:"code,omitempty"`
-	Mode                  int             `                                                         json:"mode,omitempty"`
-	RetryTimes            ZeroNullInt64   `                                                         json:"retry_times,omitempty"`
+	RequestBody           string          `json:"request_body,omitempty"`
+	ResponseBody          string          `json:"response_body,omitempty"`
+	RequestBodyTruncated  bool            `json:"request_body_truncated,omitempty"`
+	ResponseBodyTruncated bool            `json:"response_body_truncated,omitempty"`
+	RequestAt             time.Time       `json:"request_at"`
+	RetryAt               time.Time       `json:"retry_at,omitempty"`
+	TTFBMilliseconds      ZeroNullInt64   `json:"ttfb_milliseconds,omitempty"`
+	CreatedAt             time.Time       `json:"created_at"                        gorm:"autoCreateTime;index"`
+	GroupID               string          `json:"group,omitempty"                   gorm:"size:64;index"`
+	Model                 string          `json:"model"                             gorm:"size:128"`
+	RequestID             EmptyNullString `json:"request_id"                        gorm:"type:char(16);index:,where:request_id is not null"`
+	ID                    int             `json:"id"                                gorm:"primaryKey"`
+	GroupChannelID        int             `json:"group_channel_id,omitempty"`
+	Code                  int             `json:"code,omitempty"                    gorm:"index"`
+	Mode                  int             `json:"mode,omitempty"`
+	RetryTimes            ZeroNullInt64   `json:"retry_times,omitempty"`
 }
 
 func (l *GroupChannelLog) MarshalJSON() ([]byte, error) {
@@ -105,19 +105,14 @@ func newGroupChannelRequestDetail(detail *RequestDetail) *GroupChannelRequestDet
 }
 
 func CreateGroupChannelLogIndexes(db *gorm.DB) error {
-	indexes := []string{
-		"CREATE INDEX IF NOT EXISTS idx_group_channel_logs_group_creat ON group_channel_logs (group_id, created_at DESC)",
-		"CREATE INDEX IF NOT EXISTS idx_group_channel_logs_channel_creat ON group_channel_logs (group_id, group_channel_id, created_at DESC)",
-		"CREATE INDEX IF NOT EXISTS idx_group_channel_logs_model_creat ON group_channel_logs (group_id, model, created_at DESC)",
-	}
-
-	for _, index := range indexes {
-		if err := db.Exec(index).Error; err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return createIndexes(db, "group_channel_logs", []indexSpec{
+		{name: "idx_group_channel_logs_group_creat", columns: "group_id, created_at DESC"},
+		{
+			name:    "idx_group_channel_logs_channel_creat",
+			columns: "group_id, group_channel_id, created_at DESC",
+		},
+		{name: "idx_group_channel_logs_model_creat", columns: "group_id, model, created_at DESC"},
+	})
 }
 
 func (l *GroupChannelLog) BeforeCreate(_ *gorm.DB) error {

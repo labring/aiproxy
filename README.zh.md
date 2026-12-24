@@ -168,6 +168,20 @@ LOG_SQL_DSN=postgres://user:pass@host:5432/log_db  # 日志数据库（可选）
 REDIS=redis://localhost:6379     # Redis 缓存
 ```
 
+主库 `SQL_DSN` 留空时使用 SQLite。日志库 `LOG_SQL_DSN` 留空时复用主库，也可以独立配置 PostgreSQL、MySQL 或 OceanBase 的 MySQL 模式。两项都拒绝无法识别的非空连接串。
+
+以下示例将主库连接到 OceanBase 的 `tenant` 租户，日志库连接到 MySQL。用户名 `app@tenant` 中的 `@` 编码为 `%40`，密码中的特殊字符也需要 URL 编码。
+
+```bash
+SQL_DSN=mysql://app%40tenant:pass@ob:2881/aiproxy?charset=utf8mb4
+LOG_SQL_DSN=mysql://app:pass@mysql:3306/aiproxy_logs?charset=utf8mb4
+```
+
+- 先创建数据库，使用 `utf8mb4` 和区分大小写的 `utf8mb4_bin` 排序规则。自动迁移需要建表、修改表和创建索引的权限。修改连接串不会搬迁原有数据。
+- 也支持 `mysql://app:pass@tcp(host:3306)/aiproxy`。驱动始终启用 `parseTime` 和 `clientFoundRows`。保存大请求详情时请检查服务端的 `max_allowed_packet`。
+- 多实例共用 MySQL 主库和 Redis 时，每次令牌鉴权先查共享缓存，避免其他实例继续使用本地缓存中的旧状态。
+- 在仓库根目录运行 `bash scripts/check-mysql.sh oceanbase` 验证迁移、重启及读写。参数也可选 `mysql` 或 `seekdb`。脚本使用 Go、Docker 和 OpenSSL，退出时清理临时数据库及 Redis 容器。
+
 #### **功能开关**
 
 ```bash
@@ -373,7 +387,7 @@ AI Proxy 提供全面的 MCP 支持，扩展 AI 能力：
 
 - Go 1.24+
 - Node.js 22+（前端开发）
-- PostgreSQL（可选，默认 SQLite）
+- PostgreSQL、MySQL 或 OceanBase MySQL 模式（可选，默认 SQLite）
 - Redis（可选，用于缓存）
 
 ### 从源码构建

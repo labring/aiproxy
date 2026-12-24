@@ -167,6 +167,20 @@ LOG_SQL_DSN=postgres://user:pass@host:5432/log_db  # Log database (optional)
 REDIS=redis://localhost:6379     # Redis for caching
 ```
 
+An empty `SQL_DSN` selects SQLite. An empty `LOG_SQL_DSN` reuses the primary connection. Each DSN can independently select PostgreSQL, MySQL or OceanBase in MySQL mode. Both settings reject unrecognized nonempty DSNs.
+
+This example uses an OceanBase tenant for the primary database and MySQL for logs. URL-encode special characters in credentials, including the `@` in `app@tenant`.
+
+```bash
+SQL_DSN=mysql://app%40tenant:pass@ob:2881/aiproxy?charset=utf8mb4
+LOG_SQL_DSN=mysql://app:pass@mysql:3306/aiproxy_logs?charset=utf8mb4
+```
+
+- Create the databases first with `utf8mb4` and the case-sensitive `utf8mb4_bin` collation. Automatic migration requires permission to create and alter tables and create indexes. Changing a DSN does not copy existing data.
+- The driver also accepts `mysql://app:pass@tcp(host:3306)/aiproxy`. It always enables `parseTime` and `clientFoundRows`. Check the server's `max_allowed_packet` when storing large request details.
+- With a MySQL primary and Redis, each token authentication checks the shared cache first so a peer's local cache cannot mask a status change.
+- Run `bash scripts/check-mysql.sh oceanbase` from the repository root to test migrations, restarts and model operations. Use `mysql` or `seekdb` for the other engines. The script requires Go, Docker and OpenSSL and removes its disposable database and Redis containers on exit.
+
 #### **Feature Toggles**
 
 ```bash
@@ -373,7 +387,7 @@ AI Proxy provides comprehensive MCP support for extending AI capabilities:
 
 - Go 1.24+
 - Node.js 22+ (for frontend development)
-- PostgreSQL (optional, SQLite by default)
+- PostgreSQL, MySQL or OceanBase in MySQL mode (optional, SQLite by default)
 - Redis (optional, for caching)
 
 ### Building from Source

@@ -10,13 +10,11 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic"
-	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/monitor"
 	"github.com/labring/aiproxy/core/relay/mode"
 	"github.com/redis/go-redis/v9"
 	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const ErrGroupChannelNotFound = "group_channel"
@@ -273,7 +271,7 @@ func buildGroupChannelsQuery(
 	}
 
 	if key != "" {
-		tx = tx.Where("key = ?", key)
+		tx = tx.Where(map[string]any{"key": key})
 	}
 
 	if channelType != 0 {
@@ -360,47 +358,28 @@ func SearchGlobalGroupChannels(
 		}
 
 		if name == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "name LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "name"))
 
 			values = append(values, likePattern(keyword))
 		}
 
-		conditions = append(conditions, "remark LIKE ? ESCAPE '!'")
-		if !common.UsingSQLite {
-			conditions[len(conditions)-1] = "remark ILIKE ? ESCAPE '!'"
-		}
+		conditions = append(conditions, likeCondition(tx, "remark"))
 
 		values = append(values, likePattern(keyword))
 
 		if key == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "key ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "key LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "key"))
 
 			values = append(values, likePattern(keyword))
 		}
 
 		if baseURL == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "base_url ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "base_url LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "base_url"))
 
 			values = append(values, likePattern(keyword))
 		}
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "models ILIKE ? ESCAPE '!'", "sets ILIKE ? ESCAPE '!'")
-		} else {
-			conditions = append(conditions, "models LIKE ? ESCAPE '!'", "sets LIKE ? ESCAPE '!'")
-		}
+		conditions = append(conditions, likeCondition(tx, "models"), likeCondition(tx, "sets"))
 
 		values = append(values, likePattern(keyword), likePattern(keyword))
 		if len(conditions) > 0 {
@@ -713,11 +692,12 @@ func UpdateGroupChannel(channel *GroupChannel) (err error) {
 		selects = append(selects, "status")
 	}
 
-	result := DB.
-		Select(selects).
-		Clauses(clause.Returning{}).
-		Where("group_id = ? AND id = ?", channel.GroupID, channel.ID).
-		Updates(channel)
+	result := updateReturning(
+		DB.Where("group_id = ? AND id = ?", channel.GroupID, channel.ID),
+		channel,
+		channel,
+		selects,
+	)
 
 	return HandleUpdateResult(result, ErrGroupChannelNotFound)
 }
@@ -740,10 +720,12 @@ func UpdateGroupChannelPatch(channel *GroupChannel, patch *GroupChannelPatch) (e
 		}
 	}()
 
-	result := DB.Model(channel).
-		Clauses(clause.Returning{}).
-		Where("group_id = ? AND id = ?", channel.GroupID, channel.ID).
-		Updates(patch)
+	result := updateReturning(
+		DB.Where("group_id = ? AND id = ?", channel.GroupID, channel.ID),
+		channel,
+		patch,
+		nil,
+	)
 	if result.Error == nil && result.RowsAffected == 0 {
 		current, getErr := GetGroupChannelByID(channel.GroupID, channel.ID)
 		if getErr != nil {

@@ -7,21 +7,21 @@ import (
 )
 
 type RetryLog struct {
-	RequestBody           string          `gorm:"type:text"                                         json:"request_body,omitempty"`
-	ResponseBody          string          `gorm:"type:text"                                         json:"response_body,omitempty"`
-	RequestBodyTruncated  bool            `                                                         json:"request_body_truncated,omitempty"`
-	ResponseBodyTruncated bool            `                                                         json:"response_body_truncated,omitempty"`
-	RequestAt             time.Time       `                                                         json:"request_at"`
-	RetryAt               time.Time       `                                                         json:"retry_at,omitempty"`
-	TTFBMilliseconds      ZeroNullInt64   `                                                         json:"ttfb_milliseconds,omitempty"`
-	CreatedAt             time.Time       `gorm:"autoCreateTime;index"                              json:"created_at"`
-	Model                 string          `gorm:"size:128"                                          json:"model"`
-	RequestID             EmptyNullString `gorm:"type:char(16);index:,where:request_id is not null" json:"request_id"`
-	ID                    int             `gorm:"primaryKey"                                        json:"id"`
-	ChannelID             int             `                                                         json:"channel,omitempty"`
-	Code                  int             `gorm:"index"                                             json:"code,omitempty"`
-	Mode                  int             `                                                         json:"mode,omitempty"`
-	RetryTimes            ZeroNullInt64   `                                                         json:"retry_times,omitempty"`
+	RequestBody           string          `json:"request_body,omitempty"`
+	ResponseBody          string          `json:"response_body,omitempty"`
+	RequestBodyTruncated  bool            `json:"request_body_truncated,omitempty"`
+	ResponseBodyTruncated bool            `json:"response_body_truncated,omitempty"`
+	RequestAt             time.Time       `json:"request_at"`
+	RetryAt               time.Time       `json:"retry_at,omitempty"`
+	TTFBMilliseconds      ZeroNullInt64   `json:"ttfb_milliseconds,omitempty"`
+	CreatedAt             time.Time       `json:"created_at"                        gorm:"autoCreateTime;index"`
+	Model                 string          `json:"model"                             gorm:"size:128"`
+	RequestID             EmptyNullString `json:"request_id"                        gorm:"type:char(16);index:,where:request_id is not null"`
+	ID                    int             `json:"id"                                gorm:"primaryKey"`
+	ChannelID             int             `json:"channel,omitempty"`
+	Code                  int             `json:"code,omitempty"                    gorm:"index"`
+	Mode                  int             `json:"mode,omitempty"`
+	RetryTimes            ZeroNullInt64   `json:"retry_times,omitempty"`
 }
 
 func (r *RetryLog) MarshalJSON() ([]byte, error) {

@@ -173,6 +173,10 @@ func SaveIfNotExistStoreByScope(s *StoreV2, scope ChannelScope) (*StoreV2, error
 		return nil, err
 	}
 
+	if LogDB.Name() == "mysql" {
+		return saveConditionalStoreMySQL(s, scope, time.Time{}, time.Now())
+	}
+
 	tx := storeScopedDB(scope).Clauses(clause.OnConflict{DoNothing: true}).Create(s)
 	if tx.Error != nil {
 		return nil, tx.Error
@@ -286,6 +290,9 @@ func saveStoreWithMinUpdateInterval(
 	}
 
 	cutoff := now.Add(-opt.MinUpdateInterval)
+	if LogDB.Name() == "mysql" {
+		return saveConditionalStoreMySQL(s, scope, cutoff, now)
+	}
 
 	tx := storeScopedDB(scope).Clauses(clause.OnConflict{
 		Columns: []clause.Column{
@@ -497,4 +504,45 @@ func StoreChannelKey(store *StoreCache, scope ChannelScope) string {
 	}
 
 	return strconv.Itoa(store.ChannelID)
+}
+
+// MySQL ignores OnConflict.Where. A no-op upsert locks the winning row,
+// then one conditional UPDATE evaluates the previous timestamps together.
+func saveConditionalStoreMySQL(
+	s *StoreV2,
+	scope ChannelScope,
+	cutoff, now time.Time,
+) (*StoreV2, error) {
+	err := LogDB.Transaction(func(tx *gorm.DB) error {
+		table := storeTable(scope)
+		if err := tx.Table(table).
+			Clauses(clause.OnConflict{DoNothing: true}).
+			Create(s).
+			Error; err != nil {
+			return err
+		}
+
+		query := tx.Table(table).
+			Where("group_id = ? AND token_id = ? AND id = ?", s.GroupID, s.TokenID, s.ID)
+		if cutoff.IsZero() {
+			query = query.Where("expires_at <= ?", now)
+		} else {
+			query = query.Where("updated_at <= ? OR expires_at <= ?", cutoff, now)
+		}
+
+		return query.UpdateColumns(
+			map[string]any{
+				"updated_at": s.UpdatedAt,
+				"expires_at": s.ExpiresAt,
+				"channel_id": s.ChannelID,
+				"model":      s.Model,
+				"metadata":   s.Metadata,
+			},
+		).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return loadAndCacheStore(s.GroupID, s.TokenID, s.ID, scope)
 }

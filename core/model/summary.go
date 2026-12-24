@@ -776,18 +776,10 @@ func validateHourTimestamp(hourTimestamp int64) error {
 }
 
 func CreateSummaryIndexs(db *gorm.DB) error {
-	indexes := []string{
-		"CREATE INDEX IF NOT EXISTS idx_summary_channel_hour ON summaries (channel_id, hour_timestamp DESC)",
-		"CREATE INDEX IF NOT EXISTS idx_summary_model_hour ON summaries (model, hour_timestamp DESC)",
-	}
-
-	for _, index := range indexes {
-		if err := db.Exec(index).Error; err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return createIndexes(db, "summaries", []indexSpec{
+		{name: "idx_summary_channel_hour", columns: "channel_id, hour_timestamp DESC"},
+		{name: "idx_summary_model_hour", columns: "model, hour_timestamp DESC"},
+	})
 }
 
 func UpsertSummary(unique SummaryUnique, data SummaryData) error {

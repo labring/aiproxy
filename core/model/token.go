@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/common/config"
 	"github.com/labring/aiproxy/core/common/conv"
 	log "github.com/sirupsen/logrus"
@@ -324,49 +323,29 @@ func SearchTokens(
 		)
 
 		if group == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "group_id ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "group_id LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "group_id"))
 
 			values = append(values, likePattern(keyword))
 		}
 
 		if name == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "name LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "name"))
 
 			values = append(values, likePattern(keyword))
 		}
 
 		if key == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "key ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "key LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "key"))
 
 			values = append(values, likePattern(keyword))
 		}
 
 		// the only searchable fragment of a hashed key is its preview
-		if !common.UsingSQLite {
-			conditions = append(conditions, "key_preview ILIKE ? ESCAPE '!'")
-		} else {
-			conditions = append(conditions, "key_preview LIKE ? ESCAPE '!'")
-		}
+		conditions = append(conditions, likeCondition(tx, "key_preview"))
 
 		values = append(values, likePattern(keyword))
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "models ILIKE ? ESCAPE '!'")
-		} else {
-			conditions = append(conditions, "models LIKE ? ESCAPE '!'")
-		}
+		conditions = append(conditions, likeCondition(tx, "models"))
 
 		values = append(values, likePattern(keyword))
 
@@ -422,39 +401,23 @@ func SearchGroupTokens(
 		)
 
 		if name == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "name LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "name"))
 
 			values = append(values, likePattern(keyword))
 		}
 
 		if key == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "key ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "key LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "key"))
 
 			values = append(values, likePattern(keyword))
 		}
 
 		// the only searchable fragment of a hashed key is its preview
-		if !common.UsingSQLite {
-			conditions = append(conditions, "key_preview ILIKE ? ESCAPE '!'")
-		} else {
-			conditions = append(conditions, "key_preview LIKE ? ESCAPE '!'")
-		}
+		conditions = append(conditions, likeCondition(tx, "key_preview"))
 
 		values = append(values, likePattern(keyword))
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "models ILIKE ? ESCAPE '!'")
-		} else {
-			conditions = append(conditions, "models LIKE ? ESCAPE '!'")
-		}
+		conditions = append(conditions, likeCondition(tx, "models"))
 
 		values = append(values, likePattern(keyword))
 
@@ -599,15 +562,13 @@ func UpdateTokenStatus(id, status int, banReason string) (err error) {
 		}
 	}()
 
-	result := DB.
-		Model(&token).
-		Clauses(clause.Returning{
-			Columns: []clause.Column{
-				{Name: "key_hash"},
-			},
-		}).
-		Where("id = ?", id).
-		Updates(statusUpdate(status, banReason))
+	result := updateReturning(
+		DB.Where("id = ?", id),
+		&token,
+		statusUpdate(status, banReason),
+		nil,
+		"key_hash",
+	)
 
 	return HandleUpdateResult(result, ErrTokenNotFound)
 }
@@ -626,15 +587,13 @@ func UpdateGroupTokenStatus(group string, id, status int, banReason string) (err
 		}
 	}()
 
-	result := DB.
-		Model(&token).
-		Clauses(clause.Returning{
-			Columns: []clause.Column{
-				{Name: "key_hash"},
-			},
-		}).
-		Where("id = ? and group_id = ?", id, group).
-		Updates(statusUpdate(status, banReason))
+	result := updateReturning(
+		DB.Where("id = ? and group_id = ?", id, group),
+		&token,
+		statusUpdate(status, banReason),
+		nil,
+		"key_hash",
+	)
 
 	return HandleUpdateResult(result, ErrTokenNotFound)
 }
@@ -678,33 +637,14 @@ func UpdateGroupTokensStatus(
 	return result.RowsAffected, nil
 }
 
-func DeleteGroupTokenByID(groupID string, id int) (err error) {
+func DeleteGroupTokenByID(groupID string, id int) error {
 	if id == 0 || groupID == "" {
 		return errors.New("id or group is empty")
 	}
-
-	token := Token{ID: id, GroupID: groupID}
-	defer func() {
-		if err == nil {
-			if err := CacheDeleteToken(token.KeyHash); err != nil {
-				log.Error("delete token from cache failed: " + err.Error())
-			}
-		}
-	}()
-
-	result := DB.
-		Clauses(clause.Returning{
-			Columns: []clause.Column{
-				{Name: "key_hash"},
-			},
-		}).
-		Where(token).
-		Delete(&token)
-
-	return HandleUpdateResult(result, ErrTokenNotFound)
+	return deleteTokens(DB.Where("group_id = ? AND id = ?", groupID, id), true)
 }
 
-func DeleteGroupTokensByIDs(group string, ids []int) (err error) {
+func DeleteGroupTokensByIDs(group string, ids []int) error {
 	if group == "" {
 		return errors.New("group is empty")
 	}
@@ -713,55 +653,63 @@ func DeleteGroupTokensByIDs(group string, ids []int) (err error) {
 		return nil
 	}
 
-	tokens := make([]Token, len(ids))
-	defer func() {
-		if err == nil {
-			for _, token := range tokens {
-				if err := CacheDeleteToken(token.KeyHash); err != nil {
-					log.Error("delete token from cache failed: " + err.Error())
-				}
-			}
-		}
-	}()
-
-	return DB.Transaction(func(tx *gorm.DB) error {
-		return tx.
-			Clauses(clause.Returning{
-				Columns: []clause.Column{
-					{Name: "key_hash"},
-				},
-			}).
-			Where("group_id = ?", group).
-			Where("id IN (?)", ids).
-			Delete(&tokens).
-			Error
-	})
+	return deleteTokens(DB.Where("group_id = ? AND id IN ?", group, ids), false)
 }
 
-func DeleteTokenByID(id int) (err error) {
+func DeleteTokenByID(id int) error {
 	if id == 0 {
 		return errors.New("id is empty")
 	}
+	return deleteTokens(DB.Where("id = ?", id), true)
+}
 
-	token := Token{ID: id}
-	defer func() {
-		if err == nil {
-			if err := CacheDeleteToken(token.KeyHash); err != nil {
-				log.Error("delete token from cache failed: " + err.Error())
+func DeleteTokensByIDs(ids []int) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return deleteTokens(DB.Where("id IN ?", ids), false)
+}
+
+func deleteTokens(query *gorm.DB, single bool) error {
+	var tokens []Token
+
+	err := query.Transaction(func(tx *gorm.DB) error {
+		if tx.Name() == "mysql" {
+			if err := tx.Select("id", "key_hash").
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				Find(&tokens).
+				Error; err != nil {
+				return err
 			}
+
+			if len(tokens) == 0 {
+				if single {
+					return NotFoundError(ErrTokenNotFound)
+				}
+				return nil
+			}
+		} else {
+			tx = tx.Clauses(clause.Returning{Columns: []clause.Column{{Name: "key_hash"}}})
 		}
-	}()
 
-	result := DB.
-		Clauses(clause.Returning{
-			Columns: []clause.Column{
-				{Name: "key_hash"},
-			},
-		}).
-		Where(token).
-		Delete(&token)
+		result := tx.Delete(&tokens)
+		if single {
+			return HandleUpdateResult(result, ErrTokenNotFound)
+		}
 
-	return HandleUpdateResult(result, ErrTokenNotFound)
+		return result.Error
+	})
+	if err != nil {
+		return err
+	}
+
+	for _, token := range tokens {
+		if err := CacheDeleteToken(token.KeyHash); err != nil {
+			log.Error("delete token from cache failed: " + err.Error())
+		}
+	}
+
+	return nil
 }
 
 // Rotate modes accepted by RotateToken; the empty mode keeps the current one.
@@ -829,11 +777,7 @@ func rotateToken(
 	}
 
 	token := &Token{ID: current.ID}
-	result := DB.
-		Model(token).
-		Clauses(clause.Returning{}).
-		Where(where, args...).
-		Updates(updates)
+	result := updateReturning(DB.Where(where, args...), token, updates, nil)
 
 	if err := HandleUpdateResult(result, ErrTokenNotFound); err != nil {
 		return nil, "", err
@@ -850,35 +794,6 @@ func rotateToken(
 	}
 
 	return token, rawKey, nil
-}
-
-func DeleteTokensByIDs(ids []int) (err error) {
-	if len(ids) == 0 {
-		return nil
-	}
-
-	tokens := make([]Token, len(ids))
-	defer func() {
-		if err == nil {
-			for _, token := range tokens {
-				if err := CacheDeleteToken(token.KeyHash); err != nil {
-					log.Error("delete token from cache failed: " + err.Error())
-				}
-			}
-		}
-	}()
-
-	return DB.Transaction(func(tx *gorm.DB) error {
-		return tx.
-			Clauses(clause.Returning{
-				Columns: []clause.Column{
-					{Name: "key_hash"},
-				},
-			}).
-			Where("id IN (?)", ids).
-			Delete(&tokens).
-			Error
-	})
 }
 
 type UpdateTokenRequest struct {
@@ -1035,11 +950,7 @@ func UpdateToken(id int, update UpdateTokenRequest) (token *Token, err error) {
 		return nil, errors.New("empty update request")
 	}
 
-	result := DB.
-		Select(selects).
-		Where("id = ?", id).
-		Clauses(clause.Returning{}).
-		Updates(token)
+	result := updateReturning(DB.Where("id = ?", id), token, token, selects)
 	if result.Error != nil {
 		if errors.Is(result.Error, gorm.ErrDuplicatedKey) {
 			return nil, errors.New("token name already exists in this group")
@@ -1190,11 +1101,7 @@ func UpdateGroupToken(
 		return nil, errors.New("empty update request")
 	}
 
-	result := DB.
-		Select(selects).
-		Where("id = ? and group_id = ?", id, group).
-		Clauses(clause.Returning{}).
-		Updates(token)
+	result := updateReturning(DB.Where("id = ? and group_id = ?", id, group), token, token, selects)
 	if result.Error != nil {
 		if errors.Is(result.Error, gorm.ErrDuplicatedKey) {
 			return nil, errors.New("token name already exists in this group")
@@ -1217,23 +1124,10 @@ func UpdateTokenUsedAmount(id int, amount float64, requestCount int) (err error)
 		}
 	}()
 
-	result := DB.
-		Model(token).
-		Clauses(clause.Returning{
-			Columns: []clause.Column{
-				{Name: "key_hash"},
-				{Name: "quota"},
-				{Name: "used_amount"},
-				{Name: "period_quota"},
-			},
-		}).
-		Where("id = ?", id).
-		Updates(
-			map[string]any{
-				"used_amount":   gorm.Expr("used_amount + ?", amount),
-				"request_count": gorm.Expr("request_count + ?", requestCount),
-			},
-		)
+	result := updateReturning(DB.Where("id = ?", id), token, map[string]any{
+		"used_amount":   gorm.Expr("used_amount + ?", amount),
+		"request_count": gorm.Expr("request_count + ?", requestCount),
+	}, nil, "key_hash", "quota", "used_amount", "period_quota")
 
 	return HandleUpdateResult(result, ErrTokenNotFound)
 }
@@ -1408,15 +1302,13 @@ func UpdateTokenName(id int, name string) (err error) {
 		}
 	}()
 
-	result := DB.
-		Model(token).
-		Clauses(clause.Returning{
-			Columns: []clause.Column{
-				{Name: "key_hash"},
-			},
-		}).
-		Where("id = ?", id).
-		Update("name", name)
+	result := updateReturning(
+		DB.Where("id = ?", id),
+		token,
+		map[string]any{"name": name},
+		nil,
+		"key_hash",
+	)
 	if result.Error != nil && errors.Is(result.Error, gorm.ErrDuplicatedKey) {
 		return errors.New("token name already exists in this group")
 	}
@@ -1434,15 +1326,13 @@ func UpdateGroupTokenName(group string, id int, name string) (err error) {
 		}
 	}()
 
-	result := DB.
-		Model(token).
-		Clauses(clause.Returning{
-			Columns: []clause.Column{
-				{Name: "key_hash"},
-			},
-		}).
-		Where("id = ? and group_id = ?", id, group).
-		Update("name", name)
+	result := updateReturning(
+		DB.Where("id = ? and group_id = ?", id, group),
+		token,
+		map[string]any{"name": name},
+		nil,
+		"key_hash",
+	)
 	if result.Error != nil && errors.Is(result.Error, gorm.ErrDuplicatedKey) {
 		return errors.New("token name already exists in this group")
 	}

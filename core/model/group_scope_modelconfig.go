@@ -4,7 +4,6 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/labring/aiproxy/core/common"
 	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -129,11 +128,7 @@ func SearchGroupScopeModelConfigs(
 	}
 
 	if keyword != "" {
-		if !common.UsingSQLite {
-			tx = tx.Where("model ILIKE ? ESCAPE '!'", likePattern(keyword))
-		} else {
-			tx = tx.Where("model LIKE ? ESCAPE '!'", likePattern(keyword))
-		}
+		tx = tx.Where(likeCondition(tx, "model"), likePattern(keyword))
 	}
 
 	if err = tx.Count(&total).Error; err != nil {

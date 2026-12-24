@@ -41,19 +41,20 @@ func (l *GroupChannelTokenSummary) BeforeCreate(_ *gorm.DB) error {
 }
 
 func CreateGroupChannelTokenSummaryIndexs(db *gorm.DB) error {
-	indexes := []string{
-		"CREATE INDEX IF NOT EXISTS idx_group_channel_token_summary_group_hour ON group_channel_token_summaries (group_id, hour_timestamp DESC)",
-		"CREATE INDEX IF NOT EXISTS idx_group_channel_token_summary_group_token_hour ON group_channel_token_summaries (group_id, token_name, hour_timestamp DESC)",
-		"CREATE INDEX IF NOT EXISTS idx_group_channel_token_summary_group_model_hour ON group_channel_token_summaries (group_id, model, hour_timestamp DESC)",
-	}
-
-	for _, index := range indexes {
-		if err := db.Exec(index).Error; err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return createIndexes(db, "group_channel_token_summaries", []indexSpec{
+		{
+			name:    "idx_group_channel_token_summary_group_hour",
+			columns: "group_id, hour_timestamp DESC",
+		},
+		{
+			name:    "idx_group_channel_token_summary_group_token_hour",
+			columns: "group_id, token_name, hour_timestamp DESC",
+		},
+		{
+			name:    "idx_group_channel_token_summary_group_model_hour",
+			columns: "group_id, model, hour_timestamp DESC",
+		},
+	})
 }
 
 func UpsertGroupChannelTokenSummary(

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/monitor"
 	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
@@ -435,17 +434,13 @@ func UpdateGroup(id string, update UpdateGroupRequest) (group *Group, err error)
 		selects = append(selects, "status", "ban_reason")
 	}
 
-	result := DB.
-		Clauses(clause.Returning{}).
-		Where("id = ?", id).
-		Select(selects).
-		Updates(group)
+	result := updateReturning(DB.Where("id = ?", id), group, group, selects)
 
 	return group, HandleUpdateResult(result, ErrGroupNotFound)
 }
 
 func UpdateGroupUsedAmountAndRequestCount(id string, amount float64, count int) (err error) {
-	group := &Group{}
+	group := &Group{ID: id}
 	defer func() {
 		if amount > 0 && err == nil {
 			if err := CacheUpdateGroupUsedAmountOnlyIncrease(
@@ -457,18 +452,10 @@ func UpdateGroupUsedAmountAndRequestCount(id string, amount float64, count int) 
 		}
 	}()
 
-	result := DB.
-		Model(group).
-		Clauses(clause.Returning{
-			Columns: []clause.Column{
-				{Name: "used_amount"},
-			},
-		}).
-		Where("id = ?", id).
-		Updates(map[string]any{
-			"used_amount":   gorm.Expr("used_amount + ?", amount),
-			"request_count": gorm.Expr("request_count + ?", count),
-		})
+	result := updateReturning(DB.Where("id = ?", id), group, map[string]any{
+		"used_amount":   gorm.Expr("used_amount + ?", amount),
+		"request_count": gorm.Expr("request_count + ?", count),
+	}, nil, "used_amount")
 
 	return HandleUpdateResult(result, ErrGroupNotFound)
 }
@@ -566,19 +553,11 @@ func SearchGroup(
 		tx = tx.Where("status = ?", status)
 	}
 
-	if !common.UsingSQLite {
-		tx = tx.Where(
-			"id ILIKE ? ESCAPE '!' OR available_sets ILIKE ? ESCAPE '!'",
-			likePattern(keyword),
-			likePattern(keyword),
-		)
-	} else {
-		tx = tx.Where(
-			"id LIKE ? ESCAPE '!' OR available_sets LIKE ? ESCAPE '!'",
-			likePattern(keyword),
-			likePattern(keyword),
-		)
-	}
+	tx = tx.Where(
+		likeCondition(tx, "id")+" OR "+likeCondition(tx, "available_sets"),
+		likePattern(keyword),
+		likePattern(keyword),
+	)
 
 	err = tx.Count(&total).Error
 	if err != nil {

@@ -16,8 +16,8 @@ import (
 
 type RequestDetail struct {
 	CreatedAt             time.Time `gorm:"autoCreateTime;index" json:"-"`
-	RequestBody           string    `gorm:"type:text"            json:"request_body,omitempty"`
-	ResponseBody          string    `gorm:"type:text"            json:"response_body,omitempty"`
+	RequestBody           string    `                            json:"request_body,omitempty"`
+	ResponseBody          string    `                            json:"response_body,omitempty"`
 	RequestBodyTruncated  bool      `                            json:"request_body_truncated,omitempty"`
 	ResponseBodyTruncated bool      `                            json:"response_body_truncated,omitempty"`
 	ID                    int       `gorm:"primaryKey"           json:"id"`
@@ -95,53 +95,18 @@ type Log struct {
 const MaxXForwardedForLength = 1024
 
 func CreateLogIndexes(db *gorm.DB) error {
-	var indexes []string
-	if common.UsingSQLite {
-		// not support INCLUDE
-		indexes = []string{
-			// used by global search logs
-			"CREATE INDEX IF NOT EXISTS idx_model_creat ON logs (model, created_at DESC)",
-			// used by global search logs
-			"CREATE INDEX IF NOT EXISTS idx_channel_creat ON logs (channel_id, created_at DESC)",
-			// used by global search logs
-			"CREATE INDEX IF NOT EXISTS idx_channel_model_creat ON logs (channel_id, model, created_at DESC)",
-
-			// used by search group logs
-			"CREATE INDEX IF NOT EXISTS idx_group_creat ON logs (group_id, created_at DESC)",
-			// used by search group logs
-			"CREATE INDEX IF NOT EXISTS idx_group_token_creat ON logs (group_id, token_name, created_at DESC)",
-			// used by search group logs
-			"CREATE INDEX IF NOT EXISTS idx_group_model_creat ON logs (group_id, model, created_at DESC)",
-			// used by search group logs
-			"CREATE INDEX IF NOT EXISTS idx_group_token_model_creat ON logs (group_id, token_name, model, created_at DESC)",
-		}
-	} else {
-		indexes = []string{
-			// used by global search logs
-			"CREATE INDEX IF NOT EXISTS idx_model_creat ON logs (model, created_at DESC) INCLUDE (code)",
-			// used by global search logs
-			"CREATE INDEX IF NOT EXISTS idx_channel_creat ON logs (channel_id, created_at DESC) INCLUDE (code)",
-			// used by global search logs
-			"CREATE INDEX IF NOT EXISTS idx_channel_model_creat ON logs (channel_id, model, created_at DESC) INCLUDE (code)",
-
-			// used by search group logs
-			"CREATE INDEX IF NOT EXISTS idx_group_creat ON logs (group_id, created_at DESC) INCLUDE (code)",
-			// used by search group logs
-			"CREATE INDEX IF NOT EXISTS idx_group_token_creat ON logs (group_id, token_name, created_at DESC) INCLUDE (code)",
-			// used by search group logs
-			"CREATE INDEX IF NOT EXISTS idx_group_model_creat ON logs (group_id, model, created_at DESC) INCLUDE (code)",
-			// used by search group logs
-			"CREATE INDEX IF NOT EXISTS idx_group_token_model_creat ON logs (group_id, token_name, model, created_at DESC) INCLUDE (code)",
-		}
-	}
-
-	for _, index := range indexes {
-		if err := db.Exec(index).Error; err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return createIndexes(db, "logs", []indexSpec{
+		{name: "idx_model_creat", columns: "model, created_at DESC"},
+		{name: "idx_channel_creat", columns: "channel_id, created_at DESC"},
+		{name: "idx_channel_model_creat", columns: "channel_id, model, created_at DESC"},
+		{name: "idx_group_creat", columns: "group_id, created_at DESC"},
+		{name: "idx_group_token_creat", columns: "group_id, token_name, created_at DESC"},
+		{name: "idx_group_model_creat", columns: "group_id, model, created_at DESC"},
+		{
+			name:    "idx_group_token_model_creat",
+			columns: "group_id, token_name, model, created_at DESC",
+		},
+	})
 }
 
 const (
@@ -410,7 +375,7 @@ func cleanLogTable[T any](cutoff time.Time, batchSize int) error {
 
 	return LogDB.
 		Session(&gorm.Session{SkipDefaultTransaction: true}).
-		Where("id IN (?)", subQuery).
+		Where("id IN (?)", limitedIDs(subQuery)).
 		Delete(new(T)).
 		Error
 }
@@ -425,8 +390,11 @@ func cleanAsyncUsageInfo(batchSize int) error {
 }
 
 func optimizeLog() error {
-	switch {
-	case common.UsingSQLite:
+	switch LogDB.Name() {
+	case "mysql":
+		// InnoDB and OceanBase reclaim deleted rows without VACUUM.
+		return nil
+	case "sqlite":
 		return LogDB.Exec("VACUUM").Error
 	default:
 		return LogDB.Exec("VACUUM ANALYZE logs, group_channel_logs").Error
@@ -441,7 +409,7 @@ func cleanLogDetail(batchSize int) error {
 	detailStorageHours := resolveLogDetailStorageHours()
 	if detailStorageHours != 0 {
 		cutoff := time.Now().Add(-time.Duration(detailStorageHours) * time.Hour)
-		if err := cleanLogDetailTable[RequestDetail](cutoff, batchSize); err != nil {
+		if err := cleanLogTable[RequestDetail](cutoff, batchSize); err != nil {
 			return err
 		}
 	}
@@ -449,25 +417,12 @@ func cleanLogDetail(batchSize int) error {
 	groupChannelDetailStorageHours := resolveGroupChannelLogDetailStorageHours()
 	if groupChannelDetailStorageHours != 0 {
 		cutoff := time.Now().Add(-time.Duration(groupChannelDetailStorageHours) * time.Hour)
-		if err := cleanLogDetailTable[GroupChannelRequestDetail](cutoff, batchSize); err != nil {
+		if err := cleanLogTable[GroupChannelRequestDetail](cutoff, batchSize); err != nil {
 			return err
 		}
 	}
 
 	return nil
-}
-
-func cleanLogDetailTable[T any](cutoff time.Time, batchSize int) error {
-	subQuery := LogDB.
-		Model(new(T)).
-		Where("created_at < ?", cutoff).
-		Limit(batchSize).
-		Select("id")
-
-	return LogDB.
-		Session(&gorm.Session{SkipDefaultTransaction: true}).
-		Where("id IN (?)", subQuery).
-		Delete(new(T)).Error
 }
 
 func RecordConsumeLog(
@@ -2929,17 +2884,8 @@ func GetIPGroups(threshold int, start, end time.Time) (map[string][]string, erro
 		threshold = 1
 	}
 
-	var selectClause string
-	if common.UsingSQLite {
-		selectClause = "ip, GROUP_CONCAT(DISTINCT group_id) as groups"
-	} else {
-		selectClause = "ip, STRING_AGG(DISTINCT group_id, ',') as groups"
-	}
-
 	db := LogDB.Model(&Log{}).
-		Select(selectClause).
-		Group("ip").
-		Having("COUNT(DISTINCT group_id) >= ?", threshold)
+		Where("ip IS NOT NULL AND ip != '' AND group_id != ''")
 
 	switch {
 	case !start.IsZero() && !end.IsZero():
@@ -2950,11 +2896,16 @@ func GetIPGroups(threshold int, start, end time.Time) (map[string][]string, erro
 		db = db.Where("created_at <= ?", end)
 	}
 
-	db.Where("ip IS NOT NULL AND ip != '' AND group_id != ''")
+	// Distinct pairs preserve commas in group IDs and avoid MySQL's GROUP_CONCAT length limit.
+	if threshold > 1 {
+		db = db.Session(&gorm.Session{})
+		eligible := db.Select("ip").Group("ip").Having("COUNT(DISTINCT group_id) >= ?", threshold)
+		db = db.Where("ip IN (?)", eligible)
+	}
 
 	result := make(map[string][]string)
 
-	rows, err := db.Rows()
+	rows, err := db.Distinct("ip", "group_id").Rows()
 	if err != nil {
 		return nil, err
 	}
@@ -2962,16 +2913,20 @@ func GetIPGroups(threshold int, start, end time.Time) (map[string][]string, erro
 
 	for rows.Next() {
 		var (
-			ip     string
-			groups string
+			ip    string
+			group string
 		)
 
-		err = rows.Scan(&ip, &groups)
+		err = rows.Scan(&ip, &group)
 		if err != nil {
 			return nil, err
 		}
 
-		result[ip] = strings.Split(groups, ",")
+		result[ip] = append(result[ip], group)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	return result, nil

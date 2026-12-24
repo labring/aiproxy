@@ -10,7 +10,6 @@ import (
 
 	"github.com/bytedance/sonic"
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/common/config"
 	"github.com/labring/aiproxy/core/relay/mode"
 	"gorm.io/gorm"
@@ -372,21 +371,13 @@ func SearchModelConfigs(
 		)
 
 		if model == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "model ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "model LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "model"))
 
 			values = append(values, likePattern(keyword))
 		}
 
 		if owner != "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "owner ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "owner LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "owner"))
 
 			values = append(values, likePattern(string(owner)))
 		}
