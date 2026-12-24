@@ -7,6 +7,24 @@ import (
 
 var ModelList = []model.ModelConfig{
 	{
+		Model: "claude-opus-5-6",
+		Type:  mode.ChatCompletions,
+		Owner: model.ModelOwnerAnthropic,
+		Price: model.Price{
+			InputPrice:         0.004,
+			OutputPrice:        0.02,
+			CachedPrice:        0.0002,
+			CacheCreationPrice: 0.005,
+		},
+		RetryTimes: 5,
+		Config: model.NewModelConfig(
+			model.WithModelConfigMaxContextTokens(1000000),
+			model.WithModelConfigMaxOutputTokens(128000),
+			model.WithModelConfigToolChoice(true),
+			model.WithModelConfigVision(true),
+		),
+	},
+	{
 		Model: "claude-opus-4-7",
 		Type:  mode.ChatCompletions,
 		Owner: model.ModelOwnerAnthropic,
@@ -90,6 +108,24 @@ var ModelList = []model.ModelConfig{
 		Config: model.NewModelConfig(
 			model.WithModelConfigMaxContextTokens(200000),
 			model.WithModelConfigMaxOutputTokens(32000),
+			model.WithModelConfigToolChoice(true),
+			model.WithModelConfigVision(true),
+		),
+	},
+	{
+		Model: "claude-sonnet-5-6",
+		Type:  mode.ChatCompletions,
+		Owner: model.ModelOwnerAnthropic,
+		Price: model.Price{
+			InputPrice:         0.002,
+			OutputPrice:        0.01,
+			CachedPrice:        0.0001,
+			CacheCreationPrice: 0.0025,
+		},
+		RetryTimes: 5,
+		Config: model.NewModelConfig(
+			model.WithModelConfigMaxContextTokens(1000000),
+			model.WithModelConfigMaxOutputTokens(128000),
 			model.WithModelConfigToolChoice(true),
 			model.WithModelConfigVision(true),
 		),

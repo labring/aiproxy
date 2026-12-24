@@ -1,21 +1,10 @@
 package anthropic
 
 import (
-	"regexp"
-	"strconv"
 	"strings"
 
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	relayutils "github.com/labring/aiproxy/core/relay/utils"
-)
-
-var (
-	claudeFamilyAfterVersionPattern = regexp.MustCompile(
-		`(?i)^claude-(\d+)(?:-(\d+))?-(opus|sonnet|haiku)(?:-|$)`,
-	)
-	claudeFamilyBeforeVersionPattern = regexp.MustCompile(
-		`(?i)^claude-(opus|sonnet|haiku)-(\d+)(?:-(\d+))?(?:-|$)`,
-	)
 )
 
 func shouldAutoUseAdaptiveThinking(model string) bool {
@@ -42,7 +31,7 @@ func isClaudeAdaptiveThinkingModel(model string) bool {
 		return true
 	}
 
-	family, major, minor, ok := parseClaudeFamilyVersion(model)
+	family, major, minor, ok := relayutils.ParseClaudeFamilyVersion(model)
 	if !ok {
 		return true
 	}
@@ -64,12 +53,19 @@ func isClaudeAdaptiveThinkingModel(model string) bool {
 }
 
 func isClaudeAdaptiveOnlyModel(model string) bool {
-	family, major, minor, ok := parseClaudeFamilyVersion(model)
+	family, major, minor, ok := relayutils.ParseClaudeFamilyVersion(model)
 	if !ok {
 		return false
 	}
 
-	return family == "opus" && major == 4 && minor >= 7
+	switch family {
+	case "opus":
+		return (major == 4 && minor >= 7) || (major == 5 && minor >= 5) || major > 5
+	case "sonnet":
+		return (major == 5 && minor >= 6) || major > 5
+	default:
+		return false
+	}
 }
 
 func isClaudeMythosPreview(model string) bool {
@@ -77,50 +73,6 @@ func isClaudeMythosPreview(model string) bool {
 
 	return strings.Contains(model, "claude-mythos-preview") ||
 		strings.Contains(model, "mythos-preview")
-}
-
-func parseClaudeFamilyVersion(model string) (family string, major, minor int, ok bool) {
-	model = strings.ToLower(model)
-
-	if matches := claudeFamilyAfterVersionPattern.FindStringSubmatch(model); len(matches) == 4 {
-		major, err := strconv.Atoi(matches[1])
-		if err != nil {
-			return "", 0, 0, false
-		}
-
-		minor := 0
-		if matches[2] != "" {
-			parsedMinor, convErr := strconv.Atoi(matches[2])
-			if convErr != nil {
-				return "", 0, 0, false
-			}
-
-			minor = parsedMinor
-		}
-
-		return matches[3], major, minor, true
-	}
-
-	if matches := claudeFamilyBeforeVersionPattern.FindStringSubmatch(model); len(matches) == 4 {
-		major, err := strconv.Atoi(matches[2])
-		if err != nil {
-			return "", 0, 0, false
-		}
-
-		minor := 0
-		if matches[3] != "" {
-			parsedMinor, convErr := strconv.Atoi(matches[3])
-			if convErr != nil {
-				return "", 0, 0, false
-			}
-
-			minor = parsedMinor
-		}
-
-		return matches[1], major, minor, true
-	}
-
-	return "", 0, 0, false
 }
 
 func normalizeClaudeThinking(

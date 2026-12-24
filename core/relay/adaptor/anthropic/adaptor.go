@@ -80,6 +80,8 @@ const (
 
 func ModelDefaultMaxTokens(model string) int {
 	switch {
+	case strings.Contains(model, "opus-5-6"), strings.Contains(model, "sonnet-5-6"):
+		return 64000
 	case strings.Contains(model, "opus-4-5"):
 		return 64000
 	case strings.Contains(model, "sonnet-4-5"):

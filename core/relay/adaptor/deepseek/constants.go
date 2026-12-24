@@ -11,14 +11,15 @@ var ModelList = []model.ModelConfig{
 		Type:  mode.ChatCompletions,
 		Owner: model.ModelOwnerDeepSeek,
 		Price: model.Price{
-			InputPrice:  0.00014,
-			CachedPrice: 0.0000028,
-			OutputPrice: 0.00028,
+			InputPrice:  0.0003,
+			CachedPrice: 0.000006,
+			OutputPrice: 0.0012,
 		},
 		Config: model.NewModelConfig(
-			model.WithModelConfigMaxContextTokens(1000000),
-			model.WithModelConfigMaxOutputTokens(384000),
+			model.WithModelConfigMaxContextTokens(1048576),
+			model.WithModelConfigMaxOutputTokens(393216),
 			model.WithModelConfigToolChoice(true),
+			model.WithModelConfigVision(true),
 		),
 	},
 

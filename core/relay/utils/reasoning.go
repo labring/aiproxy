@@ -1,11 +1,21 @@
 package utils
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/bytedance/sonic/ast"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
+)
+
+var (
+	claudeFamilyAfterVersionPattern = regexp.MustCompile(
+		`(?i)^claude-(\d+)(?:-(\d+))?-(opus|sonnet|haiku)(?:-|$)`,
+	)
+	claudeFamilyBeforeVersionPattern = regexp.MustCompile(
+		`(?i)^claude-(opus|sonnet|haiku)-(\d+)(?:-(\d+))?(?:-|$)`,
+	)
 )
 
 func ParseOpenAIReasoning(req *relaymodel.GeneralOpenAIRequest) relaymodel.NormalizedReasoning {
@@ -714,13 +724,78 @@ func GeminiThinkingLevelForModel(
 	}
 }
 
+func ParseClaudeFamilyVersion(model string) (family string, major, minor int, ok bool) {
+	model = strings.ToLower(model)
+
+	if matches := claudeFamilyAfterVersionPattern.FindStringSubmatch(model); len(matches) == 4 {
+		major, err := strconv.Atoi(matches[1])
+		if err != nil {
+			return "", 0, 0, false
+		}
+
+		minor := 0
+		if matches[2] != "" {
+			parsedMinor, convErr := strconv.Atoi(matches[2])
+			if convErr != nil {
+				return "", 0, 0, false
+			}
+
+			minor = parsedMinor
+		}
+
+		return matches[3], major, minor, true
+	}
+
+	if matches := claudeFamilyBeforeVersionPattern.FindStringSubmatch(model); len(matches) == 4 {
+		major, err := strconv.Atoi(matches[2])
+		if err != nil {
+			return "", 0, 0, false
+		}
+
+		minor := 0
+		if matches[3] != "" {
+			parsedMinor, convErr := strconv.Atoi(matches[3])
+			if convErr != nil {
+				return "", 0, 0, false
+			}
+
+			minor = parsedMinor
+		}
+
+		return matches[1], major, minor, true
+	}
+
+	return "", 0, 0, false
+}
+
 func ClaudeUsesAdaptiveThinking(modelName string) bool {
 	modelName = strings.ToLower(modelName)
 
-	return strings.Contains(modelName, "mythos") ||
+	if strings.Contains(modelName, "mythos") ||
 		strings.Contains(modelName, "opus-4-6") ||
 		strings.Contains(modelName, "sonnet-4-6") ||
-		strings.Contains(modelName, "opus-4-7")
+		strings.Contains(modelName, "opus-4-7") {
+		return true
+	}
+
+	family, major, minor, ok := ParseClaudeFamilyVersion(modelName)
+	if !ok {
+		return false
+	}
+
+	switch {
+	case major < 4:
+		return false
+	case major > 4:
+		return true
+	}
+
+	switch family {
+	case "opus", "sonnet", "haiku":
+		return minor >= 6
+	default:
+		return false
+	}
 }
 
 func AliSupportsThinkingBudget(modelName string) bool {

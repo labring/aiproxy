@@ -377,6 +377,99 @@ func TestConvertGeminiRequestToStruct_Opus47OmitsSamplingParams(t *testing.T) {
 	}
 }
 
+func TestConvertGeminiRequestToStruct_Claude56AdaptiveOnlyAndSampling(t *testing.T) {
+	for _, modelName := range []string{"claude-opus-5-6", "claude-sonnet-5-6"} {
+		t.Run(modelName+"/disabled strips thinking and sampling", func(t *testing.T) {
+			requestJSON := `{
+				"contents": [{"role": "user", "parts": [{"text": "Hello"}]}],
+				"generationConfig": {
+					"temperature": 0.7,
+					"topP": 0.9,
+					"thinkingConfig": {"thinkingBudget": 0}
+				}
+			}`
+
+			req, err := http.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1beta/models/"+modelName+":generateContent",
+				strings.NewReader(requestJSON),
+			)
+			if err != nil {
+				t.Fatalf("failed to create request: %v", err)
+			}
+
+			claudeReq, err := anthropic.ConvertGeminiRequestToStruct(&meta.Meta{
+				ActualModel: modelName,
+				OriginModel: modelName,
+			}, req)
+			if err != nil {
+				t.Fatalf("ConvertGeminiRequestToStruct failed: %v", err)
+			}
+
+			if claudeReq.Thinking != nil {
+				t.Fatalf("expected Thinking to be nil, got %+v", claudeReq.Thinking)
+			}
+
+			if claudeReq.Temperature != nil || claudeReq.TopP != nil || claudeReq.TopK != 0 {
+				t.Fatalf(
+					"expected sampling params to be omitted, got temp=%v topP=%v topK=%d",
+					claudeReq.Temperature,
+					claudeReq.TopP,
+					claudeReq.TopK,
+				)
+			}
+		})
+
+		t.Run(modelName+"/adaptive preserves max_tokens and omits topP", func(t *testing.T) {
+			requestJSON := `{
+				"contents": [{"role": "user", "parts": [{"text": "Hello"}]}],
+				"generationConfig": {
+					"maxOutputTokens": 1000,
+					"topP": 0.98,
+					"thinkingConfig": {"thinkingBudget": 16384}
+				}
+			}`
+
+			req, err := http.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1beta/models/"+modelName+":generateContent",
+				strings.NewReader(requestJSON),
+			)
+			if err != nil {
+				t.Fatalf("failed to create request: %v", err)
+			}
+
+			claudeReq, err := anthropic.ConvertGeminiRequestToStruct(&meta.Meta{
+				ActualModel: modelName,
+				OriginModel: modelName,
+			}, req)
+			if err != nil {
+				t.Fatalf("ConvertGeminiRequestToStruct failed: %v", err)
+			}
+
+			if claudeReq.MaxTokens != 1000 {
+				t.Fatalf("expected MaxTokens 1000, got %d", claudeReq.MaxTokens)
+			}
+
+			if claudeReq.Thinking == nil ||
+				claudeReq.Thinking.Type != relaymodel.ClaudeThinkingTypeAdaptive {
+				t.Fatalf("expected adaptive thinking, got %+v", claudeReq.Thinking)
+			}
+
+			if claudeReq.OutputConfig == nil || claudeReq.OutputConfig.Effort == nil ||
+				*claudeReq.OutputConfig.Effort != "high" {
+				t.Fatalf("expected effort high, got %+v", claudeReq.OutputConfig)
+			}
+
+			if claudeReq.TopP != nil {
+				t.Fatalf("expected TopP to be nil, got %v", *claudeReq.TopP)
+			}
+		})
+	}
+}
+
 func TestClaudeGeminiUsageIncludesCache(t *testing.T) {
 	m := &meta.Meta{ActualModel: "claude-sonnet-4"}
 	usage := relaymodel.ClaudeUsage{
