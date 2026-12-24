@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic"
-	"github.com/labring/aiproxy/core/common"
 )
 
 type ConsumeError struct {
@@ -91,41 +90,25 @@ func SearchConsumeError(
 		)
 
 		if requestID == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "request_id ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "request_id LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "request_id"))
 
 			values = append(values, likePattern(keyword))
 		}
 
 		if group == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "group_id ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "group_id LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "group_id"))
 
 			values = append(values, likePattern(keyword))
 		}
 
 		if tokenName == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "token_name ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "token_name LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "token_name"))
 
 			values = append(values, likePattern(keyword))
 		}
 
 		if model == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "model ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "model LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "model"))
 
 			values = append(values, likePattern(keyword))
 		}

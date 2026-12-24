@@ -27,7 +27,7 @@ type Option struct {
 func GetAllOption() ([]*Option, error) {
 	var options []*Option
 
-	err := DB.Where("key IN (?)", optionKeys).Find(&options).Error
+	err := DB.Where(map[string]any{"key": optionKeys}).Find(&options).Error
 	return options, err
 }
 
@@ -38,7 +38,7 @@ func GetOption(key string) (*Option, error) {
 
 	var option Option
 
-	err := DB.Where("key = ?", key).First(&option).Error
+	err := DB.Where(map[string]any{"key": key}).First(&option).Error
 
 	return &option, err
 }

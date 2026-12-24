@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/labring/aiproxy/core/common"
 	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
@@ -224,30 +223,15 @@ func GetGroupMCPs(
 		)
 
 		if id == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "id ILIKE ? ESCAPE '!'")
-				values = append(values, likePattern(keyword))
-			} else {
-				conditions = append(conditions, "id LIKE ? ESCAPE '!'")
-				values = append(values, likePattern(keyword))
-			}
-		}
-
-		if !common.UsingSQLite {
-			conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		} else {
-			conditions = append(conditions, "name LIKE ? ESCAPE '!'")
+			conditions = append(conditions, likeCondition(tx, "id"))
 			values = append(values, likePattern(keyword))
 		}
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "description ILIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		} else {
-			conditions = append(conditions, "description LIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		}
+		conditions = append(conditions, likeCondition(tx, "name"))
+		values = append(values, likePattern(keyword))
+
+		conditions = append(conditions, likeCondition(tx, "description"))
+		values = append(values, likePattern(keyword))
 
 		if len(conditions) > 0 {
 			tx = tx.Where(fmt.Sprintf("(%s)", strings.Join(conditions, " OR ")), values...)

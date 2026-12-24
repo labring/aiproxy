@@ -8,12 +8,10 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic"
-	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/common/config"
 	"github.com/labring/aiproxy/core/monitor"
 	"github.com/labring/aiproxy/core/relay/mode"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -297,7 +295,7 @@ func (f ChannelFilter) apply(tx *gorm.DB) *gorm.DB {
 	}
 
 	if f.Key != "" {
-		tx = tx.Where("key = ?", f.Key)
+		tx = tx.Where(map[string]any{"key": f.Key})
 	}
 
 	if f.Type != 0 {
@@ -370,56 +368,32 @@ func SearchChannels(
 		}
 
 		if filter.Name == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "name LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "name"))
 
 			values = append(values, likePattern(keyword))
 		}
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "remark ILIKE ? ESCAPE '!'")
-		} else {
-			conditions = append(conditions, "remark LIKE ? ESCAPE '!'")
-		}
+		conditions = append(conditions, likeCondition(tx, "remark"))
 
 		values = append(values, likePattern(keyword))
 
 		if filter.Key == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "key ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "key LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "key"))
 
 			values = append(values, likePattern(keyword))
 		}
 
 		if filter.BaseURL == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "base_url ILIKE ? ESCAPE '!'")
-			} else {
-				conditions = append(conditions, "base_url LIKE ? ESCAPE '!'")
-			}
+			conditions = append(conditions, likeCondition(tx, "base_url"))
 
 			values = append(values, likePattern(keyword))
 		}
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "models ILIKE ? ESCAPE '!'")
-		} else {
-			conditions = append(conditions, "models LIKE ? ESCAPE '!'")
-		}
+		conditions = append(conditions, likeCondition(tx, "models"))
 
 		values = append(values, likePattern(keyword))
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "sets ILIKE ? ESCAPE '!'")
-		} else {
-			conditions = append(conditions, "sets LIKE ? ESCAPE '!'")
-		}
+		conditions = append(conditions, likeCondition(tx, "sets"))
 
 		values = append(values, likePattern(keyword))
 
@@ -481,10 +455,7 @@ func UpdateChannel(channel *Channel, update *ChannelPatch) (err error) {
 		}
 	}
 
-	result := DB.Model(channel).
-		Clauses(clause.Returning{}).
-		Where("id = ?", channel.ID).
-		Updates(update)
+	result := updateReturning(DB.Where("id = ?", channel.ID), channel, update, nil)
 	if result.Error == nil && result.RowsAffected == 0 {
 		current, err := GetChannelByID(channel.ID)
 		if err != nil {

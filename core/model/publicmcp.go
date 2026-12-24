@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic"
-	"github.com/labring/aiproxy/core/common"
 	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
@@ -398,62 +397,27 @@ func GetPublicMCPs(
 		)
 
 		if id == "" {
-			if !common.UsingSQLite {
-				conditions = append(conditions, "id ILIKE ? ESCAPE '!'")
-				values = append(values, likePattern(keyword))
-			} else {
-				conditions = append(conditions, "id LIKE ? ESCAPE '!'")
-				values = append(values, likePattern(keyword))
-			}
-		}
-
-		if !common.UsingSQLite {
-			conditions = append(conditions, "name ILIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		} else {
-			conditions = append(conditions, "name LIKE ? ESCAPE '!'")
+			conditions = append(conditions, likeCondition(tx, "id"))
 			values = append(values, likePattern(keyword))
 		}
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "name_cn ILIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		} else {
-			conditions = append(conditions, "name_cn LIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		}
+		conditions = append(conditions, likeCondition(tx, "name"))
+		values = append(values, likePattern(keyword))
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "description ILIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		} else {
-			conditions = append(conditions, "description LIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		}
+		conditions = append(conditions, likeCondition(tx, "name_cn"))
+		values = append(values, likePattern(keyword))
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "description_cn ILIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		} else {
-			conditions = append(conditions, "description_cn LIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		}
+		conditions = append(conditions, likeCondition(tx, "description"))
+		values = append(values, likePattern(keyword))
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "readme ILIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		} else {
-			conditions = append(conditions, "readme LIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		}
+		conditions = append(conditions, likeCondition(tx, "description_cn"))
+		values = append(values, likePattern(keyword))
 
-		if !common.UsingSQLite {
-			conditions = append(conditions, "readme_cn ILIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		} else {
-			conditions = append(conditions, "readme_cn LIKE ? ESCAPE '!'")
-			values = append(values, likePattern(keyword))
-		}
+		conditions = append(conditions, likeCondition(tx, "readme"))
+		values = append(values, likePattern(keyword))
+
+		conditions = append(conditions, likeCondition(tx, "readme_cn"))
+		values = append(values, likePattern(keyword))
 
 		if len(conditions) > 0 {
 			tx = tx.Where(fmt.Sprintf("(%s)", strings.Join(conditions, " OR ")), values...)

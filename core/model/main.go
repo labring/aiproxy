@@ -30,12 +30,14 @@ func chooseDB(envName string) (*gorm.DB, error) {
 	dsn := os.Getenv(envName)
 
 	switch {
-	case strings.HasPrefix(dsn, "postgres"):
+	case strings.HasPrefix(dsn, "postgres://"), strings.HasPrefix(dsn, "postgresql://"):
 		// Use PostgreSQL
 		log.Info("using PostgreSQL as database")
 
 		return OpenPostgreSQL(dsn)
-	default:
+	case strings.HasPrefix(dsn, "mysql://"):
+		return OpenMySQL(dsn)
+	case dsn == "":
 		// Use SQLite
 		absPath, err := filepath.Abs(common.SQLitePath)
 		if err != nil {
@@ -44,9 +46,12 @@ func chooseDB(envName string) (*gorm.DB, error) {
 
 		log.Info("SQL_DSN not set, using SQLite as database: ", absPath)
 
-		common.UsingSQLite = true
-
 		return OpenSQLite(absPath)
+	default:
+		return nil, fmt.Errorf(
+			"unsupported %s: expected postgres://, postgresql:// or mysql://",
+			envName,
+		)
 	}
 }
 
@@ -84,15 +89,25 @@ func OpenPostgreSQL(dsn string) (*gorm.DB, error) {
 }
 
 func OpenMySQL(dsn string) (*gorm.DB, error) {
-	return gorm.Open(mysql.New(mysql.Config{
-		DSN: strings.TrimPrefix(dsn, "mysql://"),
-	}), &gorm.Config{
-		PrepareStmt:                              true, // precompile SQL
-		TranslateError:                           true,
-		Logger:                                   newDBLogger(),
-		DisableForeignKeyConstraintWhenMigrating: false,
-		IgnoreRelationshipsWhenMigrating:         false,
-	})
+	cfg, err := mysqlConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg.ParseTime = true
+	// Match PostgreSQL and SQLite for idempotent updates. Store conflicts
+	// are resolved by reading the winning row, not by the affected row count.
+	cfg.ClientFoundRows = true
+	// Do not keep one server cursor per distinct statement on OceanBase.
+	return gorm.Open(
+		mysqlDialect{&mysql.Dialector{Config: &mysql.Config{DSN: cfg.FormatDSN(), DSNConfig: cfg}}},
+		&gorm.Config{
+			TranslateError:                           true,
+			Logger:                                   newDBLogger(),
+			DisableForeignKeyConstraintWhenMigrating: false,
+			IgnoreRelationshipsWhenMigrating:         false,
+		},
+	)
 }
 
 func OpenSQLite(sqlitePath string) (*gorm.DB, error) {
@@ -131,6 +146,7 @@ func InitDB() error {
 		return fmt.Errorf("failed to initialize database: %w", err)
 	}
 
+	common.UsingSQLite = DB.Name() == "sqlite"
 	setDBConns(DB)
 
 	if config.DisableAutoMigrateDB {
@@ -208,9 +224,13 @@ func tokenKeyHashNeedsBackfill(migrator gorm.Migrator) (bool, error) {
 
 	var id int
 
-	err := DB.Raw(
-		"SELECT id FROM tokens WHERE key_hash = '' AND key != '' LIMIT 1",
-	).Scan(&id).Error
+	err := DB.Model(&Token{}).
+		Select("id").
+		Where("key_hash = ''").
+		Not(map[string]any{"key": ""}).
+		Limit(1).
+		Scan(&id).
+		Error
 
 	return id != 0, err
 }
@@ -257,7 +277,7 @@ func migrateTokenKeyHash() error {
 	for {
 		err = DB.Model(&Token{}).
 			Select("id", "key").
-			Where("id > ? AND key != '' AND key_hash = ''", lastID).
+			Where("id > ? AND key_hash = ''", lastID).Not(map[string]any{"key": ""}).
 			Order("id").
 			Limit(tokenKeyHashMigrationBatch).
 			Find(&batch).Error
@@ -366,14 +386,8 @@ func migrateLogDBBackend(batchSize int) {
 	}
 }
 
-func migrateLogDB(batchSize int) error {
-	// Pre-migration cleanup to remove expired data
-	err := preMigrationCleanup(batchSize)
-	if err != nil {
-		log.Warn("failed to perform pre-migration cleanup: ", err.Error())
-	}
-
-	err = LogDB.AutoMigrate(
+func migrateLogTables(db *gorm.DB) error {
+	return db.AutoMigrate(
 		&Log{},
 		&GroupChannelLog{},
 		&RequestDetail{},
@@ -393,6 +407,16 @@ func migrateLogDB(batchSize int) error {
 		&GroupChannelSummaryMinute{},
 		&GroupChannelTokenSummaryMinute{},
 	)
+}
+
+func migrateLogDB(batchSize int) error {
+	// Pre-migration cleanup to remove expired data
+	err := preMigrationCleanup(batchSize)
+	if err != nil {
+		log.Warn("failed to perform pre-migration cleanup: ", err.Error())
+	}
+
+	err = migrateLogTables(LogDB)
 	if err != nil {
 		return err
 	}
@@ -543,7 +567,7 @@ func CloseDB() error {
 func ignoreNoSuchTable(err error) bool {
 	message := err.Error()
 	return strings.Contains(message, "no such table") ||
-		strings.Contains(message, "does not exist")
+		strings.Contains(message, "does not exist") || strings.Contains(message, "doesn't exist")
 }
 
 // preMigrationCleanup cleans up expired logs and request details before migration

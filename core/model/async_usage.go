@@ -473,6 +473,6 @@ func CleanupFinishedAsyncUsages(olderThan time.Duration, batchSize int) error {
 
 	return LogDB.
 		Session(&gorm.Session{SkipDefaultTransaction: true}).
-		Where("id IN (?)", subQuery).
+		Where("id IN (?)", limitedIDs(subQuery)).
 		Delete(&AsyncUsageInfo{}).Error
 }

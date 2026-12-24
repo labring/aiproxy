@@ -63,6 +63,8 @@ func (znf *ZeroNullFloat64) Scan(value any) error {
 	}
 
 	switch v := value.(type) {
+	case []byte:
+		return znf.Scan(string(v))
 	case string:
 		vf, err := strconv.ParseFloat(v, 64)
 		if err != nil {
@@ -101,6 +103,8 @@ func (zni *ZeroNullInt64) Scan(value any) error {
 	}
 
 	switch v := value.(type) {
+	case []byte:
+		return zni.Scan(string(v))
 	case int:
 		*zni = ZeroNullInt64(v)
 	case int64:
