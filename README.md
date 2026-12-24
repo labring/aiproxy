@@ -178,7 +178,6 @@ LOG_SQL_DSN=mysql://app:pass@mysql:3306/aiproxy_logs?charset=utf8mb4
 
 - Create the databases first with `utf8mb4` and the case-sensitive `utf8mb4_bin` collation. Automatic migration requires permission to create and alter tables and create indexes. Changing a DSN does not copy existing data.
 - The driver also accepts `mysql://app:pass@tcp(host:3306)/aiproxy`. It always enables `parseTime` and `clientFoundRows`. Check the server's `max_allowed_packet` when storing large request details.
-- With a MySQL primary and Redis, each token authentication checks the shared cache first so a peer's local cache cannot mask a status change.
 - Run `bash scripts/check-mysql.sh oceanbase` from the repository root to test migrations, restarts and model operations. Use `mysql` or `seekdb` for the other engines. The script requires Go, Docker and OpenSSL and removes its disposable database and Redis containers on exit.
 
 #### **Feature Toggles**

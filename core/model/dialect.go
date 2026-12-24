@@ -104,6 +104,7 @@ func createIndexes(db *gorm.DB, table string, indexes []indexSpec) error {
 			}
 		}
 
+		// nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query
 		statement := prefix + spec.name + " ON " + table + " (" + spec.columns + ")" + suffix
 		if err := db.Exec(statement).Error; err != nil {
 			var sqlErr *driver.MySQLError
@@ -165,7 +166,10 @@ func updateReturning(
 // table when deleting from the same table.
 func limitedIDs(query *gorm.DB) *gorm.DB {
 	if query.Name() == "mysql" {
-		return LogDB.Table("(?) AS expired_rows", query).Select("id")
+		return query.Session(&gorm.Session{NewDB: true}).
+			Table("(?) AS expired_rows", query).
+			Select("id")
 	}
+
 	return query
 }

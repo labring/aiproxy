@@ -99,15 +99,7 @@ func CacheSetToken(token *TokenCache) error {
 
 func CacheGetTokenByHash(keyHash string) (*TokenCache, error) {
 	cacheKey := getTokenCacheKey(keyHash)
-	// A peer can disable or delete a token while this instance still has
-	// its old status. Check the shared cache first for MySQL deployments.
-	getLocal := func() (*TokenCache, bool, bool) {
-		if common.RedisEnabled && DB.Name() == "mysql" {
-			return nil, false, false
-		}
-		return cacheGetModelLocal(cacheKey, cloneTokenCache)
-	}
-	if tokenCache, notFound, ok := getLocal(); ok {
+	if tokenCache, notFound, ok := cacheGetModelLocal(cacheKey, cloneTokenCache); ok {
 		if notFound {
 			return nil, NotFoundError(ErrTokenNotFound)
 		}
@@ -134,7 +126,9 @@ func CacheGetTokenByHash(keyHash string) (*TokenCache, error) {
 	tokenCache, notFound, loaded, err := loadWithLocalKeyLock(
 		modelCacheLoadLocker,
 		cacheKey,
-		getLocal,
+		func() (*TokenCache, bool, bool) {
+			return cacheGetModelLocal(cacheKey, cloneTokenCache)
+		},
 		func() (*TokenCache, error) {
 			token, err := GetTokenByKeyHash(keyHash)
 			if err != nil {

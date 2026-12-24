@@ -1,10 +1,10 @@
-//go:build mysql_integration
-
 //nolint:testpackage
 package model
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,50 +15,35 @@ import (
 	"github.com/labring/aiproxy/core/common"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
 	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 )
 
-// TestMySQLIntegration uses only the disposable services started by scripts/check-mysql.sh.
+// TestMySQLIntegration covers migrations from scratch and across a restart,
+// the background index builders, and the model operations whose SQL differs
+// from PostgreSQL. It starts disposable MySQL and Redis containers, or uses the
+// servers scripts/check-mysql.sh exposes through its probe ports.
 func TestMySQLIntegration(t *testing.T) {
-	port := os.Getenv("PROBE_SQL_PORT")
+	dsn, redisAddr := mysqlIntegrationEndpoints(t)
 
-	redisPort := os.Getenv("PROBE_REDIS_PORT")
-	if port == "" || redisPort == "" {
-		t.Skip("use scripts/check-mysql.sh")
-	}
-
-	user := os.Getenv("PROBE_USER")
-	if user == "" {
-		user = "root"
-	}
-
-	database := os.Getenv("PROBE_DB")
-	if database == "" {
-		database = "probe"
-	}
-
-	t.Setenv(
-		"SQL_DSN",
-		fmt.Sprintf(
-			"mysql://%s:%s@127.0.0.1:%s/%s?charset=utf8mb4",
-			user,
-			os.Getenv("PROBE_PASSWORD"),
-			port,
-			database,
-		),
-	)
+	t.Setenv("SQL_DSN", dsn)
 
 	open := func() *gorm.DB {
 		db, err := chooseDB("SQL_DSN")
 		require.NoError(t, err)
+
+		// The port accepts connections before the server finishes starting.
+		require.NoError(t, pingWithRetry(db, 15*time.Second))
+
 		return db
 	}
 	oldDB, oldLog, oldRDB, enabled, sqlite := DB, LogDB, common.RDB, common.RedisEnabled, common.UsingSQLite
 	DB = open()
 	LogDB = DB
 	common.UsingSQLite = false
-	common.RDB = redis.NewClient(&redis.Options{Addr: "127.0.0.1:" + redisPort})
+	common.RDB = redis.NewClient(&redis.Options{Addr: redisAddr})
 	common.RedisEnabled = true
 	t.Cleanup(func() {
 		modelLocalCache.Flush()
@@ -111,11 +96,116 @@ func TestMySQLIntegration(t *testing.T) {
 
 	t.Run("token", checkMySQLToken)
 	t.Run("mutations", checkMySQLMutations)
+	t.Run("period", checkMySQLPeriodReset)
 	t.Run("lease", checkMySQLLease)
 	t.Run("summary", checkMySQLSummary)
 	t.Run("store", checkMySQLStore)
 	t.Run("queries", checkMySQLQueries)
 	t.Run("mixed", checkMixedDatabases)
+}
+
+func mysqlIntegrationEndpoints(t *testing.T) (dsn, redisAddr string) {
+	t.Helper()
+
+	// Other MySQL-compatible engines are reached through the ports that
+	// scripts/check-mysql.sh exports.
+	probeSQLPort, probeRedisPort := os.Getenv("PROBE_SQL_PORT"), os.Getenv("PROBE_REDIS_PORT")
+	if probeSQLPort != "" && probeRedisPort != "" {
+		user, database := os.Getenv("PROBE_USER"), os.Getenv("PROBE_DB")
+		if user == "" {
+			user = "root"
+		}
+
+		if database == "" {
+			database = "probe"
+		}
+
+		dsn = fmt.Sprintf(
+			"mysql://%s:%s@127.0.0.1:%s/%s?charset=utf8mb4",
+			user,
+			os.Getenv("PROBE_PASSWORD"),
+			probeSQLPort,
+			database,
+		)
+
+		return dsn, net.JoinHostPort("127.0.0.1", probeRedisPort)
+	}
+
+	const (
+		password = "aiproxy"
+		database = "aiproxy_test"
+	)
+
+	ctx := t.Context()
+	server := startTestContainer(t, ctx, testcontainers.ContainerRequest{
+		Image:        "mysql:8.4",
+		ExposedPorts: []string{"3306/tcp"},
+		Env: map[string]string{
+			"MYSQL_ROOT_PASSWORD": password,
+			"MYSQL_DATABASE":      database,
+		},
+		// The documented setup compares identifiers case-sensitively.
+		Cmd:        []string{"--character-set-server=utf8mb4", "--collation-server=utf8mb4_bin"},
+		WaitingFor: wait.ForListeningPort("3306/tcp").WithStartupTimeout(2 * time.Minute),
+	})
+	cache := startTestContainer(t, ctx, testcontainers.ContainerRequest{
+		Image:        "redis:7-alpine",
+		ExposedPorts: []string{"6379/tcp"},
+		WaitingFor:   wait.ForListeningPort("6379/tcp"),
+	})
+
+	serverHost, err := server.Host(ctx)
+	require.NoError(t, err)
+
+	serverPort, err := server.MappedPort(ctx, "3306")
+	require.NoError(t, err)
+
+	redisHost, err := cache.Host(ctx)
+	require.NoError(t, err)
+
+	redisPort, err := cache.MappedPort(ctx, "6379")
+	require.NoError(t, err)
+
+	dsn = fmt.Sprintf(
+		"mysql://root:%s@%s/%s?charset=utf8mb4",
+		password,
+		net.JoinHostPort(serverHost, serverPort.Port()),
+		database,
+	)
+
+	return dsn, net.JoinHostPort(redisHost, redisPort.Port())
+}
+
+func startTestContainer(
+	t *testing.T,
+	ctx context.Context,
+	req testcontainers.ContainerRequest,
+) testcontainers.Container {
+	t.Helper()
+
+	container, err := testcontainers.GenericContainer(
+		ctx,
+		testcontainers.GenericContainerRequest{ContainerRequest: req, Started: true},
+	)
+	require.NoError(t, err)
+
+	// The test context is already canceled when cleanup functions run.
+	t.Cleanup(func() { require.NoError(t, container.Terminate(context.Background())) })
+
+	return container
+}
+
+func pingWithRetry(db *gorm.DB, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+
+	for {
+		err := db.Exec("SELECT 1").Error
+		if err == nil || !time.Now().Before(deadline) {
+			return err
+		}
+
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 func checkMySQLToken(t *testing.T) {
@@ -132,9 +222,15 @@ func checkMySQLToken(t *testing.T) {
 	dbToken, err := GetTokenByID(token.ID)
 	require.NoError(t, err)
 	require.Equal(t, TokenStatusDisabled, dbToken.Status)
+
+	// The local entry is updated in place.
+	_, err = GetTokenByKeyForAuth(token.Key)
+	require.ErrorContains(t, err, "disabled")
 	t.Run("cached", func(t *testing.T) {
-		// Reproduce another process retaining its pre-update local entry.
-		cacheSetModelLocal(getTokenCacheKey(token.KeyHash), token.ToTokenCache(), cloneTokenCache)
+		// An instance without a local entry reads the new status from the
+		// shared cache, under the key hash read back from MySQL.
+		modelLocalCache.Flush()
+
 		_, err := GetTokenByKeyForAuth(token.Key)
 		require.ErrorContains(t, err, "disabled")
 	})
@@ -295,6 +391,44 @@ func checkMySQLQueries(t *testing.T) {
 		_, total, err := SearchGroup("PROBE", 1, 10, "", 0)
 		require.NoError(t, err)
 		require.Positive(t, total)
+
+		// The key column is a reserved word, and the LIKE wildcards in a
+		// keyword are matched literally without regard to case.
+		group := Group{ID: "search"}
+		require.NoError(t, DB.Create(&group).Error)
+
+		names := []string{"Rate_100%", "RateX100Q", "bang!name", "bangXname", "plain"}
+		for _, name := range names {
+			require.NoError(
+				t,
+				DB.Create(&Token{Name: EmptyNullString(name), GroupID: group.ID}).Error,
+			)
+		}
+
+		for keyword, want := range map[string]int64{
+			"":     int64(len(names)),
+			"_":    1,
+			"%":    1,
+			"!":    1,
+			"rAtE": 2,
+			"NAME": 2,
+		} {
+			_, total, err := SearchGroupTokens(group.ID, keyword, 1, 10, "", 0, "", "")
+			require.NoError(t, err, keyword)
+			require.Equal(t, want, total, keyword)
+		}
+	})
+	t.Run("zero_time", func(t *testing.T) {
+		// Unset timestamps are stored as NULL, which strict MySQL accepts.
+		group := Group{ID: "zero_time"}
+		require.NoError(t, DB.Create(&group).Error)
+
+		token := Token{Name: "zero_time", GroupID: group.ID}
+		require.NoError(t, DB.Create(&token).Error)
+		stored, err := GetTokenByID(token.ID)
+		require.NoError(t, err)
+		require.True(t, stored.ExpiredAt.IsZero())
+		require.True(t, stored.PeriodLastUpdateTime.IsZero())
 	})
 	t.Run("ip_groups", func(t *testing.T) {
 		for _, group := range []string{"A,B", "B", "B"} {
@@ -322,6 +456,36 @@ func checkMySQLQueries(t *testing.T) {
 		var count int64
 		require.NoError(t, LogDB.Model(&Log{}).Count(&count).Error)
 		require.EqualValues(t, 2, count)
+	})
+	t.Run("async_cleanup", func(t *testing.T) {
+		// Each call deletes one batch through a derived table.
+		old := time.Now().Add(-2 * time.Hour)
+
+		rows := []AsyncUsageInfo{
+			{RequestID: "done_old_1", Status: AsyncUsageStatusCompleted, UpdatedAt: old},
+			{RequestID: "done_old_2", Status: AsyncUsageStatusFailed, UpdatedAt: old},
+			{RequestID: "done_old_3", Status: AsyncUsageStatusCompleted, UpdatedAt: old},
+			{RequestID: "pending_old", Status: AsyncUsageStatusPending, UpdatedAt: old},
+			{RequestID: "done_new", Status: AsyncUsageStatusCompleted, UpdatedAt: time.Now()},
+		}
+		for _, row := range rows {
+			require.NoError(t, LogDB.Create(&row).Error)
+		}
+
+		for range 3 {
+			require.NoError(t, CleanupFinishedAsyncUsages(time.Hour, 1))
+		}
+
+		for rowID, want := range map[string]int64{
+			"done_old_1": 0, "done_old_2": 0, "done_old_3": 0, "pending_old": 1, "done_new": 1,
+		} {
+			var count int64
+			require.NoError(
+				t,
+				LogDB.Model(&AsyncUsageInfo{}).Where("request_id = ?", rowID).Count(&count).Error,
+			)
+			require.Equal(t, want, count, rowID)
+		}
 	})
 	t.Run("maintenance", func(t *testing.T) { require.NoError(t, optimizeLog()) })
 	t.Run("large_detail", func(t *testing.T) {
@@ -361,6 +525,8 @@ func checkMySQLMutations(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, rotated.Key)
 	require.Equal(t, HashTokenKey(key), rotated.KeyHash)
+	require.Equal(t, "changed", string(rotated.Name))
+
 	_, err = GetTokenByKeyForAuth(key)
 	require.NoError(t, err)
 	require.NoError(t, DeleteGroupTokensByIDs("other", []int{token.ID}))
@@ -372,6 +538,14 @@ func checkMySQLMutations(t *testing.T) {
 	_, err = GetTokenByKeyForAuth(key)
 	require.ErrorContains(t, err, "invalid token")
 
+	// Missing rows report not found instead of touching the cache.
+	require.ErrorIs(t, DeleteTokenByID(token.ID), gorm.ErrRecordNotFound)
+	require.ErrorIs(
+		t,
+		UpdateTokenStatus(token.ID, TokenStatusDisabled, "probe"),
+		gorm.ErrRecordNotFound,
+	)
+
 	channel := Channel{Name: "before", Key: "test", Type: 1}
 	require.NoError(t, DB.Create(&channel).Error)
 
@@ -381,6 +555,57 @@ func checkMySQLMutations(t *testing.T) {
 	channels, _, err := SearchChannels("AFTER", 1, 10, ChannelFilter{Key: "test"}, "")
 	require.NoError(t, err)
 	require.Len(t, channels, 1)
+}
+
+func checkMySQLPeriodReset(t *testing.T) {
+	const missing = 1 << 30
+
+	group := Group{ID: "period"}
+	require.NoError(t, DB.Create(&group).Error)
+
+	last := time.Now().Add(-25 * time.Hour)
+	token := Token{
+		Name:                 "period",
+		GroupID:              group.ID,
+		UsedAmount:           5,
+		PeriodQuota:          10,
+		PeriodType:           PeriodTypeDaily,
+		PeriodLastUpdateTime: last,
+	}
+	require.NoError(t, DB.Create(&token).Error)
+
+	// The cache is populated so the reset has a shared entry to update.
+	_, err := GetTokenByKeyForAuth(token.Key)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, ResetTokenPeriodUsage(missing), gorm.ErrRecordNotFound)
+
+	require.NoError(t, ResetTokenPeriodUsage(token.ID))
+
+	reset, err := GetTokenByID(token.ID)
+	require.NoError(t, err)
+	require.Equal(t, 5.0, reset.PeriodLastUpdateAmount)
+	require.True(t, reset.PeriodLastUpdateTime.After(last))
+	// The new period starts on a day boundary, otherwise every request resets again.
+	require.True(
+		t,
+		utcDayStart(reset.PeriodLastUpdateTime).Equal(reset.PeriodLastUpdateTime),
+	)
+	needsReset, err := reset.NeedsPeriodReset()
+	require.NoError(t, err)
+	require.False(t, needsReset)
+
+	cacheKey := getTokenCacheKey(token.KeyHash)
+	amount, err := common.RDB.HGet(t.Context(), cacheKey, "plua").Result()
+	require.NoError(t, err)
+	require.Equal(t, "5", amount)
+
+	raw, err := common.RDB.HGet(t.Context(), cacheKey, "plut").Result()
+	require.NoError(t, err)
+
+	var cachedAt redisTime
+	require.NoError(t, cachedAt.ScanRedis(raw))
+	require.True(t, time.Time(cachedAt).Equal(reset.PeriodLastUpdateTime))
 }
 
 func checkMySQLLease(t *testing.T) {

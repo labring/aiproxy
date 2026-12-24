@@ -179,7 +179,6 @@ LOG_SQL_DSN=mysql://app:pass@mysql:3306/aiproxy_logs?charset=utf8mb4
 
 - 先创建数据库，使用 `utf8mb4` 和区分大小写的 `utf8mb4_bin` 排序规则。自动迁移需要建表、修改表和创建索引的权限。修改连接串不会搬迁原有数据。
 - 也支持 `mysql://app:pass@tcp(host:3306)/aiproxy`。驱动始终启用 `parseTime` 和 `clientFoundRows`。保存大请求详情时请检查服务端的 `max_allowed_packet`。
-- 多实例共用 MySQL 主库和 Redis 时，每次令牌鉴权先查共享缓存，避免其他实例继续使用本地缓存中的旧状态。
 - 在仓库根目录运行 `bash scripts/check-mysql.sh oceanbase` 验证迁移、重启及读写。参数也可选 `mysql` 或 `seekdb`。脚本使用 Go、Docker 和 OpenSSL，退出时清理临时数据库及 Redis 容器。
 
 #### **功能开关**

@@ -1257,14 +1257,10 @@ func ResetTokenPeriodUsage(id int) error {
 			return errors.New("next period start time is zero")
 		}
 
-		// Perform the reset with the lock held - update period last update time and amount
+		// Perform the reset with the lock held - update period last update time and amount.
+		// The row was read under the lock, so its key_hash is already loaded.
 		result := tx.
 			Model(token).
-			Clauses(clause.Returning{
-				Columns: []clause.Column{
-					{Name: "key_hash"},
-				},
-			}).
 			Where("id = ?", id).
 			Updates(
 				map[string]any{
