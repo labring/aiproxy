@@ -17,10 +17,23 @@ func ResolveModelName(originModel, actualModel string) string {
 		originModel,
 		actualModel,
 	); modelName != "" {
+		// A public alias does not describe the destination, so a recognized
+		// destination model wins over it.
+		if modelName == originModel && !isClaudeModelID(originModel) &&
+			isClaudeModelID(actualModel) {
+			return actualModel
+		}
+
 		return modelName
 	}
 
 	return relayutils.PreferredModelName(originModel, actualModel)
+}
+
+func isClaudeModelID(model string) bool {
+	_, _, _, ok := relayutils.ParseClaudeFamilyVersion(model)
+
+	return ok
 }
 
 func isForcedToolChoice(choiceType string) bool {
