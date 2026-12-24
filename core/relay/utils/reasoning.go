@@ -315,7 +315,7 @@ func ApplyReasoningToClaudeRequest(
 	}
 
 	if ClaudeUsesAdaptiveThinking(modelName) {
-		effortString := ClaudeOutputEffort(reasoning)
+		effortString := ClaudeOutputEffortForModel(modelName, reasoning)
 		*thinking = &relaymodel.ClaudeThinking{
 			Type: relaymodel.ClaudeThinkingTypeAdaptive,
 		}
@@ -714,10 +714,34 @@ func GeminiThinkingLevelForModel(
 	}
 }
 
+// Claude56Model identifies the Opus and Sonnet 5.6 model IDs, including
+// provider-qualified IDs. These models distinguish xhigh from max effort.
+func Claude56Model(modelName string) bool {
+	modelName = strings.ToLower(modelName)
+	for _, name := range []string{"claude-opus-5-6", "claude-sonnet-5-6"} {
+		if modelName == name || strings.HasSuffix(modelName, "."+name) ||
+			strings.HasSuffix(modelName, "/"+name) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func ClaudeOutputEffortForModel(modelName string, reasoning relaymodel.NormalizedReasoning) string {
+	if Claude56Model(modelName) &&
+		ReasoningToOpenAIEffort(reasoning) == relaymodel.ReasoningEffortXHigh {
+		return relaymodel.ReasoningEffortXHigh
+	}
+
+	return ClaudeOutputEffort(reasoning)
+}
+
 func ClaudeUsesAdaptiveThinking(modelName string) bool {
 	modelName = strings.ToLower(modelName)
 
-	return strings.Contains(modelName, "mythos") ||
+	return Claude56Model(modelName) ||
+		strings.Contains(modelName, "mythos") ||
 		strings.Contains(modelName, "opus-4-6") ||
 		strings.Contains(modelName, "sonnet-4-6") ||
 		strings.Contains(modelName, "opus-4-7")

@@ -212,6 +212,10 @@ func openAIConvertRequest(
 		claudeRequest.ToolChoice = claudeToolChoice
 	}
 
+	if err := validateToolChoice(resolvedModel, toolChoiceType); err != nil {
+		return nil, err
+	}
+
 	applyThinkingConstraints(&claudeRequest, toolChoiceType, maxTokensWithoutThinking)
 	applySamplingConstraints(resolvedModel, &claudeRequest)
 

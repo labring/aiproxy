@@ -139,6 +139,10 @@ func ConvertGeminiRequestToStruct(
 		toolChoiceType, _ = choice["type"].(string)
 	}
 
+	if err := validateToolChoice(resolvedModel, toolChoiceType); err != nil {
+		return nil, err
+	}
+
 	applyThinkingConstraints(&claudeReq, toolChoiceType, maxTokensWithoutThinking)
 	applySamplingConstraints(resolvedModel, &claudeReq)
 
