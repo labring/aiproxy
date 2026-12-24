@@ -3,6 +3,7 @@ package anthropic
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -56,10 +57,21 @@ func ConvertGeminiRequestToStruct(
 		return nil, err
 	}
 
+	caps := utils.ClaudeCapabilitiesFor(resolvedModel)
+	tools := convertGeminiTools(geminiReq)
+
+	choice := convertGeminiToolConfig(geminiReq, len(tools) > 0)
+
+	choiceType, _ := choice["type"].(string)
+	if err := validateToolChoice(resolvedModel, caps, choiceType); err != nil {
+		return nil, err
+	}
+
 	// Convert to Claude format
 	claudeReq := relaymodel.ClaudeRequest{
 		Model:     meta.ActualModel,
-		MaxTokens: ModelDefaultMaxTokens(resolvedModel),
+		MaxTokens: caps.DefaultMaxTokens,
+		Tools:     tools,
 		Messages:  []relaymodel.ClaudeMessage{},
 		System:    convertGeminiSystemInstruction(geminiReq),
 	}
@@ -99,6 +111,10 @@ func ConvertGeminiRequestToStruct(
 			claudeReq.TopP = geminiReq.GenerationConfig.TopP
 		}
 
+		if topK := geminiReq.GenerationConfig.TopK; topK > 0 && topK <= math.MaxInt32 {
+			claudeReq.TopK = int(topK)
+		}
+
 		if geminiReq.GenerationConfig.MaxOutputTokens != nil {
 			claudeReq.MaxTokens = *geminiReq.GenerationConfig.MaxOutputTokens
 		}
@@ -113,34 +129,19 @@ func ConvertGeminiRequestToStruct(
 		reasoning = utils.ParseGeminiReasoning(geminiReq.GenerationConfig.ThinkingConfig)
 	}
 
-	utils.ApplyReasoningToClaudeRequest(
-		resolvedModel,
+	caps.ApplyReasoning(
 		&claudeReq.MaxTokens,
 		&claudeReq.Thinking,
 		&claudeReq.OutputConfig,
 		reasoning,
 	)
 
-	if claudeReq.Thinking != nil {
-		normalizeClaudeThinking(
-			resolvedModel,
-			&claudeReq.MaxTokens,
-			&claudeReq.Thinking,
-			&claudeReq.OutputConfig,
-		)
+	if choice != nil {
+		claudeReq.ToolChoice = choice
 	}
 
-	// Convert tools
-	claudeReq.Tools = convertGeminiTools(geminiReq)
-	claudeReq.ToolChoice = convertGeminiToolConfig(geminiReq)
-
-	toolChoiceType := ""
-	if choice, ok := claudeReq.ToolChoice.(map[string]any); ok {
-		toolChoiceType, _ = choice["type"].(string)
-	}
-
-	applyThinkingConstraints(&claudeReq, toolChoiceType, maxTokensWithoutThinking)
-	applySamplingConstraints(resolvedModel, &claudeReq)
+	applyThinkingConstraints(&claudeReq, choiceType, maxTokensWithoutThinking)
+	applySamplingConstraints(caps, &claudeReq)
 
 	return &claudeReq, nil
 }
@@ -796,7 +797,10 @@ func convertGeminiFunctionDeclaration(fn map[string]any) relaymodel.ClaudeTool {
 	}
 }
 
-func convertGeminiToolConfig(geminiReq *relaymodel.GeminiChatRequest) any {
+func convertGeminiToolConfig(
+	geminiReq *relaymodel.GeminiChatRequest,
+	hasTools bool,
+) map[string]any {
 	if geminiReq.ToolConfig == nil {
 		return nil
 	}
@@ -815,7 +819,7 @@ func convertGeminiToolConfig(geminiReq *relaymodel.GeminiChatRequest) any {
 		return map[string]any{"type": relaymodel.ToolChoiceAny}
 	case relaymodel.GeminiFunctionCallingModeNone:
 		// Claude rejects tool_choice on requests that declare no tools
-		if len(convertGeminiTools(geminiReq)) > 0 {
+		if hasTools {
 			return map[string]any{"type": relaymodel.ToolChoiceNone}
 		}
 	}

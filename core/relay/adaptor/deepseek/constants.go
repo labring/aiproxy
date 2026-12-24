@@ -10,6 +10,8 @@ var ModelList = []model.ModelConfig{
 		Model: "deepseek-v4-flash",
 		Type:  mode.ChatCompletions,
 		Owner: model.ModelOwnerDeepSeek,
+		// Use the official fixed peak rates. model.PriceCondition cannot express
+		// workdays or Chinese statutory holidays for off-peak pricing.
 		Price: model.Price{
 			InputPrice:  0.0003,
 			CachedPrice: 0.000006,

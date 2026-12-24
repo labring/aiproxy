@@ -339,6 +339,7 @@ func TestConvertGeminiRequestToStruct_Opus47OmitsSamplingParams(t *testing.T) {
 		],
 		"generationConfig": {
 			"temperature": 0.7,
+			"topK": 40,
 			"topP": 0.9
 		}
 	}`
@@ -385,6 +386,7 @@ func TestConvertGeminiRequestToStruct_Claude56AdaptiveOnlyAndSampling(t *testing
 				"generationConfig": {
 					"temperature": 0.7,
 					"topP": 0.9,
+					"topK": 40,
 					"thinkingConfig": {"thinkingBudget": 0}
 				}
 			}`
@@ -819,4 +821,23 @@ func TestConvertGeminiRequestToStruct_AllowedFunctionNamesMultiple(t *testing.T)
 			t.Fatalf("expected 2 tools, got %d", len(claudeReq.Tools))
 		}
 	})
+}
+
+func TestGeminiClaude46KeepsTopK(t *testing.T) {
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/v1beta/models/claude-sonnet-4-6:generateContent", strings.NewReader(`{
+			"contents":[{"role":"user","parts":[{"text":"hi"}]}],
+			"generationConfig":{"topK":40}
+		}`))
+
+	got, err := anthropic.ConvertGeminiRequestToStruct(&meta.Meta{
+		ActualModel: "claude-sonnet-4-6",
+	}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.TopK != 40 {
+		t.Fatalf("expected top_k=40, got %d", got.TopK)
+	}
 }

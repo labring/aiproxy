@@ -1,15 +1,12 @@
 package anthropic
 
 import (
+	"fmt"
 	"strings"
 
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	relayutils "github.com/labring/aiproxy/core/relay/utils"
 )
-
-func shouldAutoUseAdaptiveThinking(model string) bool {
-	return isClaudeMythosPreview(model) || isClaudeAdaptiveThinkingModel(model)
-}
 
 func ResolveModelName(originModel, actualModel string) string {
 	if modelName := relayutils.FirstMatchingModelName(
@@ -26,168 +23,19 @@ func ResolveModelName(originModel, actualModel string) string {
 	return relayutils.PreferredModelName(originModel, actualModel)
 }
 
-func isClaudeAdaptiveThinkingModel(model string) bool {
-	if isClaudeMythosPreview(model) {
-		return true
-	}
-
-	family, major, minor, ok := relayutils.ParseClaudeFamilyVersion(model)
-	if !ok {
-		return true
-	}
-
-	switch {
-	case major < 4:
-		return false
-	case major > 4:
-		return true
-	}
-
-	switch family {
-	case "opus", "sonnet", "haiku":
-	default:
-		return true
-	}
-
-	return minor >= 6
+func isForcedToolChoice(choiceType string) bool {
+	return choiceType == relaymodel.ToolChoiceAny || choiceType == relaymodel.ToolChoiceTypeTool
 }
 
-func isClaudeAdaptiveOnlyModel(model string) bool {
-	family, major, minor, ok := relayutils.ParseClaudeFamilyVersion(model)
-	if !ok {
-		return false
+func validateToolChoice(model string, caps relayutils.ClaudeCapabilities, choiceType string) error {
+	if isForcedToolChoice(choiceType) && !caps.SupportsForcedToolChoice {
+		return fmt.Errorf(
+			"invalid tool_choice: %s does not support forced tool choice (use auto or none)",
+			model,
+		)
 	}
 
-	switch family {
-	case "opus":
-		return (major == 4 && minor >= 7) || (major == 5 && minor >= 5) || major > 5
-	case "sonnet":
-		return (major == 5 && minor >= 6) || major > 5
-	default:
-		return false
-	}
-}
-
-func isClaudeMythosPreview(model string) bool {
-	model = strings.ToLower(model)
-
-	return strings.Contains(model, "claude-mythos-preview") ||
-		strings.Contains(model, "mythos-preview")
-}
-
-func normalizeClaudeThinking(
-	model string,
-	maxTokens *int,
-	thinking **relaymodel.ClaudeThinking,
-	outputConfig **relaymodel.ClaudeOutputConfig,
-) {
-	if thinking == nil || *thinking == nil {
-		return
-	}
-
-	currentThinking := *thinking
-	if currentThinking == nil {
-		return
-	}
-
-	currentOutputConfig := func() *relaymodel.ClaudeOutputConfig {
-		if outputConfig == nil {
-			return nil
-		}
-		return *outputConfig
-	}
-
-	switch currentThinking.Type {
-	case relaymodel.ClaudeThinkingTypeDisabled:
-		currentThinking.BudgetTokens = 0
-
-		if outputConfig != nil {
-			*outputConfig = nil
-		}
-
-		if isClaudeMythosPreview(model) || isClaudeAdaptiveOnlyModel(model) {
-			*thinking = nil
-		}
-
-		return
-	case relaymodel.ClaudeThinkingTypeAdaptive:
-		if !isClaudeAdaptiveThinkingModel(model) && !isClaudeMythosPreview(model) {
-			currentThinking.Type = relaymodel.ClaudeThinkingTypeEnabled
-			if outputConfig != nil && *outputConfig != nil && (*outputConfig).Effort != nil {
-				currentThinking.BudgetTokens = relayutils.ReasoningToBudget(
-					relaymodel.NormalizedReasoning{
-						Specified: true,
-						Effort:    relaymodel.NormalizeReasoningEffort(*(*outputConfig).Effort),
-					},
-				)
-			}
-
-			adjustThinkingBudgetTokens(maxTokens, &currentThinking.BudgetTokens)
-
-			if outputConfig != nil {
-				*outputConfig = nil
-			}
-
-			return
-		}
-
-		if outputConfig != nil {
-			if *outputConfig == nil || (*outputConfig).Effort == nil {
-				effort := relayutils.ClaudeOutputEffort(
-					relayutils.ParseClaudeReasoning(currentThinking, currentOutputConfig()),
-				)
-				*outputConfig = &relaymodel.ClaudeOutputConfig{Effort: &effort}
-			}
-		}
-
-		currentThinking.BudgetTokens = 0
-
-		return
-	case "", relaymodel.ClaudeThinkingTypeEnabled:
-		if shouldAutoUseAdaptiveThinking(model) {
-			effort := relayutils.ClaudeOutputEffort(
-				relayutils.ParseClaudeReasoning(currentThinking, currentOutputConfig()),
-			)
-			currentThinking.Type = relaymodel.ClaudeThinkingTypeAdaptive
-			currentThinking.BudgetTokens = 0
-
-			if outputConfig != nil {
-				*outputConfig = &relaymodel.ClaudeOutputConfig{Effort: &effort}
-			}
-
-			return
-		}
-
-		currentThinking.Type = relaymodel.ClaudeThinkingTypeEnabled
-		adjustThinkingBudgetTokens(maxTokens, &currentThinking.BudgetTokens)
-
-		if outputConfig != nil {
-			*outputConfig = nil
-		}
-
-		return
-	default:
-		if shouldAutoUseAdaptiveThinking(model) {
-			effort := relayutils.ClaudeOutputEffort(
-				relayutils.ParseClaudeReasoning(currentThinking, currentOutputConfig()),
-			)
-			currentThinking.Type = relaymodel.ClaudeThinkingTypeAdaptive
-			currentThinking.BudgetTokens = 0
-
-			if outputConfig != nil {
-				*outputConfig = &relaymodel.ClaudeOutputConfig{Effort: &effort}
-			}
-
-			return
-		}
-
-		currentThinking.Type = relaymodel.ClaudeThinkingTypeEnabled
-		adjustThinkingBudgetTokens(maxTokens, &currentThinking.BudgetTokens)
-
-		if outputConfig != nil {
-			*outputConfig = nil
-		}
-	}
+	return nil
 }
 
 // applyThinkingConstraints drops manual thinking when the tool choice forces
@@ -203,9 +51,8 @@ func applyThinkingConstraints(
 		return
 	}
 
-	forced := toolChoiceType == relaymodel.ToolChoiceAny ||
-		toolChoiceType == relaymodel.ToolChoiceTypeTool
-	if forced && request.Thinking.Type == relaymodel.ClaudeThinkingTypeEnabled {
+	if isForcedToolChoice(toolChoiceType) &&
+		request.Thinking.Type == relaymodel.ClaudeThinkingTypeEnabled {
 		request.Thinking = nil
 		request.MaxTokens = maxTokensWithoutThinking
 
@@ -221,10 +68,13 @@ func applyThinkingConstraints(
 }
 
 // applySamplingConstraints clears sampling parameters that Claude rejects on
-// models where custom sampling is unsupported (Opus 4.7+) and drops top_p when
+// models where custom sampling is unsupported and drops top_p when
 // both temperature and top_p are set.
-func applySamplingConstraints(model string, request *relaymodel.ClaudeRequest) {
-	if isClaudeAdaptiveOnlyModel(model) {
+func applySamplingConstraints(
+	caps relayutils.ClaudeCapabilities,
+	request *relaymodel.ClaudeRequest,
+) {
+	if caps.AdaptiveOnly {
 		request.Temperature = nil
 		request.TopP = nil
 		request.TopK = 0
@@ -235,32 +85,5 @@ func applySamplingConstraints(model string, request *relaymodel.ClaudeRequest) {
 	if request.Temperature != nil && request.TopP != nil {
 		// Claude does not allow both temperature and top_p to be specified
 		request.TopP = nil
-	}
-}
-
-// adjustThinkingBudgetTokens adjusts thinking.budget_tokens to ensure it's less than max_tokens
-// according to the following rules:
-// 1. If budget_tokens is 0 or >= max_tokens, set it to max_tokens / 2
-// 2. If budget_tokens < 1024, set it to 1024
-// 3. If max_tokens is still <= budget_tokens, set max_tokens to budget_tokens * 2
-func adjustThinkingBudgetTokens(maxTokens, budgetTokens *int) {
-	if budgetTokens == nil {
-		return
-	}
-
-	if *budgetTokens == 0 {
-		*budgetTokens = 1024
-	}
-
-	if *budgetTokens < 1024 {
-		*budgetTokens = 1024
-	}
-
-	if maxTokens == nil {
-		return
-	}
-
-	if *maxTokens <= *budgetTokens {
-		*maxTokens = max(*budgetTokens+1, 2048)
 	}
 }

@@ -3,6 +3,7 @@ package anthropic_test
 import (
 	"bytes"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/bytedance/sonic"
@@ -315,4 +316,78 @@ func TestGeminiConvertRequest_ThinkingWithToolChoiceAndSampling(t *testing.T) {
 		require.NotNil(t, claudeReq.Thinking)
 		assert.Nil(t, claudeReq.Temperature)
 	})
+}
+
+func TestClaudeForcedToolChoice(t *testing.T) {
+	const (
+		openAI = `{"messages":[{"role":"user","content":"hi"}],` +
+			`"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}],`
+		gemini = `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],` +
+			`"tools":[{"functionDeclarations":[{"name":"f","parameters":{"type":"object"}}]}],`
+	)
+
+	for _, tt := range []struct {
+		name, model, body, want string
+	}{
+		{"required", "claude-opus-5-6", openAI + `"tool_choice":"required"}`, ""},
+		{"named", "claude-sonnet-5-6", openAI + `"reasoning_effort":"high",` +
+			`"tool_choice":{"type":"function","function":{"name":"f"}}}`, ""},
+		{"bedrock", "global.anthropic.claude-opus-5-6", openAI + `"tool_choice":"any"}`, ""},
+		{"missing tools", "claude-opus-5-6", `{"tool_choice":"required"}`, ""},
+		{"auto", "claude-opus-5-6", openAI + `"tool_choice":"auto"}`, `{"type":"auto"}`},
+		{"none", "claude-sonnet-5-6", openAI + `"tool_choice":"none"}`, `{"type":"none"}`},
+		{"4.6 named", "claude-opus-4-6", openAI +
+			`"tool_choice":{"type":"function","function":{"name":"f"}}}`, `{"type":"tool","name":"f"}`},
+	} {
+		t.Run("OpenAI/"+tt.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+				"/v1/chat/completions", bytes.NewBufferString(tt.body))
+			got, err := anthropic.OpenAIConvertRequest(&meta.Meta{
+				ActualModel: tt.model, Mode: mode.ChatCompletions,
+			}, req)
+			checkToolChoice(t, got, err, tt.want, tt.model)
+		})
+	}
+
+	for _, tt := range []struct {
+		name, model, config, want string
+	}{
+		{"any", "claude-sonnet-5-6", `"mode":"ANY"`, ""},
+		{"named", "global.anthropic.claude-opus-5-6", `"mode":"ANY","allowedFunctionNames":["f"]`, ""},
+		{"auto", "claude-sonnet-5-6", `"mode":"AUTO"`, `{"type":"auto"}`},
+		{"none", "claude-opus-5-6", `"mode":"NONE"`, `{"type":"none"}`},
+		{"4.6 any", "claude-sonnet-4-6", `"mode":"ANY"`, `{"type":"any"}`},
+		{
+			"4.6 named", "claude-opus-4-6", `"mode":"ANY","allowedFunctionNames":["f"]`,
+			`{"type":"tool","name":"f"}`,
+		},
+	} {
+		t.Run("Gemini/"+tt.name, func(t *testing.T) {
+			body := gemini + `"toolConfig":{"functionCallingConfig":{` + tt.config + `}}}`
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+				"/v1beta/models/"+tt.model+":generateContent", bytes.NewBufferString(body))
+			got, err := anthropic.ConvertGeminiRequestToStruct(&meta.Meta{
+				ActualModel: tt.model, Mode: mode.Gemini,
+			}, req)
+			checkToolChoice(t, got, err, tt.want, tt.model)
+		})
+	}
+}
+
+func checkToolChoice(t *testing.T, got *relaymodel.ClaudeRequest, err error, want, model string) {
+	t.Helper()
+
+	if want == "" {
+		require.ErrorContains(t, err, "forced tool choice")
+		assert.ErrorContains(t, err, model)
+		assert.Nil(t, got)
+
+		return
+	}
+
+	require.NoError(t, err)
+
+	data, err := sonic.Marshal(got.ToolChoice)
+	require.NoError(t, err)
+	assert.JSONEq(t, want, string(data))
 }
