@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,6 +24,12 @@ func shouldAutoUseAdaptiveThinking(model string) bool {
 }
 
 func ResolveModelName(originModel, actualModel string) string {
+	// The destination model governs 5.6's request constraints, even when the
+	// public alias contains "claude" and would otherwise win resolution.
+	if relayutils.Claude56Model(actualModel) {
+		return actualModel
+	}
+
 	if modelName := relayutils.FirstMatchingModelName(
 		func(modelName string) bool {
 			modelName = strings.ToLower(modelName)
@@ -64,6 +71,10 @@ func isClaudeAdaptiveThinkingModel(model string) bool {
 }
 
 func isClaudeAdaptiveOnlyModel(model string) bool {
+	if relayutils.Claude56Model(model) {
+		return true
+	}
+
 	family, major, minor, ok := parseClaudeFamilyVersion(model)
 	if !ok {
 		return false
@@ -181,7 +192,8 @@ func normalizeClaudeThinking(
 
 		if outputConfig != nil {
 			if *outputConfig == nil || (*outputConfig).Effort == nil {
-				effort := relayutils.ClaudeOutputEffort(
+				effort := relayutils.ClaudeOutputEffortForModel(
+					model,
 					relayutils.ParseClaudeReasoning(currentThinking, currentOutputConfig()),
 				)
 				*outputConfig = &relaymodel.ClaudeOutputConfig{Effort: &effort}
@@ -193,7 +205,8 @@ func normalizeClaudeThinking(
 		return
 	case "", relaymodel.ClaudeThinkingTypeEnabled:
 		if shouldAutoUseAdaptiveThinking(model) {
-			effort := relayutils.ClaudeOutputEffort(
+			effort := relayutils.ClaudeOutputEffortForModel(
+				model,
 				relayutils.ParseClaudeReasoning(currentThinking, currentOutputConfig()),
 			)
 			currentThinking.Type = relaymodel.ClaudeThinkingTypeAdaptive
@@ -216,7 +229,8 @@ func normalizeClaudeThinking(
 		return
 	default:
 		if shouldAutoUseAdaptiveThinking(model) {
-			effort := relayutils.ClaudeOutputEffort(
+			effort := relayutils.ClaudeOutputEffortForModel(
+				model,
 				relayutils.ParseClaudeReasoning(currentThinking, currentOutputConfig()),
 			)
 			currentThinking.Type = relaymodel.ClaudeThinkingTypeAdaptive
@@ -236,6 +250,19 @@ func normalizeClaudeThinking(
 			*outputConfig = nil
 		}
 	}
+}
+
+func validateToolChoice(model, choice string) error {
+	if relayutils.Claude56Model(model) &&
+		(choice == relaymodel.ToolChoiceAny || choice == relaymodel.ToolChoiceTypeTool) {
+		return fmt.Errorf(
+			"%s does not support forced tool choice %q; use auto or none",
+			model,
+			choice,
+		)
+	}
+
+	return nil
 }
 
 // applyThinkingConstraints drops manual thinking when the tool choice forces
@@ -269,7 +296,7 @@ func applyThinkingConstraints(
 }
 
 // applySamplingConstraints clears sampling parameters that Claude rejects on
-// models where custom sampling is unsupported (Opus 4.7+) and drops top_p when
+// models where custom sampling is unsupported and drops top_p when
 // both temperature and top_p are set.
 func applySamplingConstraints(model string, request *relaymodel.ClaudeRequest) {
 	if isClaudeAdaptiveOnlyModel(model) {

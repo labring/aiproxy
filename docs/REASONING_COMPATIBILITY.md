@@ -362,6 +362,7 @@ The proxy may emit two shapes.
 Mapping details:
 
 - `xhigh` -> Claude `output_config.effort=max`
+- Claude Opus 5.6 and Sonnet 5.6 support `xhigh` natively and receive `output_config.effort=xhigh`
 - `high` -> `high`
 - `medium` -> `medium`
 - `low`, `minimal`, and `none` map to `low` when adaptive output is used
