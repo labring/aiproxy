@@ -286,6 +286,7 @@ func TestDeepseekConvertRequestReasoning(t *testing.T) {
 
 func TestDeepseekV4FlashModelListAndReasoning(t *testing.T) {
 	var flashCfg coremodel.ModelConfig
+
 	found := false
 
 	for _, cfg := range ModelList {
