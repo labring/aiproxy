@@ -79,9 +79,16 @@ func TestClaude56OpenAIConversion(t *testing.T) {
 								assert.NotContains(t, out, "output_config")
 							} else {
 								assert.Equal(t, map[string]any{"type": "adaptive"}, out["thinking"])
+
+								// xhigh maps to max, as on the other adaptive Claude models.
+								want := effort
+								if want == "xhigh" {
+									want = "max"
+								}
+
 								assert.Equal(
 									t,
-									map[string]any{"effort": effort},
+									map[string]any{"effort": want},
 									out["output_config"],
 								)
 							}
@@ -172,11 +179,13 @@ func TestClaude56GeminiConversion(t *testing.T) {
 						assert.NotContains(t, out, "output_config")
 					} else {
 						assert.Equal(t, map[string]any{"type": "adaptive"}, out["thinking"])
-						assert.Equal(
-							t,
-							map[string]any{"effort": strings.ToLower(effort)},
-							out["output_config"],
-						)
+
+						want := strings.ToLower(effort)
+						if want == "xhigh" {
+							want = "max"
+						}
+
+						assert.Equal(t, map[string]any{"effort": want}, out["output_config"])
 					}
 				})
 			}

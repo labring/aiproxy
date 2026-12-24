@@ -361,7 +361,6 @@ effort 映射：
 其中：
 
 - `xhigh` -> Claude `output_config.effort=max`
-- Claude Opus 5.6 和 Sonnet 5.6 原生支持 `xhigh`，输出为 `output_config.effort=xhigh`
 - `high` -> `high`
 - `medium` -> `medium`
 - `low` / `minimal` / `none` 的 adaptive 输出强度会落到 `low`

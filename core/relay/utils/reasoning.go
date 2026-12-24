@@ -1,11 +1,21 @@
 package utils
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/bytedance/sonic/ast"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
+)
+
+var (
+	claudeFamilyAfterVersionPattern = regexp.MustCompile(
+		`^claude-(\d+)(?:-(\d+))?-(opus|sonnet|haiku)(?:-|$)`,
+	)
+	claudeFamilyBeforeVersionPattern = regexp.MustCompile(
+		`^claude-(opus|sonnet|haiku)-(\d+)(?:-(\d+))?(?:-|$)`,
+	)
 )
 
 func ParseOpenAIReasoning(req *relaymodel.GeneralOpenAIRequest) relaymodel.NormalizedReasoning {
@@ -301,21 +311,32 @@ func ApplyReasoningToClaudeRequest(
 	outputConfig **relaymodel.ClaudeOutputConfig,
 	reasoning relaymodel.NormalizedReasoning,
 ) {
+	ClaudeCapabilitiesFor(modelName).ApplyReasoning(maxTokens, thinking, outputConfig, reasoning)
+}
+
+func (caps ClaudeCapabilities) ApplyReasoning(
+	maxTokens *int,
+	thinking **relaymodel.ClaudeThinking,
+	outputConfig **relaymodel.ClaudeOutputConfig,
+	reasoning relaymodel.NormalizedReasoning,
+) {
 	if thinking == nil || outputConfig == nil || !reasoning.Specified {
 		return
 	}
 
 	if reasoning.Disabled || ReasoningToOpenAIEffort(reasoning) == relaymodel.ReasoningEffortNone {
-		*thinking = &relaymodel.ClaudeThinking{
-			Type: relaymodel.ClaudeThinkingTypeDisabled,
-		}
 		*outputConfig = nil
+		*thinking = nil
+
+		if !caps.AdaptiveOnly && !caps.mythosPreview {
+			*thinking = &relaymodel.ClaudeThinking{Type: relaymodel.ClaudeThinkingTypeDisabled}
+		}
 
 		return
 	}
 
-	if ClaudeUsesAdaptiveThinking(modelName) {
-		effortString := ClaudeOutputEffortForModel(modelName, reasoning)
+	if caps.Adaptive {
+		effortString := ClaudeOutputEffort(reasoning)
 		*thinking = &relaymodel.ClaudeThinking{
 			Type: relaymodel.ClaudeThinkingTypeAdaptive,
 		}
@@ -714,37 +735,95 @@ func GeminiThinkingLevelForModel(
 	}
 }
 
-// Claude56Model identifies the Opus and Sonnet 5.6 model IDs, including
-// provider-qualified IDs. These models distinguish xhigh from max effort.
-func Claude56Model(modelName string) bool {
-	modelName = strings.ToLower(modelName)
-	for _, name := range []string{"claude-opus-5-6", "claude-sonnet-5-6"} {
-		if modelName == name || strings.HasSuffix(modelName, "."+name) ||
-			strings.HasSuffix(modelName, "/"+name) {
-			return true
+func ParseClaudeFamilyVersion(model string) (family string, major, minor int, ok bool) {
+	model = strings.ToLower(strings.TrimSpace(model))
+	// Bedrock prefixes may include a region. Vertex revisions follow '@'.
+	if _, id, found := strings.Cut(model, "anthropic."); found {
+		model = id
+	}
+
+	model, _, _ = strings.Cut(model, "@")
+
+	var majorText, minorText string
+
+	if m := claudeFamilyBeforeVersionPattern.FindStringSubmatch(model); m != nil {
+		family, majorText, minorText = m[1], m[2], m[3]
+	} else if m := claudeFamilyAfterVersionPattern.FindStringSubmatch(model); m != nil {
+		majorText, minorText, family = m[1], m[2], m[3]
+	} else {
+		return "", 0, 0, false
+	}
+
+	major, err := strconv.Atoi(majorText)
+	if err != nil {
+		return "", 0, 0, false
+	}
+
+	// In IDs such as claude-opus-4-20250514 the date follows the major directly.
+	if minorText != "" && len(minorText) != 8 {
+		minor, err = strconv.Atoi(minorText)
+		if err != nil {
+			return "", 0, 0, false
 		}
 	}
 
-	return false
+	return family, major, minor, true
 }
 
-func ClaudeOutputEffortForModel(modelName string, reasoning relaymodel.NormalizedReasoning) string {
-	if Claude56Model(modelName) &&
-		ReasoningToOpenAIEffort(reasoning) == relaymodel.ReasoningEffortXHigh {
-		return relaymodel.ReasoningEffortXHigh
+type ClaudeCapabilities struct {
+	DefaultMaxTokens         int
+	Adaptive                 bool
+	AdaptiveOnly             bool
+	SupportsForcedToolChoice bool
+	mythosPreview            bool
+}
+
+func ClaudeCapabilitiesFor(model string) ClaudeCapabilities {
+	caps := ClaudeCapabilities{DefaultMaxTokens: 4096, SupportsForcedToolChoice: true}
+
+	family, major, minor, ok := ParseClaudeFamilyVersion(model)
+	if !ok {
+		model = strings.ToLower(model)
+
+		// Every Claude family since 4.6 uses adaptive thinking, so IDs of
+		// families this parser does not know keep it. Other models served
+		// through the Anthropic API expect the budget-based format.
+		caps.Adaptive = strings.Contains(model, "claude") ||
+			strings.Contains(model, "mythos")
+		caps.mythosPreview = strings.Contains(model, "mythos-preview")
+
+		return caps
 	}
 
-	return ClaudeOutputEffort(reasoning)
+	caps.Adaptive = major > 4 || (major == 4 && minor >= 6)
+
+	switch family {
+	case "opus":
+		caps.AdaptiveOnly = (major == 4 && minor >= 7) || (major == 5 && minor >= 5) || major > 5
+	case "sonnet":
+		caps.AdaptiveOnly = (major == 5 && minor >= 6) || major > 5
+	}
+
+	// Forced tool use is a separate restriction from adaptive-only thinking.
+	switch {
+	case major == 5 && minor == 6 && (family == "opus" || family == "sonnet"):
+		caps.SupportsForcedToolChoice = false
+		caps.DefaultMaxTokens = 64000
+	case major == 4 && minor == 1:
+		caps.DefaultMaxTokens = 204800
+	case major == 4 && (family == "sonnet" || (family == "opus" && minor == 5)):
+		caps.DefaultMaxTokens = 64000
+	case major == 4 && family == "opus":
+		caps.DefaultMaxTokens = 32768
+	case major == 3 && minor == 7:
+		caps.DefaultMaxTokens = 131072
+	}
+
+	return caps
 }
 
 func ClaudeUsesAdaptiveThinking(modelName string) bool {
-	modelName = strings.ToLower(modelName)
-
-	return Claude56Model(modelName) ||
-		strings.Contains(modelName, "mythos") ||
-		strings.Contains(modelName, "opus-4-6") ||
-		strings.Contains(modelName, "sonnet-4-6") ||
-		strings.Contains(modelName, "opus-4-7")
+	return ClaudeCapabilitiesFor(modelName).Adaptive
 }
 
 func AliSupportsThinkingBudget(modelName string) bool {

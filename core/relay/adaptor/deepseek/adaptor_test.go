@@ -283,3 +283,73 @@ func TestDeepseekConvertRequestReasoning(t *testing.T) {
 		assert.Nil(t, openAIReq.ReasoningEffort)
 	})
 }
+
+func TestDeepseekV4FlashModelListAndReasoning(t *testing.T) {
+	var flashCfg coremodel.ModelConfig
+
+	found := false
+
+	for _, cfg := range ModelList {
+		if cfg.Model == "deepseek-v4-flash" {
+			flashCfg = cfg
+			found = true
+			break
+		}
+	}
+
+	require.True(t, found, "missing deepseek-v4-flash from ModelList")
+	assert.Equal(t, mode.ChatCompletions, flashCfg.Type)
+	assert.Equal(t, coremodel.ModelOwnerDeepSeek, flashCfg.Owner)
+	assert.InDelta(t, 0.0003, float64(flashCfg.Price.InputPrice), 1e-9)
+	assert.InDelta(t, 0.000006, float64(flashCfg.Price.CachedPrice), 1e-9)
+	assert.InDelta(t, 0.0012, float64(flashCfg.Price.OutputPrice), 1e-9)
+
+	maxCtx, ok := flashCfg.MaxContextTokens()
+	require.True(t, ok)
+	assert.Equal(t, 1048576, maxCtx)
+
+	maxOut, ok := flashCfg.MaxOutputTokens()
+	require.True(t, ok)
+	assert.Equal(t, 393216, maxOut)
+
+	vision, ok := flashCfg.SupportVision()
+	require.True(t, ok)
+	assert.True(t, vision)
+
+	toolChoice, ok := flashCfg.SupportToolChoice()
+	require.True(t, ok)
+	assert.True(t, toolChoice)
+
+	a := &Adaptor{}
+	for effort, wantType := range map[string]string{
+		"none": relaymodel.ClaudeThinkingTypeDisabled,
+		"high": relaymodel.ClaudeThinkingTypeEnabled,
+	} {
+		t.Run("reasoning_effort="+effort, func(t *testing.T) {
+			m := meta.NewMeta(nil, mode.ChatCompletions, "deepseek-v4-flash", flashCfg)
+			req, err := http.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/chat/completions",
+				strings.NewReader(`{
+					"model":"deepseek-v4-flash",
+					"reasoning_effort":"`+effort+`",
+					"messages":[{"role":"user","content":"hello"}]
+				}`),
+			)
+			require.NoError(t, err)
+
+			result, err := a.ConvertRequest(m, nil, req)
+			require.NoError(t, err)
+
+			body, err := io.ReadAll(result.Body)
+			require.NoError(t, err)
+
+			var openAIReq relaymodel.GeneralOpenAIRequest
+			require.NoError(t, json.Unmarshal(body, &openAIReq))
+			require.NotNil(t, openAIReq.Thinking)
+			assert.Equal(t, wantType, openAIReq.Thinking.Type)
+			assert.Nil(t, openAIReq.ReasoningEffort)
+		})
+	}
+}

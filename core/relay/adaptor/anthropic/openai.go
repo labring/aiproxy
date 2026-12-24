@@ -59,6 +59,36 @@ func OpenAIConvertRequest(meta *meta.Meta, req *http.Request) (*relaymodel.Claud
 	return openAIConvertRequest(meta, req, adaptorConfig)
 }
 
+type claudeToolChoice struct {
+	Type                   string `json:"type"`
+	Name                   string `json:"name,omitempty"`
+	DisableParallelToolUse bool   `json:"disable_parallel_tool_use,omitempty"`
+}
+
+func convertOpenAIToolChoice(req *relaymodel.ClaudeOpenAIRequest) claudeToolChoice {
+	choice := claudeToolChoice{Type: relaymodel.ToolChoiceAuto}
+
+	switch value := req.ToolChoice.(type) {
+	case map[string]any:
+		if function, ok := value["function"].(map[string]any); ok {
+			choice.Type = relaymodel.ToolChoiceTypeTool
+			choice.Name, _ = function["name"].(string)
+		}
+	case string:
+		switch value {
+		case relaymodel.ToolChoiceNone:
+			choice.Type = relaymodel.ToolChoiceNone
+		case relaymodel.ToolChoiceRequired, relaymodel.ToolChoiceAny:
+			choice.Type = relaymodel.ToolChoiceAny
+		}
+	}
+
+	choice.DisableParallelToolUse = req.ParallelToolCalls != nil && !*req.ParallelToolCalls &&
+		choice.Type != relaymodel.ToolChoiceNone
+
+	return choice
+}
+
 //nolint:gocyclo
 func openAIConvertRequest(
 	meta *meta.Meta,
@@ -71,6 +101,13 @@ func openAIConvertRequest(
 
 	err := common.UnmarshalRequestReusable(req, &textRequest)
 	if err != nil {
+		return nil, err
+	}
+
+	caps := utils.ClaudeCapabilitiesFor(resolvedModel)
+
+	choice := convertOpenAIToolChoice(&textRequest)
+	if err := validateToolChoice(resolvedModel, caps, choice.Type); err != nil {
 		return nil, err
 	}
 
@@ -135,89 +172,45 @@ func openAIConvertRequest(
 	}
 
 	if claudeRequest.MaxTokens == 0 {
-		claudeRequest.MaxTokens = ModelDefaultMaxTokens(resolvedModel)
+		claudeRequest.MaxTokens = caps.DefaultMaxTokens
 	}
 
 	claudeRequest.StopSequences = utils.ParseOpenAIStopSequences(textRequest.Stop)
 
 	maxTokensWithoutThinking := claudeRequest.MaxTokens
-	toolChoiceType := ""
 
-	if reasoning.Specified {
-		utils.ApplyReasoningToClaudeRequest(
-			resolvedModel,
-			&claudeRequest.MaxTokens,
-			&claudeRequest.Thinking,
-			&claudeRequest.OutputConfig,
-			reasoning,
-		)
-
-		if claudeRequest.Thinking != nil && claudeRequest.Thinking.Type == "disabled" {
-			claudeRequest.Thinking = nil
-			claudeRequest.OutputConfig = nil
-		}
-	} else if utils.FirstMatchingModelName(
+	if !reasoning.Specified && utils.FirstMatchingModelName(
 		func(modelName string) bool {
 			return strings.Contains(strings.ToLower(modelName), "think")
 		},
 		meta.OriginModel,
 		meta.ActualModel,
 	) != "" {
-		thinkingType := relaymodel.ClaudeThinkingTypeEnabled
-		if shouldAutoUseAdaptiveThinking(resolvedModel) {
-			thinkingType = relaymodel.ClaudeThinkingTypeAdaptive
-		}
-
-		claudeRequest.Thinking = &relaymodel.ClaudeThinking{
-			Type: thinkingType,
+		// Implicit thinking uses medium adaptive effort or the minimum legacy budget.
+		reasoning = relaymodel.NormalizedReasoning{
+			Specified:    true,
+			Effort:       relaymodel.ReasoningEffortMedium,
+			BudgetTokens: new(1024),
 		}
 	}
 
-	if claudeRequest.Thinking != nil {
-		normalizeClaudeThinking(
-			resolvedModel,
+	if !reasoning.Disabled {
+		caps.ApplyReasoning(
 			&claudeRequest.MaxTokens,
 			&claudeRequest.Thinking,
 			&claudeRequest.OutputConfig,
+			reasoning,
 		)
 	}
 
+	toolChoiceType := ""
 	if len(claudeTools) > 0 {
-		claudeToolChoice := struct {
-			Type                   string `json:"type"`
-			Name                   string `json:"name,omitempty"`
-			DisableParallelToolUse bool   `json:"disable_parallel_tool_use,omitempty"`
-		}{Type: "auto"}
-		if choice, ok := textRequest.ToolChoice.(map[string]any); ok {
-			if function, ok := choice["function"].(map[string]any); ok {
-				claudeToolChoice.Type = relaymodel.RoleTool
-				name, _ := function["name"].(string)
-				claudeToolChoice.Name = name
-			}
-		} else if toolChoiceType, ok := textRequest.ToolChoice.(string); ok {
-			switch toolChoiceType {
-			case relaymodel.ToolChoiceNone:
-				claudeToolChoice.Type = relaymodel.ToolChoiceNone
-			case relaymodel.ToolChoiceRequired, relaymodel.ToolChoiceAny:
-				claudeToolChoice.Type = relaymodel.ToolChoiceAny
-			}
-		}
-
-		if textRequest.ParallelToolCalls != nil && !*textRequest.ParallelToolCalls &&
-			claudeToolChoice.Type != relaymodel.ToolChoiceNone {
-			claudeToolChoice.DisableParallelToolUse = true
-		}
-
-		toolChoiceType = claudeToolChoice.Type
-		claudeRequest.ToolChoice = claudeToolChoice
-	}
-
-	if err := validateToolChoice(resolvedModel, toolChoiceType); err != nil {
-		return nil, err
+		claudeRequest.ToolChoice = choice
+		toolChoiceType = choice.Type
 	}
 
 	applyThinkingConstraints(&claudeRequest, toolChoiceType, maxTokensWithoutThinking)
-	applySamplingConstraints(resolvedModel, &claudeRequest)
+	applySamplingConstraints(caps, &claudeRequest)
 
 	disableAutoImageURLToBase64 := autoImageURLToBase64Disabled(meta, adaptorConfig)
 

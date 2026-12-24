@@ -34,6 +34,16 @@ func TestModelDefaultMaxTokens(t *testing.T) {
 			convey.ShouldEqual,
 			204800,
 		)
+		convey.So(
+			anthropic.ModelDefaultMaxTokens("claude-opus-5-6"),
+			convey.ShouldEqual,
+			64000,
+		)
+		convey.So(
+			anthropic.ModelDefaultMaxTokens("claude-sonnet-5-6"),
+			convey.ShouldEqual,
+			64000,
+		)
 	})
 }
 
@@ -987,6 +997,120 @@ func TestOpenAIConvertRequest_MaxCompletionTokens(t *testing.T) {
 	claudeReq, err := anthropic.OpenAIConvertRequest(m, req)
 	require.NoError(t, err)
 	assert.Equal(t, 777, claudeReq.MaxTokens)
+}
+
+func TestClaude56ModelListAndOpenAIConversion(t *testing.T) {
+	wantModels := map[string]struct {
+		input, output, cached, cacheCreation float64
+	}{
+		"claude-opus-5-6":   {0.004, 0.02, 0.0002, 0.005},
+		"claude-sonnet-5-6": {0.002, 0.01, 0.0001, 0.0025},
+	}
+
+	found := map[string]model.ModelConfig{}
+	for _, cfg := range anthropic.ModelList {
+		if _, ok := wantModels[cfg.Model]; ok {
+			found[cfg.Model] = cfg
+		}
+	}
+
+	for modelName, want := range wantModels {
+		t.Run(modelName, func(t *testing.T) {
+			cfg, ok := found[modelName]
+			require.True(t, ok, "missing %s from anthropic.ModelList", modelName)
+			assert.Equal(t, mode.ChatCompletions, cfg.Type)
+			assert.Equal(t, model.ModelOwnerAnthropic, cfg.Owner)
+			assert.Equal(t, int64(5), cfg.RetryTimes)
+			assert.InDelta(t, want.input, float64(cfg.Price.InputPrice), 1e-9)
+			assert.InDelta(t, want.output, float64(cfg.Price.OutputPrice), 1e-9)
+			assert.InDelta(t, want.cached, float64(cfg.Price.CachedPrice), 1e-9)
+			assert.InDelta(t, want.cacheCreation, float64(cfg.Price.CacheCreationPrice), 1e-9)
+
+			maxCtx, ok := cfg.MaxContextTokens()
+			require.True(t, ok)
+			assert.Equal(t, 1000000, maxCtx)
+
+			maxOut, ok := cfg.MaxOutputTokens()
+			require.True(t, ok)
+			assert.Equal(t, 128000, maxOut)
+
+			vision, ok := cfg.SupportVision()
+			require.True(t, ok)
+			assert.True(t, vision)
+
+			toolChoice, ok := cfg.SupportToolChoice()
+			require.True(t, ok)
+			assert.True(t, toolChoice)
+
+			m := &meta.Meta{
+				ActualModel: modelName,
+				OriginModel: modelName,
+				Mode:        mode.ChatCompletions,
+			}
+
+			// With reasoning_effort=xhigh, adaptive thinking must not raise max_tokens.
+			data, err := sonic.Marshal(relaymodel.ClaudeOpenAIRequest{
+				Model:           modelName,
+				MaxTokens:       1000,
+				ReasoningEffort: new("xhigh"),
+				Temperature:     new(0.7),
+				TopP:            new(0.98),
+				TopK:            40,
+				Messages: []*relaymodel.ClaudeOpenaiMessage{
+					{Message: relaymodel.Message{Role: relaymodel.RoleUser, Content: "hello"}},
+				},
+			})
+			require.NoError(t, err)
+
+			req, err := http.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"http://localhost/v1/chat/completions",
+				bytes.NewBuffer(data),
+			)
+			require.NoError(t, err)
+
+			claudeReq, err := anthropic.OpenAIConvertRequest(m, req)
+			require.NoError(t, err)
+			assert.Equal(t, 1000, claudeReq.MaxTokens)
+			require.NotNil(t, claudeReq.Thinking)
+			assert.Equal(t, relaymodel.ClaudeThinkingTypeAdaptive, claudeReq.Thinking.Type)
+			assert.Zero(t, claudeReq.Thinking.BudgetTokens)
+			require.NotNil(t, claudeReq.OutputConfig)
+			require.NotNil(t, claudeReq.OutputConfig.Effort)
+			assert.Equal(t, "max", *claudeReq.OutputConfig.Effort)
+			assert.Nil(t, claudeReq.Temperature)
+			assert.Nil(t, claudeReq.TopP)
+			assert.Zero(t, claudeReq.TopK)
+
+			// Without thinking, sampling params are still omitted.
+			plainData, err := sonic.Marshal(relaymodel.ClaudeOpenAIRequest{
+				Model:       modelName,
+				Temperature: new(0.7),
+				TopP:        new(0.9),
+				TopK:        40,
+				Messages: []*relaymodel.ClaudeOpenaiMessage{
+					{Message: relaymodel.Message{Role: relaymodel.RoleUser, Content: "hello"}},
+				},
+			})
+			require.NoError(t, err)
+
+			plainReq, err := http.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"http://localhost/v1/chat/completions",
+				bytes.NewBuffer(plainData),
+			)
+			require.NoError(t, err)
+
+			plainClaudeReq, err := anthropic.OpenAIConvertRequest(m, plainReq)
+			require.NoError(t, err)
+			assert.Equal(t, 64000, plainClaudeReq.MaxTokens)
+			assert.Nil(t, plainClaudeReq.Temperature)
+			assert.Nil(t, plainClaudeReq.TopP)
+			assert.Zero(t, plainClaudeReq.TopK)
+		})
+	}
 }
 
 func TestOpenAIConvertRequest_SkipsEmptySystemAndDeveloper(t *testing.T) {

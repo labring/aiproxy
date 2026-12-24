@@ -79,22 +79,7 @@ const (
 )
 
 func ModelDefaultMaxTokens(model string) int {
-	switch {
-	case strings.Contains(model, "opus-4-5"):
-		return 64000
-	case strings.Contains(model, "sonnet-4-5"):
-		return 64000
-	case strings.Contains(model, "4-1"):
-		return 204800
-	case strings.Contains(model, "sonnet-4-"):
-		return 64000
-	case strings.Contains(model, "opus-4-"):
-		return 32768
-	case strings.Contains(model, "3-7"):
-		return 131072
-	default:
-		return 4096
-	}
+	return utils.ClaudeCapabilitiesFor(model).DefaultMaxTokens
 }
 
 func FixBetasStringWithModel(model, betas string, deleteFunc ...func(e string) bool) string {
