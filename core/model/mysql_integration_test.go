@@ -3,6 +3,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -28,14 +29,11 @@ import (
 func TestMySQLIntegration(t *testing.T) {
 	dsn, redisAddr := mysqlIntegrationEndpoints(t)
 
-	t.Setenv("SQL_DSN", dsn)
-
 	open := func() *gorm.DB {
-		db, err := chooseDB("SQL_DSN")
+		// The published port accepts and then drops connections until the
+		// server has finished starting.
+		db, err := openTestMySQL(dsn, time.Minute)
 		require.NoError(t, err)
-
-		// The port accepts connections before the server finishes starting.
-		require.NoError(t, pingWithRetry(db, 15*time.Second))
 
 		return db
 	}
@@ -167,7 +165,7 @@ func mysqlIntegrationEndpoints(t *testing.T) (dsn, redisAddr string) {
 	require.NoError(t, err)
 
 	dsn = fmt.Sprintf(
-		"mysql://root:%s@%s/%s?charset=utf8mb4",
+		"mysql://root:%s@%s/%s?charset=utf8mb4&timeout=10s",
 		password,
 		net.JoinHostPort(serverHost, serverPort.Port()),
 		database,
@@ -195,17 +193,33 @@ func startTestContainer(
 	return container
 }
 
-func pingWithRetry(db *gorm.DB, timeout time.Duration) error {
+func openTestMySQL(dsn string, timeout time.Duration) (*gorm.DB, error) {
 	deadline := time.Now().Add(timeout)
 
-	for {
-		err := db.Exec("SELECT 1").Error
-		if err == nil || !time.Now().Before(deadline) {
-			return err
+	var lastErr error
+
+	for time.Now().Before(deadline) {
+		db, err := OpenMySQL(dsn)
+		if err == nil {
+			if err = db.Exec("SELECT 1").Error; err == nil {
+				return db, nil
+			}
 		}
+
+		if db != nil {
+			_ = closeDB(db)
+		}
+
+		lastErr = err
 
 		time.Sleep(500 * time.Millisecond)
 	}
+
+	if lastErr == nil {
+		lastErr = errors.New("timed out connecting to mysql test database")
+	}
+
+	return nil, lastErr
 }
 
 func checkMySQLToken(t *testing.T) {
