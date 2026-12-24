@@ -784,7 +784,12 @@ func ClaudeCapabilitiesFor(model string) ClaudeCapabilities {
 	family, major, minor, ok := ParseClaudeFamilyVersion(model)
 	if !ok {
 		model = strings.ToLower(model)
-		caps.Adaptive = strings.Contains(model, "mythos")
+
+		// Every Claude family since 4.6 uses adaptive thinking, so IDs of
+		// families this parser does not know keep it. Other models served
+		// through the Anthropic API expect the budget-based format.
+		caps.Adaptive = strings.Contains(model, "claude") ||
+			strings.Contains(model, "mythos")
 		caps.mythosPreview = strings.Contains(model, "mythos-preview")
 
 		return caps

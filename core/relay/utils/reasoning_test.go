@@ -36,7 +36,8 @@ func TestClaudeFamilyVersionAndCapabilities(t *testing.T) {
 		{"claude-3-5-sonnet@20240620", "sonnet", 3, 5, false, false, true, 4096},
 		{"claude-3-haiku@20240307", "haiku", 3, 0, false, false, true, 4096},
 		{"claude-mythos-preview", "", 0, 0, true, false, true, 4096},
-		{"claude-unknown", "", 0, 0, false, false, true, 4096},
+		{"claude-fable-5-2", "", 0, 0, true, false, true, 4096},
+		{"deepseek-v4-flash", "", 0, 0, false, false, true, 4096},
 	} {
 		t.Run(tt.model, func(t *testing.T) {
 			family, major, minor, ok := utils.ParseClaudeFamilyVersion(tt.model)
