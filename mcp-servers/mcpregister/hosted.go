@@ -17,6 +17,7 @@ import (
 	_ "github.com/labring/aiproxy/mcp-servers/hosted/gitee"
 	_ "github.com/labring/aiproxy/mcp-servers/hosted/github"
 	_ "github.com/labring/aiproxy/mcp-servers/hosted/gpt-vis"
+	_ "github.com/labring/aiproxy/mcp-servers/hosted/healthvietnam"
 	_ "github.com/labring/aiproxy/mcp-servers/hosted/hefeng-weather"
 	_ "github.com/labring/aiproxy/mcp-servers/hosted/howtocook"
 	_ "github.com/labring/aiproxy/mcp-servers/hosted/jina-tools"
