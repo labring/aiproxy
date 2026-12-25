@@ -182,14 +182,16 @@ func cacheSetTokenRedis(token *TokenCache) error {
 }
 
 var updateTokenUsedAmountOnlyIncreaseScript = redis.NewScript(`
-	local used_amount = redis.call("HGet", KEYS[1], "ua")
+	local used_amount = redis.call("HGet", KEYS[1], "u")
 	if used_amount == false then
 		return redis.status_reply("ok")
 	end
-	if ARGV[1] < used_amount then
+	local current = tonumber(used_amount)
+	local next_val = tonumber(ARGV[1])
+	if next_val == nil or (current ~= nil and next_val < current) then
 		return redis.status_reply("ok")
 	end
-	redis.call("HSet", KEYS[1], "ua", ARGV[1])
+	redis.call("HSet", KEYS[1], "u", ARGV[1])
 	return redis.status_reply("ok")
 `)
 
