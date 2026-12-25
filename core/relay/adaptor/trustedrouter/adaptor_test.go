@@ -1,6 +1,8 @@
 package trustedrouter_test
 
 import (
+	"context"
+	"net/http"
 	"testing"
 
 	"github.com/labring/aiproxy/core/model"
@@ -36,4 +38,26 @@ func TestDefaultBaseURL(t *testing.T) {
 	var a adaptor.Adaptor = &trustedrouter.Adaptor{}
 
 	require.Equal(t, "https://api.trustedrouter.com/v1", a.DefaultBaseURL())
+}
+
+func TestSetupRequestHeader(t *testing.T) {
+	a := &trustedrouter.Adaptor{}
+	m := meta.NewMeta(
+		&model.Channel{Key: "trustedrouter-test-key"},
+		mode.ChatCompletions,
+		"m",
+		model.ModelConfig{},
+	)
+
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		a.DefaultBaseURL()+"/chat/completions",
+		nil,
+	)
+	require.NoError(t, err)
+	require.NoError(t, a.SetupRequestHeader(m, nil, nil, req))
+
+	require.Equal(t, "Bearer trustedrouter-test-key", req.Header.Get("Authorization"))
+	require.Equal(t, "AI Proxy", req.Header.Get("X-Title"))
 }
