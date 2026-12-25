@@ -310,6 +310,17 @@ func openAIConvertRequest(
 			})
 		}
 
+		// Claude expects every tool_result answering one assistant turn in the
+		// single user message that follows it, while OpenAI sends one tool
+		// message per result. Strict upstreams reject the split form.
+		if n := len(claudeRequest.Messages); n > 0 && isToolResultMessage(claudeMessage) &&
+			isToolResultMessage(claudeRequest.Messages[n-1]) {
+			last := &claudeRequest.Messages[n-1]
+			last.Content = append(last.Content, claudeMessage.Content...)
+
+			continue
+		}
+
 		claudeRequest.Messages = append(claudeRequest.Messages, claudeMessage)
 	}
 
@@ -322,6 +333,22 @@ func openAIConvertRequest(
 	}
 
 	return &claudeRequest, nil
+}
+
+// isToolResultMessage reports whether a converted message is a user message
+// holding only tool_result blocks, the form an OpenAI tool message takes.
+func isToolResultMessage(message relaymodel.ClaudeMessage) bool {
+	if message.Role != relaymodel.RoleUser || len(message.Content) == 0 {
+		return false
+	}
+
+	for _, content := range message.Content {
+		if content.Type != relaymodel.ClaudeContentTypeToolResult {
+			return false
+		}
+	}
+
+	return true
 }
 
 func batchPatchImage2Base64(ctx context.Context, imageTasks []*relaymodel.ClaudeContent) {
