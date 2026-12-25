@@ -316,6 +316,16 @@ func TTSDoResponse(
 			return adaptor.DoResponseResult{Usage: usage}, nil
 		}
 
+		// ACK and other frames without audio must not commit the response,
+		// so that a following error can still be returned.
+		if len(resp.Audio) == 0 {
+			if resp.IsLast {
+				break
+			}
+
+			continue
+		}
+
 		if sseFormat {
 			render.OpenaiAudioData(c, base64.StdEncoding.EncodeToString(resp.Audio))
 		} else {

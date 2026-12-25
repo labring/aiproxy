@@ -348,3 +348,53 @@ func TestTTSDoResponseMidStreamError(t *testing.T) {
 		require.Empty(t, recorder.Body.String())
 	})
 }
+
+func TestTTSDoResponseEmptyFrameBeforeError(t *testing.T) {
+	t.Parallel()
+
+	// Audio-only server response without a sequence number: an ACK, no audio.
+	ackFrame := []byte{0x11, 0xb0, 0x11, 0x00}
+
+	const errMsg = "upstream error"
+
+	errorFrame := append(
+		[]byte{
+			0x11, 0xf0, 0x10, 0x00,
+			0x00, 0x00, 0x03, 0xe9,
+			0x00, 0x00, 0x00, byte(len(errMsg)),
+		},
+		errMsg...,
+	)
+
+	for _, streamFormat := range []string{"", "sse"} {
+		t.Run("stream_format="+streamFormat, func(t *testing.T) {
+			t.Parallel()
+
+			conn := newTTSConnWithFrames(t, ackFrame, errorFrame)
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/audio/speech",
+				nil,
+			)
+
+			m := meta.NewMeta(
+				&model.Channel{Key: "app|token"},
+				mode.AudioSpeech,
+				"doubao-tts",
+				model.ModelConfig{},
+			)
+			m.Set("ws_conn", conn)
+			m.Set("stream_format", streamFormat)
+			m.Set("audio_encoding", "mp3")
+
+			_, err := TTSDoResponse(m, c, nil)
+			require.NotNil(t, err)
+			require.False(t, c.Writer.Written())
+			require.Empty(t, recorder.Body.String())
+		})
+	}
+}
