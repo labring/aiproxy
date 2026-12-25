@@ -295,6 +295,27 @@ func openAIConvertRequest(
 				contents = append(contents, content)
 			}
 
+			if message.Role == relaymodel.RoleTool {
+				// Claude has no tool role: a result whose content is a list of
+				// parts is one tool_result block in a user message, the same as
+				// a string result. Keep Content untyped nil when there are no
+				// parts so JSON serialization omits content instead of emitting
+				// null for a typed nil slice.
+				claudeMessage.Role = relaymodel.RoleUser
+
+				var resultContent any
+				if len(contents) > 0 {
+					resultContent = contents
+				}
+
+				contents = []relaymodel.ClaudeContent{{
+					Type:         relaymodel.ClaudeContentTypeToolResult,
+					ToolUseID:    message.ToolCallID,
+					Content:      resultContent,
+					CacheControl: message.CacheControl.ResetTTL(),
+				}}
+			}
+
 			claudeMessage.Content = contents
 		}
 
