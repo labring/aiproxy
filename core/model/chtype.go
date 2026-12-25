@@ -63,6 +63,7 @@ const (
 	ChannelTypeTypeSafeAI              ChannelType = 61
 	ChannelTypeAssetFeed               ChannelType = 62
 	ChannelTypeHopscotch               ChannelType = 63
+	ChannelTypeTrustedRouter           ChannelType = 65
 )
 
 var channelTypeNames = map[ChannelType]string{
@@ -117,4 +118,5 @@ var channelTypeNames = map[ChannelType]string{
 	ChannelTypeTypeSafeAI:              "typesafeai",
 	ChannelTypeAssetFeed:               "assetfeed",
 	ChannelTypeHopscotch:               "hopscotch",
+	ChannelTypeTrustedRouter:           "trustedrouter",
 }
