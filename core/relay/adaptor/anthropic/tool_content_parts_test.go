@@ -1,11 +1,13 @@
 package anthropic_test
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/bytedance/sonic"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor/anthropic"
 	"github.com/labring/aiproxy/core/relay/meta"
@@ -61,4 +63,115 @@ func TestOpenAIConvertRequestToolMessageWithContentParts(t *testing.T) {
 	assert.Equal(t, relaymodel.ClaudeContentTypeImage, parts[1].Type)
 	require.NotNil(t, parts[1].Source)
 	assert.Equal(t, "https://example.com/shot.png", parts[1].Source.URL)
+}
+
+func TestOpenAIConvertRequestToolMessageEmptyContentParts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "empty array",
+			body: `{"model":"claude-sonnet-4-20250514","messages":[` +
+				`{"role":"tool","tool_call_id":"call_1","content":[]}]}`,
+		},
+		{
+			name: "null content",
+			body: `{"model":"claude-sonnet-4-20250514","messages":[` +
+				`{"role":"tool","tool_call_id":"call_1","content":null}]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/v1/chat/completions",
+				strings.NewReader(tc.body),
+			)
+
+			claudeReq, err := anthropic.OpenAIConvertRequest(
+				&meta.Meta{
+					ActualModel: "claude-sonnet-4-20250514",
+					OriginModel: "claude-sonnet-4-20250514",
+					Mode:        mode.ChatCompletions,
+				},
+				req,
+			)
+			require.NoError(t, err)
+			require.Len(t, claudeReq.Messages, 1)
+			assert.Equal(t, relaymodel.RoleUser, claudeReq.Messages[0].Role)
+			require.Len(t, claudeReq.Messages[0].Content, 1)
+			assert.Equal(
+				t,
+				relaymodel.ClaudeContentTypeToolResult,
+				claudeReq.Messages[0].Content[0].Type,
+			)
+			assert.Equal(t, "call_1", claudeReq.Messages[0].Content[0].ToolUseID)
+			assert.Nil(t, claudeReq.Messages[0].Content[0].Content)
+
+			encoded, err := sonic.Marshal(claudeReq)
+			require.NoError(t, err)
+			assert.NotContains(t, string(encoded), `"content":null`)
+			assert.Contains(t, string(encoded), `{"type":"tool_result","tool_use_id":"call_1"}`)
+		})
+	}
+}
+
+func TestOpenAIConvertRequestToolMessageImageURLToBase64AndGrouping(t *testing.T) {
+	pngBytes, err := base64.StdEncoding.DecodeString(
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+	)
+	require.NoError(t, err)
+
+	imgServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngBytes)
+	}))
+	defer imgServer.Close()
+
+	body := `{"model":"claude-sonnet-4-20250514","messages":[` +
+		`{"role":"assistant","tool_calls":[` +
+		`{"id":"call_1","type":"function","function":{"name":"ping","arguments":"{}"}},` +
+		`{"id":"call_2","type":"function","function":{"name":"screenshot","arguments":"{}"}}]},` +
+		`{"role":"tool","tool_call_id":"call_1","content":"ok"},` +
+		`{"role":"tool","tool_call_id":"call_2","content":[` +
+		`{"type":"text","text":"done"},` +
+		`{"type":"image_url","image_url":{"url":"` + imgServer.URL + `/shot.png"}}]}]}`
+
+	req := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/v1/chat/completions",
+		strings.NewReader(body),
+	)
+
+	m := meta.NewMeta(
+		&model.Channel{},
+		mode.ChatCompletions,
+		"claude-sonnet-4-20250514",
+		model.ModelConfig{},
+	)
+
+	claudeReq, err := anthropic.OpenAIConvertRequest(m, req)
+	require.NoError(t, err)
+	require.Len(t, claudeReq.Messages, 2)
+
+	// Both results belong to the same assistant turn and merge into one user message.
+	grouped := claudeReq.Messages[1]
+	assert.Equal(t, relaymodel.RoleUser, grouped.Role)
+	require.Len(t, grouped.Content, 2)
+	assert.Equal(t, "call_1", grouped.Content[0].ToolUseID)
+	assert.Equal(t, "ok", grouped.Content[0].Content)
+	assert.Equal(t, "call_2", grouped.Content[1].ToolUseID)
+
+	parts, ok := grouped.Content[1].Content.([]relaymodel.ClaudeContent)
+	require.True(t, ok)
+	require.Len(t, parts, 2)
+	assert.Equal(t, relaymodel.ClaudeContentTypeText, parts[0].Type)
+	assert.Equal(t, relaymodel.ClaudeContentTypeImage, parts[1].Type)
+	require.NotNil(t, parts[1].Source)
+	assert.Equal(t, relaymodel.ClaudeImageSourceTypeBase64, parts[1].Source.Type)
+	assert.Equal(t, "image/png", parts[1].Source.MediaType)
+	assert.Empty(t, parts[1].Source.URL)
+	assert.NotEmpty(t, parts[1].Source.Data)
 }
