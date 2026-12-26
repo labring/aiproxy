@@ -1,11 +1,18 @@
 package antling
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 
+	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
+	"github.com/labring/aiproxy/core/common"
+	"github.com/labring/aiproxy/core/common/image"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/anthropic"
@@ -13,6 +20,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/adaptor/registry"
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/labring/aiproxy/core/relay/mode"
+	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/labring/aiproxy/core/relay/utils"
 )
 
@@ -26,10 +34,9 @@ func init() {
 	registry.Register(model.ChannelTypeAntLing, &Adaptor{})
 }
 
-const baseURL = "https://api.tbox.cn/api"
-
 const (
-	chatCompletionsPath   = "/llm/v1/chat/completions"
+	baseURL               = "https://api.ant-ling.com"
+	chatCompletionsPath   = "/v1/chat/completions"
 	anthropicMessagesPath = "/anthropic/v1/messages"
 )
 
@@ -50,40 +57,43 @@ func (a *Adaptor) GetRequestURL(
 	_ adaptor.Store,
 	c *gin.Context,
 ) (adaptor.RequestURL, error) {
-	var endpointPath string
-
-	switch meta.Mode {
-	case mode.ChatCompletions, mode.Gemini:
-		endpointPath = chatCompletionsPath
-	case mode.Anthropic:
-		endpointPath = anthropicMessagesPath
-	default:
-		return adaptor.RequestURL{}, fmt.Errorf("unsupported mode: %s", meta.Mode)
+	rawURL := meta.Channel.BaseURL
+	if rawURL == "" {
+		rawURL = baseURL
 	}
 
-	targetURL, err := url.JoinPath(meta.Channel.BaseURL, endpointPath)
+	target, err := url.Parse(rawURL)
 	if err != nil {
 		return adaptor.RequestURL{}, err
 	}
 
-	if meta.Mode == mode.Anthropic && c != nil {
-		if beta := c.Query("beta"); beta != "" {
-			parsedURL, err := url.Parse(targetURL)
-			if err != nil {
-				return adaptor.RequestURL{}, err
-			}
+	// Both API styles may be configured with their SDK base path.
+	prefix := strings.TrimRight(target.Path, "/")
+	prefix = strings.TrimSuffix(prefix, "/v1")
+	target.Path = strings.TrimSuffix(prefix, "/anthropic")
+	target.RawPath = ""
 
-			queryValues := parsedURL.Query()
-			queryValues.Set("beta", beta)
-			parsedURL.RawQuery = queryValues.Encode()
-			targetURL = parsedURL.String()
+	switch meta.Mode {
+	case mode.ChatCompletions, mode.Gemini:
+		if strings.EqualFold(target.Hostname(), "api.tbox.cn") && target.Path == "/api" {
+			target = target.JoinPath("llm")
 		}
+
+		target = target.JoinPath(chatCompletionsPath)
+	case mode.Anthropic:
+		target = target.JoinPath(anthropicMessagesPath)
+		if c != nil && c.Request != nil {
+			if beta := c.Query("beta"); beta != "" {
+				q := target.Query()
+				q.Set("beta", beta)
+				target.RawQuery = q.Encode()
+			}
+		}
+	default:
+		return adaptor.RequestURL{}, fmt.Errorf("unsupported mode: %s", meta.Mode)
 	}
 
-	return adaptor.RequestURL{
-		Method: http.MethodPost,
-		URL:    targetURL,
-	}, nil
+	return adaptor.RequestURL{Method: http.MethodPost, URL: target.String()}, nil
 }
 
 func (a *Adaptor) SetupRequestHeader(
@@ -96,19 +106,21 @@ func (a *Adaptor) SetupRequestHeader(
 		return a.Adaptor.SetupRequestHeader(meta, store, c, req)
 	}
 
-	req.Header.Set("Authorization", "Bearer "+meta.Channel.Key)
+	req.Header.Del("Authorization")
 	req.Header.Set(anthropic.AnthropicTokenHeader, meta.Channel.Key)
 
-	anthropicVersion := c.Request.Header.Get("Anthropic-Version")
-	if anthropicVersion == "" {
-		anthropicVersion = anthropic.AnthropicVersion
+	version := anthropic.AnthropicVersion
+	if c != nil && c.Request != nil {
+		if v := c.Request.Header.Get("Anthropic-Version"); v != "" {
+			version = v
+		}
+
+		if betas := c.Request.Header.Values(anthropic.AnthropicBeta); len(betas) > 0 {
+			req.Header.Set(anthropic.AnthropicBeta, strings.Join(betas, ","))
+		}
 	}
 
-	req.Header.Set("Anthropic-Version", anthropicVersion)
-
-	if rawBetas := c.Request.Header.Get(anthropic.AnthropicBeta); rawBetas != "" {
-		req.Header.Set(anthropic.AnthropicBeta, rawBetas)
-	}
+	req.Header.Set("Anthropic-Version", version)
 
 	return nil
 }
@@ -118,11 +130,156 @@ func (a *Adaptor) ConvertRequest(
 	store adaptor.Store,
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
+	if meta.ActualModel == ling33Flash {
+		switch meta.Mode {
+		case mode.Anthropic:
+			return convertMessages(meta, req)
+		case mode.ChatCompletions:
+			return openai.ConvertChatCompletionsRequest(
+				meta,
+				req,
+				false,
+				func(node *ast.Node) (bool, error) {
+					return patchChat(req.Context(), node)
+				},
+			)
+		case mode.Gemini:
+			return openai.ConvertGeminiRequest(
+				meta,
+				req,
+				func(chat *relaymodel.GeneralOpenAIRequest) error {
+					return patchGemini(req.Context(), chat)
+				},
+			)
+		}
+	}
+
 	if meta.Mode == mode.Anthropic {
 		return anthropic.ConvertRequest(meta, req)
 	}
 
 	return a.Adaptor.ConvertRequest(meta, store, req)
+}
+
+func convertMessages(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, error) {
+	node, err := common.UnmarshalRequest2ValidatedNode(req)
+	if err != nil {
+		return adaptor.ConvertResult{}, err
+	}
+
+	// The shared converter inserts Claude's fallback before running callbacks.
+	if !node.Get("max_tokens").Exists() {
+		if _, err := node.SetAny("max_tokens", ling33MaxTokens); err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+	}
+
+	body, err := anthropic.ConvertRequestBodyToBytes(meta, req.Context(), &node)
+	if err != nil {
+		return adaptor.ConvertResult{}, err
+	}
+
+	return adaptor.ConvertResult{
+		Header: http.Header{
+			"Content-Type":   {"application/json"},
+			"Content-Length": {strconv.Itoa(len(body))},
+		},
+		Body: bytes.NewReader(body),
+	}, nil
+}
+
+func patchChat(ctx context.Context, node *ast.Node) (bool, error) {
+	reasoning, err := utils.ParseOpenAIReasoningFromNode(node)
+	if err != nil {
+		return false, err
+	}
+
+	changed, err := utils.ApplyReasoningToDeepSeekNode(node, reasoning)
+	if err != nil {
+		return false, err
+	}
+
+	messages := node.Get("messages")
+	if messages == nil || messages.TypeSafe() != ast.V_ARRAY {
+		return changed, nil
+	}
+
+	for i := 0; messages.Index(i).Exists(); i++ {
+		parts := messages.Index(i).Get("content")
+		if parts == nil || parts.TypeSafe() != ast.V_ARRAY {
+			continue
+		}
+
+		for j := 0; parts.Index(j).Exists(); j++ {
+			part := parts.Index(j)
+			if kind, _ := part.Get("type").String(); kind != relaymodel.ContentTypeImageURL {
+				continue
+			}
+
+			patched, err := patchImage(ctx, part.Get("image_url"))
+			if err != nil {
+				return false, err
+			}
+
+			changed = changed || patched
+		}
+	}
+
+	return changed, nil
+}
+
+func patchImage(ctx context.Context, img *ast.Node) (bool, error) {
+	raw, err := img.Get("url").String()
+	if err != nil {
+		return false, fmt.Errorf("invalid image_url.url: %w", err)
+	}
+
+	data, err := imageDataURL(ctx, raw)
+	if err != nil {
+		return false, err
+	}
+
+	removed, err := img.Unset("detail")
+	if err != nil || data == raw {
+		return removed, err
+	}
+
+	return img.Set("url", ast.NewString(data))
+}
+
+func patchGemini(ctx context.Context, chat *relaymodel.GeneralOpenAIRequest) error {
+	utils.ApplyReasoningToDeepSeekRequest(chat, utils.ParseOpenAIReasoning(chat))
+
+	for _, msg := range chat.Messages {
+		parts, _ := msg.Content.([]relaymodel.MessageContent)
+		for _, part := range parts {
+			if part.ImageURL == nil {
+				continue
+			}
+
+			data, err := imageDataURL(ctx, part.ImageURL.URL)
+			if err != nil {
+				return err
+			}
+
+			part.ImageURL.URL = data
+		}
+	}
+
+	return nil
+}
+
+func imageDataURL(ctx context.Context, raw string) (string, error) {
+	if strings.HasPrefix(raw, "data:") {
+		return raw, nil
+	}
+
+	mime, data, err := image.GetImageFromURL(ctx, raw)
+	if err != nil {
+		return "", fmt.Errorf("convert Ant Ling image to base64: %w", err)
+	}
+
+	return "data:" + mime + ";base64," + data, nil
 }
 
 func (a *Adaptor) DoResponse(
@@ -143,7 +300,10 @@ func (a *Adaptor) DoResponse(
 
 func (a *Adaptor) Metadata() adaptor.Metadata {
 	return adaptor.Metadata{
-		Readme: "Ant Ling (蚂蚁百灵) endpoint\nOpenAI-compatible chat endpoint: /api/llm/v1/chat/completions\nAnthropic-compatible endpoint: /api/anthropic/v1/messages\nSupports Gemini-compatible request conversion via OpenAI chat endpoint",
+		Readme: "Ant Ling (蚂蚁百灵) endpoint\n" +
+			"OpenAI-compatible chat endpoint: " + chatCompletionsPath + "\n" +
+			"Anthropic-compatible endpoint: " + anthropicMessagesPath + "\n" +
+			"Supports Gemini-compatible request conversion via OpenAI chat endpoint",
 		Models: ModelList,
 	}
 }
