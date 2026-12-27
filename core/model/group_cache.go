@@ -164,6 +164,10 @@ func CacheSetGroup(group *GroupCache) error {
 	return cacheSetGroupRedis(group)
 }
 
+// groupCacheWholeEntryField is written by every CacheSetGroup and by none of
+// the update scripts, so its presence tells a whole entry from a leftover.
+const groupCacheWholeEntryField = "ass"
+
 func CacheGetGroup(id string) (*GroupCache, error) {
 	cacheKey := getGroupCacheKey(id)
 	if groupCache, notFound, ok := cacheGetModelLocal(cacheKey, cloneGroupCache); ok {
@@ -178,15 +182,25 @@ func CacheGetGroup(id string) (*GroupCache, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), redisTimeout)
 		defer cancel()
 
-		groupCache := &GroupCache{}
+		hash := common.RDB.HGetAll(ctx, cacheKey)
 
-		err := common.RDB.HGetAll(ctx, cacheKey).Scan(groupCache)
-		if err == nil && groupCache.Status != 0 {
-			groupCache.ID = id
-			cacheSetModelLocal(cacheKey, groupCache, cloneGroupCache)
-			return groupCache, nil
-		} else if err != nil && !errors.Is(err, redis.Nil) {
-			log.Errorf("get group (%s) from redis error: %s", id, err.Error())
+		// The update scripts once wrote one field of a group that was not
+		// cached. Such a hash has no TTL and must not pass for a group whose
+		// other fields read as zero: skipping it loads the group from the
+		// database, and the whole entry written back replaces it.
+		fields, err := hash.Result()
+		if err != nil {
+			if !errors.Is(err, redis.Nil) {
+				log.Errorf("get group (%s) from redis error: %s", id, err.Error())
+			}
+		} else if _, whole := fields[groupCacheWholeEntryField]; whole {
+			groupCache := &GroupCache{}
+
+			if err := hash.Scan(groupCache); err == nil && groupCache.Status != 0 {
+				groupCache.ID = id
+				cacheSetModelLocal(cacheKey, groupCache, cloneGroupCache)
+				return groupCache, nil
+			}
 		}
 	}
 
