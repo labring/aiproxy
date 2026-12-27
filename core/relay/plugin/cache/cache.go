@@ -376,7 +376,10 @@ func (c *Cache) DoResponse(
 		}
 
 		// Override specific headers
-		ctx.Header("Content-Type", item.Header["Content-Type"][0])
+		if contentTypes := item.Header["Content-Type"]; len(contentTypes) > 0 {
+			ctx.Header("Content-Type", contentTypes[0])
+		}
+
 		ctx.Header("Content-Length", strconv.Itoa(len(item.Body)))
 		c.writeCacheHeader(ctx, pluginConfig, "hit")
 		_, _ = ctx.Writer.Write(item.Body)
