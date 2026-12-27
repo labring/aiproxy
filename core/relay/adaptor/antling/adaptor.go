@@ -73,9 +73,14 @@ func (a *Adaptor) GetRequestURL(
 	target.Path = strings.TrimSuffix(prefix, "/anthropic")
 	target.RawPath = ""
 
+	legacy := strings.EqualFold(target.Hostname(), "api.tbox.cn")
+	if legacy && target.Path == "/api/llm" {
+		target.Path = "/api"
+	}
+
 	switch meta.Mode {
 	case mode.ChatCompletions, mode.Gemini:
-		if strings.EqualFold(target.Hostname(), "api.tbox.cn") && target.Path == "/api" {
+		if legacy && target.Path == "/api" {
 			target = target.JoinPath("llm")
 		}
 
@@ -125,12 +130,33 @@ func (a *Adaptor) SetupRequestHeader(
 	return nil
 }
 
+func isLing33Flash(mt *meta.Meta) bool {
+	actual := mt.ActualModel[strings.LastIndexByte(mt.ActualModel, '/')+1:]
+	if actual == ling33Flash {
+		return true
+	}
+
+	origin := mt.OriginModel[strings.LastIndexByte(mt.OriginModel, '/')+1:]
+	if origin != ling33Flash {
+		return false
+	}
+
+	// An upstream deployment alias can hide the model, but a known destination wins.
+	for _, preset := range ModelList {
+		if actual == preset.Model {
+			return false
+		}
+	}
+
+	return true
+}
+
 func (a *Adaptor) ConvertRequest(
 	meta *meta.Meta,
 	store adaptor.Store,
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
-	if meta.ActualModel == ling33Flash {
+	if isLing33Flash(meta) {
 		switch meta.Mode {
 		case mode.Anthropic:
 			return convertMessages(meta, req)
@@ -168,13 +194,18 @@ func convertMessages(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult,
 	}
 
 	// The shared converter inserts Claude's fallback before running callbacks.
-	if !node.Get("max_tokens").Exists() {
+	if limit := node.Get("max_tokens"); !limit.Exists() || limit.TypeSafe() == ast.V_NULL {
 		if _, err := node.SetAny("max_tokens", ling33MaxTokens); err != nil {
 			return adaptor.ConvertResult{}, err
 		}
 	}
 
-	body, err := anthropic.ConvertRequestBodyToBytes(meta, req.Context(), &node)
+	opts := anthropic.MessagesOptions{
+		RequireBase64Images:    true,
+		PreserveSamplingParams: true,
+	}
+
+	body, err := anthropic.ConvertRequestBodyWithOptions(meta, req.Context(), &node, opts)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}

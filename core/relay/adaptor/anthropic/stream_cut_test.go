@@ -86,6 +86,17 @@ func TestStreamHandlerCleanEOF(t *testing.T) {
 		{name: "cut mid answer", stream: claudeStreamPartial, wantCut: true},
 		{name: "message_stop", stream: claudeStreamCompleted},
 		{
+			name: "message_stop with a long upstream ID",
+			stream: claudeStreamPartial + "event: message_stop\n" +
+				`data: {"id":"0123456789abcdef0123456789abcdef01234567","type":"message_stop"}` + "\n\n",
+		},
+		{
+			name: "message_stop outside the type field",
+			stream: claudeStreamPartial + "event: ping\n" +
+				`data: {"type":"ping","id":"message_stop"}` + "\n\n",
+			wantCut: true,
+		},
+		{
 			name:      "error event mid stream",
 			stream:    claudeStreamPartial + midStreamError,
 			wantError: "overloaded_error",

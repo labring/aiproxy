@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -155,7 +156,9 @@ func convertRequestToBytes(
 		return nil, err
 	}
 
-	return convertRequestBodyToBytes(meta, req.Context(), &node, cfg, callbacks...)
+	return convertRequestBodyToBytes(
+		meta, req.Context(), &node, cfg, MessagesOptions{}, callbacks...,
+	)
 }
 
 func resetCacheTTLWithContentsNode(contents *ast.Node) error {
@@ -180,13 +183,29 @@ func ConvertRequestBodyToBytes(
 	ctx context.Context,
 	node *ast.Node,
 	callbacks ...func(node *ast.Node) error,
-) ([]byte, error) { // Process image content if present
+) ([]byte, error) {
+	return ConvertRequestBodyWithOptions(meta, ctx, node, MessagesOptions{}, callbacks...)
+}
+
+// MessagesOptions describes upstream requirements independent of channel configuration.
+type MessagesOptions struct {
+	RequireBase64Images    bool
+	PreserveSamplingParams bool
+}
+
+func ConvertRequestBodyWithOptions(
+	meta *meta.Meta,
+	ctx context.Context,
+	node *ast.Node,
+	opts MessagesOptions,
+	callbacks ...func(node *ast.Node) error,
+) ([]byte, error) {
 	adaptorConfig, err := loadConfig(meta)
 	if err != nil {
 		return nil, err
 	}
 
-	return convertRequestBodyToBytes(meta, ctx, node, adaptorConfig, callbacks...)
+	return convertRequestBodyToBytes(meta, ctx, node, adaptorConfig, opts, callbacks...)
 }
 
 func convertRequestBodyToBytes(
@@ -194,6 +213,7 @@ func convertRequestBodyToBytes(
 	ctx context.Context,
 	node *ast.Node,
 	adaptorConfig Config,
+	opts MessagesOptions,
 	callbacks ...func(node *ast.Node) error,
 ) ([]byte, error) {
 	if adaptorConfig.DisableContextManagement {
@@ -221,8 +241,8 @@ func convertRequestBodyToBytes(
 		RemoveToolsCustomDeferLoading(node)
 	}
 
-	if !autoImageURLToBase64Disabled(meta, adaptorConfig) {
-		err := ConvertImage2Base64(ctx, node)
+	if opts.RequireBase64Images || !autoImageURLToBase64Disabled(meta, adaptorConfig) {
+		err := convertImages(ctx, node, opts.RequireBase64Images)
 		if err != nil {
 			return nil, err
 		}
@@ -256,11 +276,13 @@ func convertRequestBodyToBytes(
 		)
 	}
 
-	removeThinkingSamplingParams(meta, node)
+	if !opts.PreserveSamplingParams {
+		removeThinkingSamplingParams(meta, node)
 
-	if node.Get("temperature").Exists() && node.Get("top_p").Exists() {
-		// Claude does not allow both temperature and top_p to be specified
-		_, _ = node.Unset("top_p")
+		if node.Get("temperature").Exists() && node.Get("top_p").Exists() {
+			// Claude does not allow both temperature and top_p to be specified
+			_, _ = node.Unset("top_p")
+		}
 	}
 
 	for _, callback := range callbacks {
@@ -320,41 +342,58 @@ func isClaudeUpstream(meta *meta.Meta) bool {
 
 // ConvertImage2Base64 handles converting image URLs to base64 encoded data
 func ConvertImage2Base64(ctx context.Context, node *ast.Node) error {
-	messagesNode := node.Get("messages")
-	if messagesNode == nil || messagesNode.TypeSafe() != ast.V_ARRAY {
+	return convertImages(ctx, node, false)
+}
+
+func collectImageSources(content *ast.Node, requireBase64 bool, sources *[]*ast.Node) error {
+	if content == nil || content.TypeSafe() != ast.V_ARRAY {
 		return nil
 	}
 
-	var imageItems []*ast.Node
+	for i := 0; content.Index(i).Exists(); i++ {
+		block := content.Index(i)
+		kind, _ := block.Get("type").String()
 
-	err := messagesNode.ForEach(func(_ ast.Sequence, msgNode *ast.Node) bool {
-		contentNode := msgNode.Get("content")
-		if contentNode == nil || contentNode.TypeSafe() != ast.V_ARRAY {
-			return true
-		}
-
-		err := contentNode.ForEach(func(_ ast.Sequence, contentItem *ast.Node) bool {
-			contentType, err := contentItem.Get("type").String()
-			if err == nil && contentType == relaymodel.ClaudeContentTypeImage {
-				sourceNode := contentItem.Get("source")
-				if sourceNode != nil {
-					imageType, err := sourceNode.Get("type").String()
-					if err == nil && imageType == "url" {
-						imageItems = append(imageItems, contentItem)
-					}
-				}
+		switch kind {
+		case relaymodel.ClaudeContentTypeToolResult:
+			if !requireBase64 {
+				continue
 			}
 
-			return true
-		})
+			if err := collectImageSources(block.Get("content"), true, sources); err != nil {
+				return err
+			}
+		case relaymodel.ClaudeContentTypeImage:
+			source := block.Get("source")
+			sourceType, _ := source.Get("type").String()
 
-		return err == nil
-	})
-	if err != nil {
-		return err
+			if sourceType == "url" {
+				*sources = append(*sources, source)
+			} else if requireBase64 && sourceType != "base64" {
+				return errors.New("image source must be base64 or url")
+			}
+		}
 	}
 
-	if len(imageItems) == 0 {
+	return nil
+}
+
+func convertImages(ctx context.Context, node *ast.Node, requireBase64 bool) error {
+	messages := node.Get("messages")
+	if messages == nil || messages.TypeSafe() != ast.V_ARRAY {
+		return nil
+	}
+
+	var sources []*ast.Node
+
+	for i := 0; messages.Index(i).Exists(); i++ {
+		content := messages.Index(i).Get("content")
+		if err := collectImageSources(content, requireBase64, &sources); err != nil {
+			return err
+		}
+	}
+
+	if len(sources) == 0 {
 		return nil
 	}
 
@@ -366,13 +405,14 @@ func ConvertImage2Base64(ctx context.Context, node *ast.Node) error {
 		processErrs []error
 	)
 
-	for _, item := range imageItems {
-		wg.Add(1)
+	for _, source := range sources {
+		wg.Go(func() {
+			err := sem.Acquire(ctx, 1)
+			if err == nil {
+				defer sem.Release(1)
 
-		go func(contentItem *ast.Node) {
-			defer wg.Done()
-
-			if err := sem.Acquire(ctx, 1); err != nil {
+				err = convertImageURLToBase64(ctx, source, requireBase64)
+			} else if !requireBase64 {
 				log.Warnf(
 					"convert anthropic image url to base64 skipped, keep original url: %v",
 					err,
@@ -380,9 +420,7 @@ func ConvertImage2Base64(ctx context.Context, node *ast.Node) error {
 
 				return
 			}
-			defer sem.Release(1)
 
-			err := convertImageURLToBase64(ctx, contentItem)
 			if err != nil {
 				mu.Lock()
 
@@ -390,7 +428,7 @@ func ConvertImage2Base64(ctx context.Context, node *ast.Node) error {
 
 				mu.Unlock()
 			}
-		}(item)
+		})
 	}
 
 	wg.Wait()
@@ -403,20 +441,24 @@ func ConvertImage2Base64(ctx context.Context, node *ast.Node) error {
 }
 
 // convertImageURLToBase64 converts an image URL to base64 encoded data
-func convertImageURLToBase64(ctx context.Context, contentItem *ast.Node) error {
-	sourceNode := contentItem.Get("source")
-	if sourceNode == nil {
-		return nil
-	}
-
-	url, err := sourceNode.Get("url").String()
+func convertImageURLToBase64(ctx context.Context, sourceNode *ast.Node, requireBase64 bool) error {
+	url, err := sourceNode.Get("url").StrictString()
 	if err != nil {
+		if requireBase64 {
+			return fmt.Errorf("invalid image source.url: %w", err)
+		}
+
 		return nil
 	}
 
 	mimeType, data, err := image.GetImageFromURL(ctx, url)
 	if err != nil {
+		if requireBase64 {
+			return fmt.Errorf("convert image url to base64: %w", err)
+		}
+
 		log.Warnf("convert anthropic image url to base64 failed, keep original url: %v", err)
+
 		return nil
 	}
 
@@ -477,7 +519,8 @@ func StreamHandler(
 		// An event without a type has no meaning for a client, and writing it as
 		// it is would fail and end the stream: leave it out and go on with the
 		// next one
-		if !streamEventNamesType(data) {
+		eventType := streamEventType(data)
+		if eventType == "" {
 			log.Error("stream event without a type is left out")
 
 			continue
@@ -485,7 +528,7 @@ func StreamHandler(
 
 		// message_stop ends the message: a read failure after it leaves the
 		// answer complete.
-		if isMessageStop(data) {
+		if eventType == relaymodel.ClaudeStreamTypeMessageStop {
 			finished = true
 		}
 
@@ -496,7 +539,7 @@ func StreamHandler(
 		if usage != nil && usage.TotalTokens != 0 &&
 			!bytes.Contains(data, []byte(`"usage"`)) &&
 			!bytes.Contains(data, []byte(`"error"`)) {
-			render.ClaudeData(c, rewriteMessageModel(data, m.OriginModel, log))
+			render.ClaudeEventData(c, eventType, rewriteMessageModel(data, m.OriginModel, log))
 
 			writed = true
 
@@ -549,7 +592,7 @@ func StreamHandler(
 
 		data = rewriteMessageModel(data, m.OriginModel, log)
 
-		render.ClaudeData(c, data)
+		render.ClaudeEventData(c, eventType, data)
 
 		writed = true
 	}
@@ -624,28 +667,18 @@ func failedStreamUsage(
 
 // isMessageStop reports whether an event of a Claude stream is message_stop.
 func isMessageStop(data []byte) bool {
-	return len(data) < 64 && bytes.Contains(data, []byte("message_stop"))
+	return streamEventType(data) == relaymodel.ClaudeStreamTypeMessageStop
 }
 
-// streamEventNamesType reports whether a data event of a stream names its type.
-// An event of the API names it first, which is told without parsing it.
-func streamEventNamesType(data []byte) bool {
-	if bytes.HasPrefix(data, []byte(`{"type":"`)) {
-		return true
-	}
-
+func streamEventType(data []byte) string {
 	node, err := common.GetJSONNodeNoCopy(data, "type")
 	if err != nil {
-		return false
+		return ""
 	}
 
-	if node.TypeSafe() != ast.V_STRING {
-		return false
-	}
+	name, _ := node.StrictString()
 
-	name, err := node.String()
-
-	return err == nil && name != ""
+	return name
 }
 
 // rewriteMessageModel replaces the model of a message_start event with the
