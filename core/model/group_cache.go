@@ -75,7 +75,7 @@ func CacheDeleteGroup(id string) error {
 }
 
 var updateGroupRPMRatioScript = redis.NewScript(`
-	if redis.call("HExists", KEYS[1], "rpm_r") then
+	if redis.call("HExists", KEYS[1], "rpm_r") == 1 then
 		redis.call("HSet", KEYS[1], "rpm_r", ARGV[1])
 	end
 	return redis.status_reply("ok")
@@ -103,7 +103,7 @@ func CacheUpdateGroupRPMRatio(id string, rpmRatio float64) error {
 }
 
 var updateGroupTPMRatioScript = redis.NewScript(`
-	if redis.call("HExists", KEYS[1], "tpm_r") then
+	if redis.call("HExists", KEYS[1], "tpm_r") == 1 then
 		redis.call("HSet", KEYS[1], "tpm_r", ARGV[1])
 	end
 	return redis.status_reply("ok")
@@ -131,7 +131,7 @@ func CacheUpdateGroupTPMRatio(id string, tpmRatio float64) error {
 }
 
 var updateGroupStatusScript = redis.NewScript(`
-	if redis.call("HExists", KEYS[1], "st") then
+	if redis.call("HExists", KEYS[1], "st") == 1 then
 		redis.call("HSet", KEYS[1], "st", ARGV[1])
 	end
 	return redis.status_reply("ok")
