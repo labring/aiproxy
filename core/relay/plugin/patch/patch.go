@@ -585,60 +585,47 @@ func (p *Plugin) divideValueAST(root *ast.Node, key string, divisorValue any) bo
 
 // appendValueAST appends a value to an array using AST
 func (p *Plugin) appendValueAST(root *ast.Node, key string, value any) bool {
-	currentNode, exists := p.getNodeByKey(root, key)
-	if !exists {
+	valueNode := p.createASTNode(value)
+	if valueNode.TypeSafe() == ast.V_NONE {
+		return false
+	}
+
+	currentNode := p.getNodeByKey(root, key)
+	if currentNode == nil {
 		// Create new array with the value
-		valueNode := p.createASTNode(value)
-		if !valueNode.Valid() {
-			return false
-		}
-
-		newArray := ast.NewArray([]ast.Node{valueNode})
-
-		return p.setValueAST(root, key, newArray)
+		return p.setValueAST(root, key, ast.NewArray([]ast.Node{valueNode}))
 	}
 
 	if currentNode.TypeSafe() != ast.V_ARRAY {
 		return false
 	}
 
-	valueNode := p.createASTNode(value)
-	if !valueNode.Valid() {
-		return false
-	}
-
-	if err := currentNode.Add(valueNode); err != nil {
-		return false
-	}
-
-	return true
+	return currentNode.Add(valueNode) == nil
 }
 
 // prependValueAST prepends a value to an array using AST
 func (p *Plugin) prependValueAST(root *ast.Node, key string, value any) bool {
-	currentNode, exists := p.getNodeByKey(root, key)
-	if !exists {
+	valueNode := p.createASTNode(value)
+	if valueNode.TypeSafe() == ast.V_NONE {
+		return false
+	}
+
+	currentNode := p.getNodeByKey(root, key)
+	if currentNode == nil {
 		// Create new array with the value
-		valueNode := p.createASTNode(value)
-		if !valueNode.Valid() {
-			return false
-		}
-
-		newArray := ast.NewArray([]ast.Node{valueNode})
-
-		return p.setValueAST(root, key, newArray)
+		return p.setValueAST(root, key, ast.NewArray([]ast.Node{valueNode}))
 	}
 
 	if currentNode.TypeSafe() != ast.V_ARRAY {
 		return false
 	}
 
-	valueNode := p.createASTNode(value)
-	if !valueNode.Valid() {
+	// Get all existing elements. The node comes from the body as raw text, and
+	// reports its length only once its elements are loaded.
+	if err := currentNode.LoadAll(); err != nil {
 		return false
 	}
 
-	// Get all existing elements
 	length, err := currentNode.Len()
 	if err != nil {
 		return false
@@ -649,38 +636,40 @@ func (p *Plugin) prependValueAST(root *ast.Node, key string, value any) bool {
 
 	for i := range length {
 		elem := currentNode.Index(i)
-		if elem == nil {
+		if !elem.Valid() {
 			return false
 		}
 
 		elements[i+1] = *elem
 	}
 
-	// Rebuild array
-	newArray := ast.NewArray(elements)
+	// currentNode is the array stored in its parent, so replacing it keeps the
+	// rebuilt array in the body.
+	*currentNode = ast.NewArray(elements)
 
-	return p.setValueAST(root, key, newArray)
+	return true
 }
 
-// getNodeByKey gets an AST node by key path
-func (p *Plugin) getNodeByKey(root *ast.Node, key string) (ast.Node, bool) {
+// getNodeByKey gets the AST node of a key path. The node is the one stored in
+// the tree, so changes to it are kept when the body is marshaled.
+func (p *Plugin) getNodeByKey(root *ast.Node, key string) *ast.Node {
 	keys := strings.Split(key, ".")
 	current := root
 
 	for _, k := range keys {
 		if current.TypeSafe() != ast.V_OBJECT {
-			return ast.Node{}, false
+			return nil
 		}
 
 		next := current.Get(k)
 		if !next.Valid() {
-			return ast.Node{}, false
+			return nil
 		}
 
 		current = next
 	}
 
-	return *current, true
+	return current
 }
 
 // createASTNode creates an AST node from a value
@@ -700,6 +689,9 @@ func (p *Plugin) createASTNode(value any) ast.Node {
 		return ast.NewNumber(strconv.FormatFloat(v, 'f', -1, 64))
 	case bool:
 		return ast.NewBool(v)
+	// Re-encoding a node as a value would write an empty object.
+	case ast.Node:
+		return v
 	default:
 		// Try to marshal and parse. Sorted keys keep an object value from
 		// producing a different subtree on every request.

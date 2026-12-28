@@ -118,6 +118,8 @@ These predefined patches run automatically and cannot be disabled.
 - `delete`: Remove field from JSON
 - `add`: Add field only if it doesn't exist
 - `limit`: Limit numeric field to maximum value
+- `append`: Append value to an array field, creating the array when the field is missing
+- `prepend`: Prepend value to an array field, creating the array when the field is missing
 
 ## Special Keys
 
