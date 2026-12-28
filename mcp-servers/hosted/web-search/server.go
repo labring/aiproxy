@@ -68,14 +68,36 @@ var configTemplates = map[string]mcpservers.ConfigTemplate{
 		Description: "TinyFish Search endpoint (default: https://api.search.tinyfish.ai)",
 	},
 
+	// SearchApi Configuration
+	"searchapi_api_key": {
+		Name:        "SearchApi API Key",
+		Required:    mcpservers.ConfigRequiredTypeInitOptional,
+		Example:     "your-searchapi-api-key",
+		Description: "SearchApi API key, for Google web results",
+	},
+	"searchapi_base_url": {
+		Name:        "SearchApi Base URL",
+		Required:    mcpservers.ConfigRequiredTypeInitOptional,
+		Example:     "https://www.searchapi.io/api/v1/search",
+		Description: "SearchApi endpoint (default: https://www.searchapi.io/api/v1/search)",
+	},
+
 	// Common Configuration
 	"default_engine": {
 		Name:        "Default Search Engine",
 		Required:    mcpservers.ConfigRequiredTypeInitOptional,
 		Example:     "google",
-		Description: "Default search engine to use (google, bing, arxiv, searchxng, bingcn, tinyfish)",
+		Description: "Default search engine to use (google, bing, arxiv, searchxng, bingcn, tinyfish, searchapi)",
 		Validator: func(value string) error {
-			validEngines := []string{"google", "bing", "arxiv", "searchxng", "bingcn", "tinyfish"}
+			validEngines := []string{
+				"google",
+				"bing",
+				"arxiv",
+				"searchxng",
+				"bingcn",
+				"tinyfish",
+				"searchapi",
+			}
 			if slices.Contains(validEngines, value) {
 				return nil
 			}
@@ -174,6 +196,11 @@ func initializeEngines(config map[string]string) (map[string]engine.Engine, stri
 		engines["tinyfish"] = engine.NewTinyFishEngine(apiKey, config["tinyfish_base_url"])
 	}
 
+	// SearchApi
+	if apiKey := config["searchapi_api_key"]; apiKey != "" {
+		engines["searchapi"] = engine.NewSearchAPIEngine(apiKey, config["searchapi_base_url"])
+	}
+
 	// Bing CN Search
 	engines["bingcn"] = engine.NewBingCNEngine()
 
@@ -213,7 +240,7 @@ func addWebSearchTool(
 	mcpServer.AddTool(
 		mcp.Tool{
 			Name:        "web_search",
-			Description: "Search the web using various search engines (Google, Bing, Bing CN, SearchXNG, Arxiv, TinyFish)",
+			Description: "Search the web using various search engines (Google, Bing, Bing CN, SearchXNG, Arxiv, TinyFish, SearchApi)",
 			InputSchema: mcp.ToolInputSchema{
 				Type: "object",
 				Properties: map[string]any{
@@ -619,6 +646,11 @@ func determineEngine(q searchQuery, engines map[string]engine.Engine, includeAca
 	// Then TinyFish
 	if _, ok := engines["tinyfish"]; ok {
 		return "tinyfish"
+	}
+
+	// Then SearchApi
+	if _, ok := engines["searchapi"]; ok {
+		return "searchapi"
 	}
 
 	// Then Bing CN

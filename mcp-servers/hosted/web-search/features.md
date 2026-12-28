@@ -22,6 +22,7 @@ Configure the search engines you want to use by providing their API keys:
 - **SearchXNG**: No API key required (free to use)
 - **SearchXNG Base URL**: Base URL for SearchXNG
 - **TinyFish**: Requires TinyFish API key
+- **SearchApi**: Requires SearchApi API key
 
 ## Available Tools
 
@@ -51,5 +52,5 @@ Intelligently optimize queries and aggregate results for better answers.
 
 3. Multi-engine search:
    - Query: "climate change impacts"
-   - Engines: ["google", "bing", "arxiv", "searchxng", "bingcn", "tinyfish"]
+   - Engines: ["google", "bing", "arxiv", "searchxng", "bingcn", "tinyfish", "searchapi"]
    - Max results per engine: 5

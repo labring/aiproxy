@@ -25,13 +25,22 @@ func init() {
 			mcpservers.WithListToolsFunc(ListTools),
 			mcpservers.WithConfigTemplates(configTemplates),
 			mcpservers.WithTags(
-				[]string{"search", "web", "google", "bing", "arxiv", "searchxng", "tinyfish"},
+				[]string{
+					"search",
+					"web",
+					"google",
+					"bing",
+					"arxiv",
+					"searchxng",
+					"tinyfish",
+					"searchapi",
+				},
 			),
 			mcpservers.WithDescription(
-				"A comprehensive web search MCP server that provides access to multiple search engines including Google, Bing, Bing CN(Free), Arxiv and TinyFish.",
+				"A comprehensive web search MCP server that provides access to multiple search engines including Google, Bing, Bing CN(Free), Arxiv, TinyFish and SearchApi.",
 			),
 			mcpservers.WithDescriptionCN(
-				"一个综合的网络搜索MCP服务器，提供对Google、Bing、Bing CN(免费)、Arxiv和TinyFish等多个搜索引擎的访问。",
+				"一个综合的网络搜索MCP服务器，提供对Google、Bing、Bing CN(免费)、Arxiv、TinyFish和SearchApi等多个搜索引擎的访问。",
 			),
 			mcpservers.WithReadme(readme),
 			mcpservers.WithReadmeCN(readmeCN),
