@@ -4,7 +4,7 @@
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "tests, documentation, and third-party code"
 paths = [
   '''(^|/)(tests?|testdata|__tests__|fixtures?|examples?|e2e)(/|$)''',
