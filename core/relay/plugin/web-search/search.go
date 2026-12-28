@@ -237,13 +237,15 @@ func (p *WebSearch) ConvertRequest(
 
 	setSearchCount(meta, searchResult.Count)
 
-	// Format search results and modify request
-	p.formatSearchResults(messages, queryIndex, query, searchResult.Results, pluginConfig)
-
-	delete(chatRequest, "web_search_options")
-
-	// Create new request body
-	modifiedBody, err := sonic.Marshal(chatRequest)
+	// Rewrite only the queried message and drop web_search_options on the
+	// original body: every other byte keeps the client's key order, so the
+	// system prompt, tools and earlier messages stay identical across requests
+	// for the upstream prompt cache.
+	modifiedBody, err := rewriteSearchBody(
+		body,
+		queryIndex,
+		p.formatSearchResults(query, searchResult.Results, pluginConfig),
+	)
 	if err != nil {
 		return fallback(log, meta, store, req, do, fmt.Sprintf("marshal failed: %v", err))
 	}
@@ -644,17 +646,10 @@ func (p *WebSearch) executeSearches(
 
 // formatSearchResults formats search results for the prompt
 func (p *WebSearch) formatSearchResults(
-	messages []any,
-	queryIndex int,
 	query string,
 	searchResults []engine.SearchResult,
 	config Config,
-) {
-	message, ok := messages[queryIndex].(map[string]any)
-	if !ok {
-		return
-	}
-
+) string {
 	var formattedResults []string
 
 	for i, result := range searchResults {
@@ -673,10 +668,31 @@ func (p *WebSearch) formatSearchResults(
 
 	prompt := strings.Replace(config.PromptTemplate, "{search_results}", searchResultsStr, 1)
 	prompt = strings.Replace(prompt, "{question}", query, 1)
-	prompt = strings.Replace(prompt, "{cur_date}", curDate, 1)
 
-	// Update message
-	message["content"] = prompt
+	return strings.Replace(prompt, "{cur_date}", curDate, 1)
+}
+
+// rewriteSearchBody replaces the content of messages[queryIndex] with the
+// search prompt and removes web_search_options, editing the original body as
+// an AST so the rest of it is emitted exactly as the client ordered it.
+func rewriteSearchBody(body []byte, queryIndex int, prompt string) ([]byte, error) {
+	root, err := common.GetJSONNodeNoCopy(body)
+	if err != nil {
+		return nil, err
+	}
+
+	message := root.Get("messages").Index(queryIndex)
+	if message == nil || message.TypeSafe() != ast.V_OBJECT {
+		return nil, fmt.Errorf("message %d is not an object", queryIndex)
+	}
+
+	if _, err := message.Set("content", ast.NewString(prompt)); err != nil {
+		return nil, err
+	}
+
+	_, _ = root.Unset("web_search_options")
+
+	return sonic.Marshal(&root)
 }
 
 // Custom response writer to handle metadata and references

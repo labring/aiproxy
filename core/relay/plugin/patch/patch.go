@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bytedance/sonic"
 	"github.com/bytedance/sonic/ast"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/relay/adaptor"
@@ -411,34 +410,11 @@ func (p *Plugin) setValueAST(root *ast.Node, key string, value any) bool {
 		hasOldValue = false
 	}
 
-	// Create AST node from value
-	var newNode ast.Node
-	if value == nil {
-		newNode = ast.NewNull()
-	} else {
-		switch v := value.(type) {
-		case string:
-			newNode = ast.NewString(v)
-		case int:
-			newNode = ast.NewNumber(strconv.Itoa(v))
-		case int64:
-			newNode = ast.NewNumber(strconv.FormatInt(v, 10))
-		case float64:
-			newNode = ast.NewNumber(strconv.FormatFloat(v, 'f', -1, 64))
-		case bool:
-			newNode = ast.NewBool(v)
-		default:
-			// Try to marshal and parse
-			if bytes, err := sonic.Marshal(v); err == nil {
-				if node, err := common.GetJSONNodeNoCopy(bytes); err == nil {
-					newNode = node
-				} else {
-					return false
-				}
-			} else {
-				return false
-			}
-		}
+	// Create AST node from value. Sorted keys keep an object value from
+	// producing a different subtree on every request.
+	newNode := p.createASTNode(value)
+	if newNode.TypeSafe() == ast.V_NONE {
+		return false
 	}
 
 	if _, err := current.Set(finalKey, newNode); err != nil {
@@ -725,8 +701,9 @@ func (p *Plugin) createASTNode(value any) ast.Node {
 	case bool:
 		return ast.NewBool(v)
 	default:
-		// Try to marshal and parse
-		if bytes, err := sonic.Marshal(v); err == nil {
+		// Try to marshal and parse. Sorted keys keep an object value from
+		// producing a different subtree on every request.
+		if bytes, err := utils.SortedRequestJSON.Marshal(v); err == nil {
 			if node, err := common.GetJSONNodeNoCopy(bytes); err == nil {
 				return node
 			}
