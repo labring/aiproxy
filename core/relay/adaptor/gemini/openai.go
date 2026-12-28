@@ -1259,7 +1259,9 @@ func convertRequest(
 		ToolConfig:        buildToolConfig(textRequest),
 	}
 
-	data, err := sonic.Marshal(geminiRequest)
+	// Tool schemas and function arguments are Go maps here: sorted keys keep the
+	// body identical across identical requests.
+	data, err := utils.SortedRequestJSON.Marshal(geminiRequest)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}

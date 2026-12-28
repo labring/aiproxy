@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bytedance/sonic"
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/relay/adaptor"
@@ -112,7 +111,7 @@ func handleChatCompletionsRequest(meta *meta.Meta, request *http.Request) ([]byt
 	}
 	req.Model = ""
 
-	return sonic.Marshal(req)
+	return utils.SortedRequestJSON.Marshal(req)
 }
 
 func handleAnthropicRequest(meta *meta.Meta, request *http.Request) ([]byte, error) {
@@ -151,7 +150,9 @@ func handleGeminiRequest(meta *meta.Meta, request *http.Request) ([]byte, error)
 	}
 	req.Model = ""
 
-	return sonic.Marshal(req)
+	// Sorted map keys keep tool schemas and tool inputs identical across
+	// identical requests.
+	return utils.SortedRequestJSON.Marshal(req)
 }
 
 func (a *Adaptor) DoResponse(

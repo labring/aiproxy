@@ -1546,7 +1546,9 @@ func functionCallOutput(content any) any {
 		return item.Content
 	}
 
-	data, err := sonic.MarshalString(content)
+	// The parts are decoded maps: sorted keys keep the output string identical
+	// across identical requests.
+	data, err := utils.SortedRequestJSON.MarshalToString(content)
 	if err != nil {
 		return ""
 	}
@@ -1783,8 +1785,10 @@ func ConvertChatCompletionToResponsesRequest(
 	storeValue := false
 	responsesReq.Store = &storeValue
 
-	// Marshal to JSON
-	jsonData, err := sonic.Marshal(responsesReq)
+	// Tool parameters, structured output schemas and metadata are Go maps:
+	// sorted keys keep the body identical across identical requests for the
+	// upstream prompt cache.
+	jsonData, err := utils.SortedRequestJSON.Marshal(responsesReq)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}

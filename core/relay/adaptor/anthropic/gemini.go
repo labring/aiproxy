@@ -30,8 +30,9 @@ func ConvertGeminiRequest(
 		return adaptor.ConvertResult{}, err
 	}
 
-	// Marshal to JSON
-	data, err := sonic.Marshal(claudeReq)
+	// Tool schemas, tool inputs and tool result strings are Go maps: sorted
+	// keys keep the body identical across identical requests.
+	data, err := utils.SortedRequestJSON.Marshal(claudeReq)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
@@ -634,7 +635,9 @@ func convertGeminiContent(
 		case part.FunctionResponse != nil:
 			// Handle function response - convert to tool result
 			msg.Role = relaymodel.RoleUser
-			content, _ := sonic.MarshalString(part.FunctionResponse.Response)
+			content, _ := utils.SortedRequestJSON.MarshalToString(
+				part.FunctionResponse.Response,
+			)
 
 			// Retrieve the corresponding tool call ID
 			id := ""

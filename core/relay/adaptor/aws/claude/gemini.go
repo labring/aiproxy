@@ -14,6 +14,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/labring/aiproxy/core/relay/render"
+	relayutils "github.com/labring/aiproxy/core/relay/utils"
 )
 
 func handleGeminiRequest(meta *meta.Meta, request *http.Request) ([]byte, error) {
@@ -35,7 +36,7 @@ func handleGeminiRequest(meta *meta.Meta, request *http.Request) ([]byte, error)
 		ClaudeRequest:    claudeReq,
 	}
 
-	return sonic.Marshal(req)
+	return relayutils.SortedRequestJSON.Marshal(req)
 }
 
 func GeminiHandler(meta *meta.Meta, c *gin.Context) (adaptor.DoResponseResult, adaptor.Error) {

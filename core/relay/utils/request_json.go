@@ -1,7 +1,7 @@
 package utils
 
-import "github.com/bytedance/sonic"
+import "github.com/labring/aiproxy/core/common"
 
 // SortedRequestJSON keeps converted request bodies and embedded tool JSON stable
 // while retaining Sonic's default encoding behavior apart from map key order.
-var SortedRequestJSON = sonic.Config{SortMapKeys: true}.Froze()
+var SortedRequestJSON = common.SortedRequestJSON
