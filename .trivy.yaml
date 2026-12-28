@@ -1,0 +1,6 @@
+# Directories that hold third-party content are left out of the
+# misconfiguration scan.
+scan:
+  skip-dirs:
+    - "**/node_modules"
+    - "**/vendor"
