@@ -7,7 +7,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
-	"github.com/bytedance/sonic"
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/relay/adaptor"
@@ -16,6 +15,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/labring/aiproxy/core/relay/mode"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
+	relayutils "github.com/labring/aiproxy/core/relay/utils"
 )
 
 const (
@@ -106,7 +106,9 @@ func handleChatCompletionsRequest(meta *meta.Meta, request *http.Request) ([]byt
 		)
 	}
 
-	return sonic.Marshal(req)
+	// Sorted map keys keep tool schemas and tool inputs identical across
+	// identical requests.
+	return relayutils.SortedRequestJSON.Marshal(req)
 }
 
 func handleAnthropicRequest(meta *meta.Meta, request *http.Request) ([]byte, error) {

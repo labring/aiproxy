@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bytedance/sonic"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
@@ -170,7 +169,9 @@ func (a *Adaptor) ConvertRequest(
 			return adaptor.ConvertResult{}, err
 		}
 
-		data2, err := sonic.Marshal(data)
+		// Tool schemas and tool inputs are Go maps: sorted keys keep the body
+		// identical across identical requests for the upstream prompt cache.
+		data2, err := utils.SortedRequestJSON.Marshal(data)
 		if err != nil {
 			return adaptor.ConvertResult{}, err
 		}

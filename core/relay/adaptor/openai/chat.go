@@ -1783,8 +1783,10 @@ func ConvertChatCompletionToResponsesRequest(
 	storeValue := false
 	responsesReq.Store = &storeValue
 
-	// Marshal to JSON
-	jsonData, err := sonic.Marshal(responsesReq)
+	// Tool parameters, structured output schemas and metadata are Go maps:
+	// sorted keys keep the body identical across identical requests for the
+	// upstream prompt cache.
+	jsonData, err := utils.SortedRequestJSON.Marshal(responsesReq)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}

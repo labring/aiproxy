@@ -137,7 +137,9 @@ func ConvertRequest(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, 
 		})
 	}
 
-	data, err := sonic.Marshal(ollamaRequest)
+	// Tool schemas and tool arguments are Go maps: sorted keys keep the body
+	// identical across identical requests for the upstream prompt cache.
+	data, err := utils.SortedRequestJSON.Marshal(ollamaRequest)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}

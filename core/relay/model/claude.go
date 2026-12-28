@@ -4,6 +4,7 @@ import (
 	"bytes"
 
 	"github.com/bytedance/sonic"
+	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/model"
 )
 
@@ -97,22 +98,24 @@ func (c *ClaudeContent) UnmarshalJSON(data []byte) error {
 }
 
 // MarshalJSON retains required empty text/thinking fields in stream block starts.
+// Tool inputs and result contents are Go maps, so their keys are sorted to keep
+// identical requests byte-identical for the upstream prompt cache.
 func (c ClaudeContent) MarshalJSON() ([]byte, error) {
 	type content ClaudeContent
 
 	switch c.Type {
 	case ClaudeContentTypeText:
-		return sonic.Marshal(struct {
+		return common.SortedRequestJSON.Marshal(struct {
 			content
 			Text string `json:"text"`
 		}{content: content(c), Text: c.Text})
 	case ClaudeContentTypeThinking:
-		return sonic.Marshal(struct {
+		return common.SortedRequestJSON.Marshal(struct {
 			content
 			Thinking string `json:"thinking"`
 		}{content: content(c), Thinking: c.Thinking})
 	default:
-		return sonic.Marshal(content(c))
+		return common.SortedRequestJSON.Marshal(content(c))
 	}
 }
 
