@@ -1,3 +1,7 @@
 package websearch
 
-var RewriteSearchBody = rewriteSearchBody
+var (
+	RewriteSearchBody = rewriteSearchBody
+	SearchTarget      = searchTarget
+	ParseSearchBody   = parseSearchBody
+)

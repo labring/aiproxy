@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -166,44 +165,28 @@ func (p *WebSearch) ConvertRequest(
 		return fallback(log, meta, store, req, do, "no search engines configured")
 	}
 
-	// Read and parse request body
+	// Read and parse request body. The AST serves both the checks below and
+	// the rewrite of the searched message, so the body is parsed only once.
 	body, err := common.GetRequestBodyReusable(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, fmt.Errorf("failed to read request body: %w", err)
 	}
 
-	var chatRequest map[string]any
-	if err := sonic.UnmarshalString(conv.BytesToString(body), &chatRequest); err != nil {
+	root, err := parseSearchBody(body)
+	if err != nil {
 		return fallback(log, meta, store, req, do, fmt.Sprintf("unmarshal failed: %v", err))
 	}
 
-	// Check if web search should be enabled for this request
-	webSearchOptions, hasWebSearchOptions := chatRequest["web_search_options"].(map[string]any)
-	if !pluginConfig.ForceSearch && !hasWebSearchOptions {
-		return fallback(log, meta, store, req, do, "no web_search_options and forceSearch=false")
-	}
-
-	webSearchEnable, ok := webSearchOptions["enable"].(bool)
-	if ok && !webSearchEnable {
-		return fallback(log, meta, store, req, do, "web_search_options.enable=false")
-	}
-
-	// Extract user query from messages
-	messages, ok := chatRequest["messages"].([]any)
-	if !ok || len(messages) == 0 {
-		return fallback(log, meta, store, req, do, "no messages in request")
-	}
-
-	queryIndex, query := p.extractUserQuery(messages)
-	if query == "" {
-		return fallback(log, meta, store, req, do, "empty user query")
+	queryIndex, query, reason := searchTarget(&root, pluginConfig.ForceSearch)
+	if reason != "" {
+		return fallback(log, meta, store, req, do, reason)
 	}
 
 	// Prepare search rewrite prompt if configured
 	searchRewritePrompt := p.prepareSearchRewritePrompt(
 		pluginConfig.SearchRewrite,
 		arxivExists,
-		webSearchOptions,
+		&root,
 	)
 
 	// Generate search contexts
@@ -242,7 +225,7 @@ func (p *WebSearch) ConvertRequest(
 	// system prompt, tools and earlier messages stay identical across requests
 	// for the upstream prompt cache.
 	modifiedBody, err := rewriteSearchBody(
-		body,
+		&root,
 		queryIndex,
 		p.formatSearchResults(query, searchResult.Results, pluginConfig),
 	)
@@ -372,20 +355,135 @@ func (p *WebSearch) initializeSearchEngines(configs []EngineConfig) ([]engine.En
 	return engines, arxivExists, nil
 }
 
+// parseSearchBody validates the request body and parses it in a single scan.
+// The validated search stops after the first JSON value and accepts anything
+// behind it, so content other than JSON whitespace is rejected here, as a full
+// decode would reject it.
+func parseSearchBody(body []byte) (ast.Node, error) {
+	root, err := sonic.GetWithOptions(body, ast.SearchOptions{ValidateJSON: true})
+	if err != nil {
+		return ast.Node{}, err
+	}
+
+	if root.TypeSafe() != ast.V_OBJECT {
+		return ast.Node{}, errNotJSONObject
+	}
+
+	raw, err := root.Raw()
+	if err != nil {
+		return ast.Node{}, err
+	}
+
+	end := len(body)
+	for end > 0 && isJSONSpace(body[end-1]) {
+		end--
+	}
+
+	start := 0
+	for start < end && isJSONSpace(body[start]) {
+		start++
+	}
+
+	if start+len(raw) != end {
+		return ast.Node{}, common.ErrInvalidJSONBody
+	}
+
+	return root, nil
+}
+
+var errNotJSONObject = errors.New("request body must be a JSON object")
+
+func isJSONSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+// searchTarget decides whether the request is searched and which message holds
+// the query. reason is non-empty when the request must fall back instead.
+func searchTarget(root *ast.Node, forceSearch bool) (queryIndex int, query, reason string) {
+	options := root.Get("web_search_options")
+	if !forceSearch && !isJSONObject(options) {
+		return 0, "", "no web_search_options and forceSearch=false"
+	}
+
+	if enable := options.Get("enable"); isJSONBool(enable) {
+		if enabled, _ := enable.Bool(); !enabled {
+			return 0, "", "web_search_options.enable=false"
+		}
+	}
+
+	messages := root.Get("messages")
+	if !isJSONArray(messages) {
+		return 0, "", "no messages in request"
+	}
+
+	// A raw node reports its length only once its members are loaded, and
+	// indexing it unloaded rescans the array from the start on every step.
+	if err := messages.LoadAll(); err != nil {
+		return 0, "", "no messages in request"
+	}
+
+	if n, err := messages.Len(); err != nil || n == 0 {
+		return 0, "", "no messages in request"
+	}
+
+	queryIndex, query = extractUserQuery(messages)
+	if query == "" {
+		return queryIndex, "", "empty user query"
+	}
+
+	return queryIndex, query, ""
+}
+
+func isJSONObject(node *ast.Node) bool {
+	return node != nil && node.TypeSafe() == ast.V_OBJECT
+}
+
+func isJSONArray(node *ast.Node) bool {
+	return node != nil && node.TypeSafe() == ast.V_ARRAY
+}
+
+func isJSONBool(node *ast.Node) bool {
+	if node == nil {
+		return false
+	}
+
+	switch node.TypeSafe() {
+	case ast.V_TRUE, ast.V_FALSE:
+		return true
+	default:
+		return false
+	}
+}
+
 // extractUserQuery finds the last user message in the conversation
-func (p *WebSearch) extractUserQuery(messages []any) (int, string) {
-	for i, v := range slices.Backward(messages) {
-		msg, ok := v.(map[string]any)
-		if !ok {
+func extractUserQuery(messages *ast.Node) (int, string) {
+	n, err := messages.Len()
+	if err != nil {
+		return -1, ""
+	}
+
+	for i := n - 1; i >= 0; i-- {
+		msg := messages.Index(i)
+		if !isJSONObject(msg) {
 			continue
 		}
 
-		if role, ok := msg["role"].(string); ok && role == "user" {
-			if content, ok := msg["content"].(string); ok {
-				return i, content
+		if role := msg.Get("role"); role.TypeSafe() == ast.V_STRING {
+			if r, err := role.String(); err != nil || r != "user" {
+				continue
 			}
+		} else {
+			continue
+		}
+
+		content := msg.Get("content")
+		if content.TypeSafe() != ast.V_STRING {
 			return i, ""
 		}
+
+		c, _ := content.String()
+
+		return i, c
 	}
 
 	return -1, ""
@@ -395,7 +493,7 @@ func (p *WebSearch) extractUserQuery(messages []any) (int, string) {
 func (p *WebSearch) prepareSearchRewritePrompt(
 	searchRewrite SearchRewrite,
 	arxivExists bool,
-	webSearchOptions map[string]any,
+	root *ast.Node,
 ) string {
 	if !searchRewrite.Enable {
 		return ""
@@ -411,8 +509,9 @@ func (p *WebSearch) prepareSearchRewritePrompt(
 
 	// Adjust max count based on search context size if specified
 	maxCount := searchRewrite.MaxCount
-	if webSearchOptions != nil {
-		if searchContextSize, ok := webSearchOptions["search_context_size"].(string); ok {
+	if size := root.Get("web_search_options").Get("search_context_size"); size.TypeSafe() ==
+		ast.V_STRING {
+		if searchContextSize, err := size.String(); err == nil {
 			switch searchContextSize {
 			case "low":
 				maxCount = 1
@@ -673,14 +772,9 @@ func (p *WebSearch) formatSearchResults(
 }
 
 // rewriteSearchBody replaces the content of messages[queryIndex] with the
-// search prompt and removes web_search_options, editing the original body as
-// an AST so the rest of it is emitted exactly as the client ordered it.
-func rewriteSearchBody(body []byte, queryIndex int, prompt string) ([]byte, error) {
-	root, err := common.GetJSONNodeNoCopy(body)
-	if err != nil {
-		return nil, err
-	}
-
+// search prompt and removes web_search_options on the parsed body, so the rest
+// of it is emitted exactly as the client ordered it.
+func rewriteSearchBody(root *ast.Node, queryIndex int, prompt string) ([]byte, error) {
 	message := root.Get("messages").Index(queryIndex)
 	if message == nil || message.TypeSafe() != ast.V_OBJECT {
 		return nil, fmt.Errorf("message %d is not an object", queryIndex)
@@ -692,7 +786,7 @@ func rewriteSearchBody(body []byte, queryIndex int, prompt string) ([]byte, erro
 
 	_, _ = root.Unset("web_search_options")
 
-	return sonic.Marshal(&root)
+	return sonic.Marshal(root)
 }
 
 // Custom response writer to handle metadata and references
