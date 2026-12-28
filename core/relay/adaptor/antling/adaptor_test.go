@@ -345,11 +345,16 @@ func TestOtherAntLingMessagesKeepImageURLOnFailure(t *testing.T) {
 		{"type":"image","source":{"type":"url","url":"bad-url"}}
 	]}]`
 
-	got := convertWithMeta(t, &meta.Meta{
-		Mode:        mode.Anthropic,
-		OriginModel: flash,
-		ActualModel: "inclusionai/Ling-1T",
-	}, `{"messages":`+messages+`}`)
-	assert.Equal(t, float64(4096), got["max_tokens"])
-	assert.JSONEq(t, messages, mustMarshalMessages(t, got))
+	for _, actual := range []string{
+		"inclusionai/Ling-1T", "Ling-3.2-flash", "inclusionai/Ling-3.2-flash",
+		"Ling-3.2-air", "Ling-3.1-flash", "Ling-3.0-flash", "Ling-3.0-flash-VL", "Ling-3.0-tiny",
+	} {
+		got := convertWithMeta(t, &meta.Meta{
+			Mode:        mode.Anthropic,
+			OriginModel: flash,
+			ActualModel: actual,
+		}, `{"messages":`+messages+`}`)
+		assert.Equal(t, float64(4096), got["max_tokens"], actual)
+		assert.JSONEq(t, messages, mustMarshalMessages(t, got), actual)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
@@ -13,6 +14,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/adaptor/registry"
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/labring/aiproxy/core/relay/mode"
+	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/labring/aiproxy/core/relay/utils"
 )
 
@@ -56,7 +58,7 @@ func (a *Adaptor) Metadata() adaptor.Metadata {
 				"use_chat_completions_path": map[string]any{
 					"type":        "boolean",
 					"title":       "Use /chat/completions Path",
-					"description": "Send OpenAI-compatible chat requests to `/chat/completions` instead of MiniMax native `/text/chatcompletion_v2`.",
+					"description": "Defaults to /chat/completions for MiniMax-M4 and /text/chatcompletion_v2 otherwise. Set explicitly to override.",
 				},
 			},
 		},
@@ -110,7 +112,13 @@ func (a *Adaptor) GetRequestURL(
 		}
 
 		path := "/text/chatcompletion_v2"
-		if cfg.UseChatCompletionsPath {
+
+		useChat := isM4(meta)
+		if cfg.UseChatCompletionsPath != nil {
+			useChat = *cfg.UseChatCompletionsPath
+		}
+
+		if useChat {
 			path = "/chat/completions"
 		}
 
@@ -193,6 +201,51 @@ func (a *Adaptor) ConvertRequest(
 	store adaptor.Store,
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
+	if isM4(meta) {
+		switch meta.Mode {
+		case mode.ChatCompletions:
+			return openai.ConvertChatCompletionsRequest(
+				meta,
+				req,
+				true,
+				func(node *ast.Node) (bool, error) {
+					return patchM4Node(meta, node)
+				},
+			)
+		case mode.Gemini:
+			opts := openai.ChatConversionOptions{PreserveEffort: true}
+
+			return opts.ConvertGeminiRequest(
+				meta,
+				req,
+				func(chat *relaymodel.GeneralOpenAIRequest) error {
+					chat.Temperature = nil
+					chat.TopP = nil
+
+					if chat.ReasoningEffort != nil && *chat.ReasoningEffort == "none" {
+						chat.ReasoningEffort = nil
+					}
+
+					if isUSHosting(meta) &&
+						((chat.ResponseFormat != nil && chat.ResponseFormat.Type != "text") ||
+							(chat.ToolChoice != nil && chat.ToolChoice != "auto")) {
+						return utils.ConvertRequestError(meta, usCapabilityError)
+					}
+
+					return nil
+				},
+			)
+		case mode.Anthropic:
+			opts := anthropic.MessagesOptions{DefaultMaxTokens: 128_000}
+
+			return opts.ConvertRequest(meta, req, func(node *ast.Node) error {
+				_, err := patchM4Node(meta, node)
+
+				return err
+			})
+		}
+	}
+
 	switch meta.Mode {
 	case mode.ChatCompletions:
 		return openai.ConvertChatCompletionsRequest(meta, req, true)
@@ -205,6 +258,67 @@ func (a *Adaptor) ConvertRequest(
 	default:
 		return a.Adaptor.ConvertRequest(meta, store, req)
 	}
+}
+
+func isM4(mt *meta.Meta) bool {
+	for _, modelName := range []string{mt.ActualModel, mt.OriginModel} {
+		name := strings.ToLower(modelName[strings.LastIndexByte(modelName, '/')+1:])
+		if strings.HasPrefix(name, "minimax-") || strings.HasPrefix(name, "abab") {
+			return strings.EqualFold(name, miniMaxM4)
+		}
+	}
+
+	return false
+}
+
+const usCapabilityError = "api-us.minimax.io supports only text, auto tool choice and no parallel tool control"
+
+func isUSHosting(mt *meta.Meta) bool {
+	u, err := url.Parse(mt.Channel.BaseURL)
+
+	return err == nil && strings.EqualFold(u.Hostname(), "api-us.minimax.io")
+}
+
+func patchM4Node(mt *meta.Meta, node *ast.Node) (bool, error) {
+	if isUSHosting(mt) {
+		format, _ := node.Get("response_format").Get("type").String()
+		choice := node.Get("tool_choice")
+
+		kind, _ := choice.String()
+		if choice.Exists() && choice.TypeSafe() == ast.V_OBJECT {
+			kind, _ = choice.Get("type").String()
+		}
+
+		if (format != "" && format != "text") || (choice.Exists() && kind != "auto") ||
+			node.Get("parallel_tool_calls").Exists() ||
+			choice.Get("disable_parallel_tool_use").Exists() ||
+			node.Get("output_config").Get("format").Exists() {
+			return false, utils.ConvertRequestError(mt, usCapabilityError)
+		}
+	}
+
+	// M4 always uses adaptive thinking. Omitting thinking also allows forced tools.
+	changed := false
+	for _, key := range []string{"temperature", "top_p", "thinking"} {
+		removed, _ := node.Unset(key)
+		changed = changed || removed
+	}
+
+	dropped := dropDisabledEffort(node, "reasoning_effort")
+	outputDropped := dropDisabledEffort(node.Get("output_config"), "effort")
+
+	return changed || dropped || outputDropped, nil
+}
+
+func dropDisabledEffort(node *ast.Node, key string) bool {
+	effort, _ := node.Get(key).String()
+	if relaymodel.NormalizeReasoningEffort(effort) != relaymodel.ReasoningEffortNone {
+		return false
+	}
+
+	_, _ = node.Unset(key)
+
+	return true
 }
 
 func (a *Adaptor) DoResponse(
@@ -226,6 +340,12 @@ func (a *Adaptor) DoResponse(
 			if err := TryErrorHandler(meta, resp); err != nil {
 				return adaptor.DoResponseResult{}, err
 			}
+		}
+
+		if isM4(meta) && (meta.Mode == mode.ChatCompletions || meta.Mode == mode.Gemini) {
+			opts := openai.DoResponseOptions{ChatCompletionsOnly: true}
+
+			return openai.DoResponse(meta, store, c, resp, opts)
 		}
 
 		return a.Adaptor.DoResponse(meta, store, c, resp)

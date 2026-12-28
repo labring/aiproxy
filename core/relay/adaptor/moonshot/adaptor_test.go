@@ -4,14 +4,19 @@ package moonshot
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	coremodel "github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/labring/aiproxy/core/relay/mode"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAdaptorSupportMode(t *testing.T) {
@@ -176,7 +181,7 @@ func TestConvertChatCompletionsRequestDropsReasoningForNonToggleKimiModel(t *tes
 }
 
 func TestConvertRequestOmitsFixedSamplingParams(t *testing.T) {
-	samplingKeys := []string{"temperature", "top_p", "presence_penalty", "frequency_penalty"}
+	samplingKeys := []string{"temperature", "top_p", "presence_penalty", "frequency_penalty", "n"}
 
 	tests := []struct {
 		model string
@@ -186,6 +191,8 @@ func TestConvertRequestOmitsFixedSamplingParams(t *testing.T) {
 		{model: "kimi-k2.7-code"},
 		{model: "kimi-k2.7-code-highspeed"},
 		{model: "kimi-k3"},
+		{model: kimi32Flash},
+		{model: "moonshotai/" + kimi32Flash},
 		{model: "kimi-k3.1-pro"},
 		{model: "kimi-k3.1-pro-highspeed"},
 		{model: "kimi-k2-0905-preview", keep: true},
@@ -206,8 +213,13 @@ func TestConvertRequestOmitsFixedSamplingParams(t *testing.T) {
 				"temperature":0.2,
 				"top_p":0.9,
 				"presence_penalty":0.1,
-				"frequency_penalty":0.1
+				"frequency_penalty":0.1,"n":2
 			}`,
+		},
+		{
+			mode: mode.Gemini,
+			path: "/",
+			body: `{"generationConfig":{"temperature":0.2,"topP":0.9,"presencePenalty":0.1,"frequencyPenalty":0.1}}`,
 		},
 		{
 			mode: mode.Anthropic,
@@ -234,6 +246,10 @@ func TestConvertRequestOmitsFixedSamplingParams(t *testing.T) {
 				payload := convertAndDecodePayload(t, adaptor, m, newJSONRequest(t, r.path, r.body))
 
 				for _, key := range samplingKeys {
+					if r.mode != mode.ChatCompletions && key == "n" {
+						continue
+					}
+
 					if r.mode == mode.Anthropic &&
 						(key == "presence_penalty" || key == "frequency_penalty") {
 						continue
@@ -313,4 +329,146 @@ func assertThinkingType(t *testing.T, payload map[string]any, expected string) {
 	if thinking["type"] != expected {
 		t.Fatalf("expected thinking.type=%s, got %#v", expected, thinking["type"])
 	}
+}
+
+func TestKimi32FlashPreset(t *testing.T) {
+	cfg := ModelList[0]
+	assert.Equal(t, "kimi-k3.2-flash", cfg.Model)
+	assert.Equal(t, coremodel.NewModelConfig(
+		coremodel.WithModelConfigMaxContextTokens(1_048_576),
+		coremodel.WithModelConfigMaxOutputTokens(1_048_576),
+		coremodel.WithModelConfigVision(true),
+		coremodel.WithModelConfigToolChoice(true),
+	), cfg.Config)
+	assert.Equal(t, coremodel.Price{
+		InputPrice: 0.002, OutputPrice: 0.008, CachedPrice: 0.00004, CacheCreationPrice: 0.002,
+	}, cfg.Price)
+	assert.Equal(t, "moonshot-v1-8k", ModelList[1].Model)
+}
+
+func TestKimi32FlashEffortAndLimit(t *testing.T) {
+	for m, body := range map[mode.Mode]string{
+		mode.ChatCompletions: `{"max_tokens":33,"reasoning_effort":"%s","thinking":{"type":"enabled"}}`,
+		mode.Anthropic:       `{"max_tokens":33,"output_config":{"effort":"%s"}}`,
+		mode.Gemini:          `{"generationConfig":{"maxOutputTokens":33,"thinkingConfig":{"thinkingLevel":"%s"}}}`,
+	} {
+		mt := &meta.Meta{Mode: m, OriginModel: "gpt-5", ActualModel: "moonshotai/" + kimi32Flash}
+		for _, effort := range []string{"low", "medium", "high", "xhigh", "max", "none"} {
+			req := newJSONRequest(t, "/", fmt.Sprintf(body, effort))
+			got := convertAndDecodePayload(t, &Adaptor{}, mt, req)
+			assert.NotContains(t, got, "thinking")
+			assert.NotContains(t, got, "max_tokens")
+			assert.Equal(t, float64(33), got["max_completion_tokens"])
+
+			if effort == "none" {
+				assert.NotContains(t, got, "reasoning_effort")
+			} else {
+				assert.Equal(t, effort, got["reasoning_effort"], m)
+			}
+		}
+	}
+}
+
+func TestKimi32FlashDeploymentAlias(t *testing.T) {
+	for m, body := range map[mode.Mode]string{
+		mode.ChatCompletions: `{"max_tokens":44,"max_completion_tokens":88,"thinking":{"type":"disabled"}}`,
+		mode.Anthropic:       `{"thinking":{"type":"disabled"}}`,
+		mode.Gemini:          `{"generationConfig":{"thinkingConfig":{"thinkingBudget":0}}}`,
+	} {
+		mt := &meta.Meta{Mode: m, ActualModel: "deployment", OriginModel: kimi32Flash}
+		got := convertAndDecodePayload(t, &Adaptor{}, mt, newJSONRequest(t, "/", body))
+		assert.NotContains(t, got, "thinking")
+		assert.NotContains(t, got, "reasoning_effort")
+		assert.NotContains(t, got, "max_tokens")
+		assert.Equal(t, "deployment", got["model"])
+
+		if m == mode.ChatCompletions {
+			assert.Equal(t, float64(88), got["max_completion_tokens"])
+		}
+	}
+}
+
+func TestKimiPreservesThinkingWithTools(t *testing.T) {
+	const body = `{"output_config":{"effort":"max"},"messages":[
+        {"role":"assistant","content":[{"type":"thinking","thinking":" plan "},
+        {"type":"text","text":"answer"},{"type":"tool_use","id":"a","name":"lookup","input":{}}]},
+        {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"result"}]}]}`
+	for _, name := range []string{kimi32Flash, "kimi-k3", "kimi-k3.1-pro"} {
+		mt := &meta.Meta{Mode: mode.Anthropic, ActualModel: name}
+		got := convertAndDecodePayload(t, &Adaptor{}, mt, newJSONRequest(t, "/", body))
+		assert.Equal(t, "max", got["reasoning_effort"])
+		data, err := json.Marshal(got["messages"])
+		require.NoError(t, err)
+		assert.JSONEq(t, `[{"role":"assistant","reasoning_content":" plan ",
+            "content":[{"type":"text","text":"answer"}],
+            "tool_calls":[{"type":"function","index":0,"id":"a","function":{"name":"lookup","arguments":"{}"}}]},
+            {"role":"tool","tool_call_id":"a","content":"result"}]`, string(data))
+	}
+}
+
+func TestKimi32FlashImages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/image" {
+			http.NotFound(w, r)
+			return
+		}
+
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = io.WriteString(w, "png")
+	}))
+	defer server.Close()
+
+	for m, body := range map[mode.Mode]string{
+		mode.ChatCompletions: `{"model":"kimi-k3.2-flash","messages":[{"role":"user","content":[
+            {"type":"image_url","image_url":{"url":"%s/image","detail":"high"}},
+            {"type":"image_url","image_url":{"url":"ms://file","detail":"low"}},
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,YQ=="}}]}]}`,
+		mode.Anthropic: `{"messages":[{"role":"user","content":[
+            {"type":"image","source":{"type":"url","url":"%s/image"}},
+            {"type":"image","source":{"type":"url","url":"ms://file"}},
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"YQ=="}}]}]}`,
+		mode.Gemini: `{"contents":[{"role":"user","parts":[
+            {"fileData":{"mimeType":"image/png","fileUri":"%s/image"}},
+            {"fileData":{"mimeType":"image/png","fileUri":"ms://file"}},
+            {"inlineData":{"mimeType":"image/png","data":"YQ=="}}]}]}`,
+	} {
+		mt := &meta.Meta{Mode: m, ActualModel: kimi32Flash}
+		payload := fmt.Sprintf(body, server.URL)
+		got := convertAndDecodePayload(t, &Adaptor{}, mt, newJSONRequest(t, "/", payload))
+		data, err := json.Marshal(got["messages"])
+		require.NoError(t, err)
+		assert.JSONEq(t, `[{"role":"user","content":[
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,cG5n"}},
+            {"type":"image_url","image_url":{"url":"ms://file"}},
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,YQ=="}}]}]`, string(data), m)
+		bad := newJSONRequest(t, "/", strings.Replace(payload, "/image", "/missing", 1))
+		_, err = (&Adaptor{}).ConvertRequest(mt, nil, bad)
+		require.ErrorContains(t, err, "404")
+	}
+}
+
+func TestMoonshotUsesChatProtocol(t *testing.T) {
+	a := &Adaptor{}
+	mt := meta.NewMeta(&coremodel.Channel{
+		BaseURL: baseURL, Configs: coremodel.ChannelConfigs{"chat_upstream_protocol": "responses"},
+	}, mode.ChatCompletions, kimi32Flash, coremodel.ModelConfig{})
+	target, err := a.GetRequestURL(mt, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, baseURL+"/chat/completions", target.URL)
+
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = newJSONRequest(t, "/", "{}")
+
+	const body = `{"id":"chat1","model":"kimi-k3.2-flash","choices":[{"message":{"role":"assistant","content":"ok"}}],
+        "usage":{"prompt_tokens":20,"completion_tokens":3,"total_tokens":23,"prompt_tokens_details":{"cache_write_tokens":8}}}`
+
+	res, respErr := a.DoResponse(mt, nil, ctx, &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(body)),
+	})
+	require.Nil(t, respErr)
+	assert.JSONEq(t, body, rec.Body.String())
+	assert.EqualValues(t, 8, res.Usage.CacheCreationTokens)
 }

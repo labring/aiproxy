@@ -184,7 +184,7 @@ func (a *Adaptor) ConvertRequest(
 			Body: bytes.NewReader(data2),
 		}, nil
 	case mode.Anthropic:
-		return convertRequest(meta, req, cfg)
+		return MessagesOptions{}.convertRequest(meta, req, cfg)
 	case mode.Gemini:
 		return ConvertGeminiRequest(meta, req)
 	default:

@@ -41,21 +41,29 @@ func ConvertRequest(
 	req *http.Request,
 	callbacks ...func(node *ast.Node) error,
 ) (adaptor.ConvertResult, error) {
+	return MessagesOptions{}.ConvertRequest(meta, req, callbacks...)
+}
+
+func (opts MessagesOptions) ConvertRequest(
+	meta *meta.Meta,
+	req *http.Request,
+	callbacks ...func(node *ast.Node) error,
+) (adaptor.ConvertResult, error) {
 	cfg, err := loadConfig(meta)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
 
-	return convertRequest(meta, req, cfg, callbacks...)
+	return opts.convertRequest(meta, req, cfg, callbacks...)
 }
 
-func convertRequest(
+func (opts MessagesOptions) convertRequest(
 	meta *meta.Meta,
 	req *http.Request,
 	cfg Config,
 	callbacks ...func(node *ast.Node) error,
 ) (adaptor.ConvertResult, error) {
-	newBody, err := convertRequestToBytes(meta, req, cfg, callbacks...)
+	newBody, err := opts.convertRequestToBytes(meta, req, cfg, callbacks...)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
@@ -141,10 +149,10 @@ func ConvertRequestToBytes(
 		return nil, err
 	}
 
-	return convertRequestToBytes(meta, req, cfg, callbacks...)
+	return MessagesOptions{}.convertRequestToBytes(meta, req, cfg, callbacks...)
 }
 
-func convertRequestToBytes(
+func (opts MessagesOptions) convertRequestToBytes(
 	meta *meta.Meta,
 	req *http.Request,
 	cfg Config,
@@ -157,7 +165,7 @@ func convertRequestToBytes(
 	}
 
 	return convertRequestBodyToBytes(
-		meta, req.Context(), &node, cfg, MessagesOptions{}, callbacks...,
+		meta, req.Context(), &node, cfg, opts, callbacks...,
 	)
 }
 
@@ -189,6 +197,7 @@ func ConvertRequestBodyToBytes(
 
 // MessagesOptions describes upstream requirements independent of channel configuration.
 type MessagesOptions struct {
+	DefaultMaxTokens       int
 	RequireBase64Images    bool
 	PreserveSamplingParams bool
 }
@@ -268,7 +277,12 @@ func convertRequestBodyToBytes(
 	}
 
 	maxTokensNode := node.Get("max_tokens")
-	if maxTokensNode == nil || !maxTokensNode.Exists() {
+	if opts.DefaultMaxTokens > 0 &&
+		(!maxTokensNode.Exists() || maxTokensNode.TypeSafe() == ast.V_NULL) {
+		if _, err := node.SetAny("max_tokens", opts.DefaultMaxTokens); err != nil {
+			return nil, err
+		}
+	} else if !maxTokensNode.Exists() {
 		resolvedModel := ResolveModelName(meta.OriginModel, meta.ActualModel)
 		_, _ = node.Set(
 			"max_tokens",

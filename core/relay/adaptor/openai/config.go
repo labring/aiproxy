@@ -25,6 +25,8 @@ type DoResponseOptions struct {
 	// adaptor-owned response normalization reach both the forwarded body and
 	// the internal usage record.
 	ChatNodePreHandler PreHandler
+	// ChatCompletionsOnly matches adaptors that always send a Chat Completions body.
+	ChatCompletionsOnly bool
 }
 
 func defaultConfig() Config {

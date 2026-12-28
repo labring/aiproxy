@@ -1,18 +1,14 @@
 package antling
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
-	"github.com/labring/aiproxy/core/common"
-	"github.com/labring/aiproxy/core/common/image"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/anthropic"
@@ -132,18 +128,24 @@ func (a *Adaptor) SetupRequestHeader(
 
 func isLing33Flash(mt *meta.Meta) bool {
 	actual := mt.ActualModel[strings.LastIndexByte(mt.ActualModel, '/')+1:]
-	if actual == ling33Flash {
+	if strings.EqualFold(actual, ling33Flash) {
 		return true
 	}
 
 	origin := mt.OriginModel[strings.LastIndexByte(mt.OriginModel, '/')+1:]
-	if origin != ling33Flash {
+	if !strings.EqualFold(origin, ling33Flash) {
 		return false
 	}
 
 	// An upstream deployment alias can hide the model, but a known destination wins.
+	switch strings.ToLower(actual) {
+	case "ling-3.2-flash", "ling-3.2-air", "ling-3.1-flash",
+		"ling-3.0-flash", "ling-3.0-flash-vl", "ling-3.0-tiny":
+		return false
+	}
+
 	for _, preset := range ModelList {
-		if actual == preset.Model {
+		if strings.EqualFold(actual, preset.Model) {
 			return false
 		}
 	}
@@ -159,7 +161,13 @@ func (a *Adaptor) ConvertRequest(
 	if isLing33Flash(meta) {
 		switch meta.Mode {
 		case mode.Anthropic:
-			return convertMessages(meta, req)
+			opts := anthropic.MessagesOptions{
+				DefaultMaxTokens:       ling33MaxTokens,
+				RequireBase64Images:    true,
+				PreserveSamplingParams: true,
+			}
+
+			return opts.ConvertRequest(meta, req)
 		case mode.ChatCompletions:
 			return openai.ConvertChatCompletionsRequest(
 				meta,
@@ -187,38 +195,6 @@ func (a *Adaptor) ConvertRequest(
 	return a.Adaptor.ConvertRequest(meta, store, req)
 }
 
-func convertMessages(meta *meta.Meta, req *http.Request) (adaptor.ConvertResult, error) {
-	node, err := common.UnmarshalRequest2ValidatedNode(req)
-	if err != nil {
-		return adaptor.ConvertResult{}, err
-	}
-
-	// The shared converter inserts Claude's fallback before running callbacks.
-	if limit := node.Get("max_tokens"); !limit.Exists() || limit.TypeSafe() == ast.V_NULL {
-		if _, err := node.SetAny("max_tokens", ling33MaxTokens); err != nil {
-			return adaptor.ConvertResult{}, err
-		}
-	}
-
-	opts := anthropic.MessagesOptions{
-		RequireBase64Images:    true,
-		PreserveSamplingParams: true,
-	}
-
-	body, err := anthropic.ConvertRequestBodyWithOptions(meta, req.Context(), &node, opts)
-	if err != nil {
-		return adaptor.ConvertResult{}, err
-	}
-
-	return adaptor.ConvertResult{
-		Header: http.Header{
-			"Content-Type":   {"application/json"},
-			"Content-Length": {strconv.Itoa(len(body))},
-		},
-		Body: bytes.NewReader(body),
-	}, nil
-}
-
 func patchChat(ctx context.Context, node *ast.Node) (bool, error) {
 	reasoning, err := utils.ParseOpenAIReasoningFromNode(node)
 	if err != nil {
@@ -230,87 +206,15 @@ func patchChat(ctx context.Context, node *ast.Node) (bool, error) {
 		return false, err
 	}
 
-	messages := node.Get("messages")
-	if messages == nil || messages.TypeSafe() != ast.V_ARRAY {
-		return changed, nil
-	}
+	patched, err := openai.InlineChatImages(ctx, node, "")
 
-	for i := 0; messages.Index(i).Exists(); i++ {
-		parts := messages.Index(i).Get("content")
-		if parts == nil || parts.TypeSafe() != ast.V_ARRAY {
-			continue
-		}
-
-		for j := 0; parts.Index(j).Exists(); j++ {
-			part := parts.Index(j)
-			if kind, _ := part.Get("type").String(); kind != relaymodel.ContentTypeImageURL {
-				continue
-			}
-
-			patched, err := patchImage(ctx, part.Get("image_url"))
-			if err != nil {
-				return false, err
-			}
-
-			changed = changed || patched
-		}
-	}
-
-	return changed, nil
-}
-
-func patchImage(ctx context.Context, img *ast.Node) (bool, error) {
-	raw, err := img.Get("url").String()
-	if err != nil {
-		return false, fmt.Errorf("invalid image_url.url: %w", err)
-	}
-
-	data, err := imageDataURL(ctx, raw)
-	if err != nil {
-		return false, err
-	}
-
-	removed, err := img.Unset("detail")
-	if err != nil || data == raw {
-		return removed, err
-	}
-
-	return img.Set("url", ast.NewString(data))
+	return changed || patched, err
 }
 
 func patchGemini(ctx context.Context, chat *relaymodel.GeneralOpenAIRequest) error {
 	utils.ApplyReasoningToDeepSeekRequest(chat, utils.ParseOpenAIReasoning(chat))
 
-	for _, msg := range chat.Messages {
-		parts, _ := msg.Content.([]relaymodel.MessageContent)
-		for _, part := range parts {
-			if part.ImageURL == nil {
-				continue
-			}
-
-			data, err := imageDataURL(ctx, part.ImageURL.URL)
-			if err != nil {
-				return err
-			}
-
-			part.ImageURL.URL = data
-		}
-	}
-
-	return nil
-}
-
-func imageDataURL(ctx context.Context, raw string) (string, error) {
-	if strings.HasPrefix(raw, "data:") {
-		return raw, nil
-	}
-
-	mime, data, err := image.GetImageFromURL(ctx, raw)
-	if err != nil {
-		return "", fmt.Errorf("convert Ant Ling image to base64: %w", err)
-	}
-
-	return "data:" + mime + ";base64," + data, nil
+	return openai.InlineRequestImages(ctx, chat, "")
 }
 
 func (a *Adaptor) DoResponse(

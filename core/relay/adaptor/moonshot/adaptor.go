@@ -3,6 +3,7 @@ package moonshot
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/bytedance/sonic/ast"
@@ -58,6 +59,13 @@ func (a *Adaptor) GetRequestURL(
 	c *gin.Context,
 ) (adaptor.RequestURL, error) {
 	switch meta.Mode {
+	case mode.ChatCompletions, mode.Anthropic, mode.Gemini:
+		target, err := url.JoinPath(meta.Channel.BaseURL, "/chat/completions")
+		if err != nil {
+			return adaptor.RequestURL{}, err
+		}
+
+		return adaptor.RequestURL{Method: http.MethodPost, URL: target}, nil
 	case mode.Responses,
 		mode.ResponsesGet,
 		mode.ResponsesDelete,
@@ -74,6 +82,25 @@ func (a *Adaptor) ConvertRequest(
 	store adaptor.Store,
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
+	name := moonshotModelName(meta)
+	k3 := isKimiK3(name)
+	opts := openai.ChatConversionOptions{PreserveEffort: k3, PreserveThinking: k3}
+	patch := func(chat *relaymodel.GeneralOpenAIRequest) error {
+		patchReasoningRequest(name, chat)
+
+		if name == kimi32Flash {
+			if chat.MaxCompletionTokens == 0 {
+				chat.MaxCompletionTokens = chat.MaxTokens
+			}
+
+			chat.MaxTokens = 0
+
+			return openai.InlineRequestImages(req.Context(), chat, "ms://")
+		}
+
+		return nil
+	}
+
 	switch meta.Mode {
 	case mode.Responses,
 		mode.ResponsesGet,
@@ -87,40 +114,71 @@ func (a *Adaptor) ConvertRequest(
 			req,
 			false,
 			func(node *ast.Node) (bool, error) {
-				return patchReasoningFromNode(meta, node)
+				changed, err := patchReasoningFromNode(name, node)
+				if err != nil || name != kimi32Flash {
+					return changed, err
+				}
+
+				if limit := node.Get("max_tokens"); limit.Exists() {
+					if !node.Get("max_completion_tokens").Exists() {
+						if _, err := node.Set("max_completion_tokens", *limit); err != nil {
+							return false, err
+						}
+					}
+
+					_, _ = node.Unset("max_tokens")
+					changed = true
+				}
+
+				imagesChanged, err := openai.InlineChatImages(req.Context(), node, "ms://")
+
+				return changed || imagesChanged, err
 			},
 		)
 	case mode.Anthropic:
-		return openai.ConvertClaudeRequest(
-			meta,
-			req,
-			func(openAIReq *relaymodel.GeneralOpenAIRequest) error {
-				return patchReasoningRequest(meta, openAIReq)
-			},
-		)
+		return opts.ConvertClaudeRequest(meta, req, patch)
 	case mode.Gemini:
-		return openai.ConvertGeminiRequest(
-			meta,
-			req,
-			func(openAIReq *relaymodel.GeneralOpenAIRequest) error {
-				return patchReasoningRequest(meta, openAIReq)
-			},
-		)
+		return opts.ConvertGeminiRequest(meta, req, patch)
 	default:
 		return a.Adaptor.ConvertRequest(meta, store, req)
 	}
 }
 
-func patchReasoningFromNode(meta *meta.Meta, node *ast.Node) (bool, error) {
+func (a *Adaptor) DoResponse(
+	meta *meta.Meta,
+	store adaptor.Store,
+	c *gin.Context,
+	resp *http.Response,
+) (adaptor.DoResponseResult, adaptor.Error) {
+	return openai.DoResponse(
+		meta,
+		store,
+		c,
+		resp,
+		openai.DoResponseOptions{ChatCompletionsOnly: true},
+	)
+}
+
+func patchReasoningFromNode(name string, node *ast.Node) (bool, error) {
 	changed := false
 
-	if node != nil && hasFixedSamplingParams(meta) {
+	if hasFixedSamplingParams(name) {
 		for _, key := range fixedSamplingParamKeys {
-			if node.Get(key).Exists() {
-				_, _ = node.Unset(key)
-				changed = true
-			}
+			removed, _ := node.Unset(key)
+			changed = changed || removed
 		}
+	}
+
+	if isKimiK3(name) {
+		removed, _ := node.Unset("thinking")
+
+		effort, _ := node.Get("reasoning_effort").String()
+		if !supportsEffort(name, effort) {
+			dropped, _ := node.Unset("reasoning_effort")
+			changed = changed || dropped
+		}
+
+		return changed || removed, nil
 	}
 
 	reasoning, err := utils.ParseOpenAIReasoningFromNode(node)
@@ -128,71 +186,53 @@ func patchReasoningFromNode(meta *meta.Meta, node *ast.Node) (bool, error) {
 		return changed, err
 	}
 
-	reasoningChanged, err := applyReasoningToMoonshotNode(meta, node, reasoning)
-
-	return changed || reasoningChanged, err
-}
-
-func patchReasoningRequest(meta *meta.Meta, openAIReq *relaymodel.GeneralOpenAIRequest) error {
-	if openAIReq != nil && hasFixedSamplingParams(meta) {
-		openAIReq.Temperature = nil
-		openAIReq.TopP = nil
-		openAIReq.PresencePenalty = nil
-		openAIReq.FrequencyPenalty = nil
-	}
-
-	reasoning := utils.ParseOpenAIReasoning(openAIReq)
-	applyReasoningToMoonshotRequest(meta, openAIReq, reasoning)
-
-	return nil
-}
-
-func applyReasoningToMoonshotNode(
-	meta *meta.Meta,
-	node *ast.Node,
-	reasoning relaymodel.NormalizedReasoning,
-) (bool, error) {
-	if node == nil || !reasoning.Specified {
-		return false, nil
+	if !reasoning.Specified {
+		return changed, nil
 	}
 
 	_, _ = node.Unset("reasoning_effort")
 
-	if !supportsThinkingToggle(meta) {
+	if thinking := kimiThinking(name, reasoning); thinking != nil {
+		_, err = node.SetAny("thinking", thinking)
+	} else {
 		_, _ = node.Unset("thinking")
-		return true, nil
 	}
 
-	thinkingType := relaymodel.ClaudeThinkingTypeEnabled
-	if reasoning.Disabled ||
-		utils.ReasoningToOpenAIEffort(reasoning) == relaymodel.ReasoningEffortNone {
-		thinkingType = relaymodel.ClaudeThinkingTypeDisabled
-	}
-
-	if _, err := node.SetAny(
-		"thinking",
-		relaymodel.ClaudeThinking{Type: thinkingType},
-	); err != nil {
-		return false, err
-	}
-
-	return true, nil
+	return true, err
 }
 
-func applyReasoningToMoonshotRequest(
-	meta *meta.Meta,
-	req *relaymodel.GeneralOpenAIRequest,
+func patchReasoningRequest(name string, openAIReq *relaymodel.GeneralOpenAIRequest) {
+	if hasFixedSamplingParams(name) {
+		openAIReq.Temperature = nil
+		openAIReq.TopP = nil
+		openAIReq.PresencePenalty = nil
+		openAIReq.FrequencyPenalty = nil
+		openAIReq.N = 0
+	}
+
+	if isKimiK3(name) {
+		openAIReq.Thinking = nil
+		if effort := openAIReq.ReasoningEffort; effort != nil && !supportsEffort(name, *effort) {
+			openAIReq.ReasoningEffort = nil
+		}
+
+		return
+	}
+
+	reasoning := utils.ParseOpenAIReasoning(openAIReq)
+	if reasoning.Specified {
+		openAIReq.ReasoningEffort = nil
+		openAIReq.Thinking = kimiThinking(name, reasoning)
+	}
+}
+
+// Only K2.5 and K2.6 translate effort into a thinking toggle.
+func kimiThinking(
+	name string,
 	reasoning relaymodel.NormalizedReasoning,
-) {
-	if req == nil || !reasoning.Specified {
-		return
-	}
-
-	req.ReasoningEffort = nil
-
-	if !supportsThinkingToggle(meta) {
-		req.Thinking = nil
-		return
+) *relaymodel.ClaudeThinking {
+	if !strings.HasPrefix(name, "kimi-k2.5") && !strings.HasPrefix(name, "kimi-k2.6") {
+		return nil
 	}
 
 	thinkingType := relaymodel.ClaudeThinkingTypeEnabled
@@ -201,15 +241,7 @@ func applyReasoningToMoonshotRequest(
 		thinkingType = relaymodel.ClaudeThinkingTypeDisabled
 	}
 
-	req.Thinking = &relaymodel.ClaudeThinking{Type: thinkingType}
-}
-
-func supportsThinkingToggle(meta *meta.Meta) bool {
-	modelName := moonshotModelName(meta)
-	modelName = strings.ToLower(modelName)
-
-	return strings.HasPrefix(modelName, "kimi-k2.5") ||
-		strings.HasPrefix(modelName, "kimi-k2.6")
+	return &relaymodel.ClaudeThinking{Type: thinkingType}
 }
 
 // fixedSamplingParamKeys are the sampling parameters that Moonshot fixes for
@@ -219,21 +251,29 @@ var fixedSamplingParamKeys = []string{
 	"top_p",
 	"presence_penalty",
 	"frequency_penalty",
+	"n",
 }
 
 // hasFixedSamplingParams reports whether the model uses fixed sampling
 // parameters, so client-provided values must be omitted and Moonshot applies
 // its own settings.
 // https://platform.kimi.ai/docs/api/models-overview.md
-func hasFixedSamplingParams(meta *meta.Meta) bool {
-	switch strings.ToLower(moonshotModelName(meta)) {
-	case "kimi-k2.6",
-		"kimi-k2.7-code",
-		"kimi-k2.7-code-highspeed",
-		"kimi-k3",
-		"kimi-k3.1-pro",
-		"kimi-k3.1-pro-highspeed":
+func hasFixedSamplingParams(name string) bool {
+	return isKimiK3(name) || name == "kimi-k2.6" || name == "kimi-k2.7-code" ||
+		name == "kimi-k2.7-code-highspeed"
+}
+
+func isKimiK3(name string) bool {
+	return name == kimi32Flash || name == "kimi-k3" || name == "kimi-k3.1-pro" ||
+		name == "kimi-k3.1-pro-highspeed"
+}
+
+func supportsEffort(name, effort string) bool {
+	switch effort {
+	case "low", "high", "max":
 		return true
+	case "medium", "xhigh":
+		return name == kimi32Flash
 	default:
 		return false
 	}
@@ -244,11 +284,14 @@ func moonshotModelName(meta *meta.Meta) string {
 		return ""
 	}
 
-	if meta.ActualModel != "" {
-		return meta.ActualModel
+	for _, modelName := range []string{meta.ActualModel, meta.OriginModel} {
+		name := strings.ToLower(modelName[strings.LastIndexByte(modelName, '/')+1:])
+		if strings.HasPrefix(name, "kimi-k") || strings.HasPrefix(name, "moonshot-v1-") {
+			return name
+		}
 	}
 
-	return meta.OriginModel
+	return ""
 }
 
 func (a *Adaptor) Metadata() adaptor.Metadata {

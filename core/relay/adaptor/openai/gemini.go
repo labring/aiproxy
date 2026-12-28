@@ -34,6 +34,14 @@ func ConvertGeminiRequest(
 	req *http.Request,
 	hooks ...OpenAIRequestHook,
 ) (adaptor.ConvertResult, error) {
+	return ChatConversionOptions{}.ConvertGeminiRequest(meta, req, hooks...)
+}
+
+func (opts ChatConversionOptions) ConvertGeminiRequest(
+	meta *meta.Meta,
+	req *http.Request,
+	hooks ...OpenAIRequestHook,
+) (adaptor.ConvertResult, error) {
 	// Parse Gemini request
 	geminiReq, err := utils.UnmarshalGeminiChatRequest(req)
 	if err != nil {
@@ -70,7 +78,7 @@ func ConvertGeminiRequest(
 	openaiReq.Messages = appendGeminiContentsToOpenAI(messages, geminiReq.Contents)
 
 	// Convert generation config
-	convertGeminiGenerationConfigToOpenAI(meta, geminiReq, &openaiReq)
+	opts.convertGeminiGenerationConfigToOpenAI(meta, geminiReq, &openaiReq)
 
 	// Convert tools
 	openaiReq.Tools = convertGeminiToolsToOpenAI(geminiReq)
@@ -821,7 +829,7 @@ func convertGeminiResponseFormatToOpenAI(
 	return nil
 }
 
-func convertGeminiGenerationConfigToOpenAI(
+func (opts ChatConversionOptions) convertGeminiGenerationConfigToOpenAI(
 	meta *meta.Meta,
 	geminiReq *relaymodel.GeminiChatRequest,
 	openaiReq *relaymodel.GeneralOpenAIRequest,
@@ -847,11 +855,9 @@ func convertGeminiGenerationConfigToOpenAI(
 
 		openaiReq.ResponseFormat = convertGeminiResponseFormatToOpenAI(geminiReq.GenerationConfig)
 
-		applyReasoningToOpenAIRequestForModel(
-			meta,
-			openaiReq,
-			utils.ParseGeminiReasoning(geminiReq.GenerationConfig.ThinkingConfig),
-		)
+		if cfg := geminiReq.GenerationConfig.ThinkingConfig; cfg != nil {
+			opts.applyReasoning(meta, openaiReq, utils.ParseGeminiReasoning(cfg), cfg.ThinkingLevel)
+		}
 	}
 }
 
