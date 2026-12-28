@@ -484,3 +484,59 @@ func TestConvertClaudeRequest_ToolChoiceNone(t *testing.T) {
 		geminiReq.ToolConfig.FunctionCallingConfig.Mode,
 	)
 }
+
+func TestConvertClaudeRequestJSONStability(t *testing.T) {
+	const request = `{
+		"max_tokens":256,
+		"messages":[
+			{"role":"user","content":"Look up a place."},
+			{"role":"assistant","content":[{"type":"tool_use","id":"tool_example","name":"lookup",
+				"input":{"zone":"<north>&","area":{"west":2,"east":1}}}]},
+			{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_example","content":"Found it."}]}
+		],
+		"tools":[{"name":"lookup","input_schema":{"type":"object","properties":{
+			"zone":{"type":"string","description":"<north>&"},
+			"area":{"type":"object","properties":{"west":{"type":"number"},"east":{"type":"number"}}}
+		}}}],
+		"tool_choice":{"type":"tool","name":"lookup"}
+	}`
+
+	var first string
+
+	for i := range 30 {
+		req := httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/messages",
+			strings.NewReader(request),
+		)
+		req.Header.Set("Content-Type", "application/json")
+		result, err := gemini.ConvertClaudeRequest(&meta.Meta{ActualModel: "example"}, req)
+		require.NoError(t, err)
+
+		body, err := io.ReadAll(result.Body)
+		require.NoError(t, err)
+
+		if i == 0 {
+			first = string(body)
+		}
+
+		require.Equal(t, first, string(body), "conversion %d", i+1)
+	}
+
+	require.Contains(
+		t,
+		first,
+		`"properties":{"area":{"properties":{"east":{"type":"number"},"west":{"type":"number"}},"type":"object"},"zone":{"description":"<north>&","type":"string"}}`,
+	)
+	require.Contains(
+		t,
+		first,
+		`"functionCall":{"args":{"area":{"east":1,"west":2},"zone":"<north>&"},"name":"lookup"}`,
+	)
+	require.Contains(
+		t,
+		first,
+		`"functionCallingConfig":{"mode":"ANY","allowedFunctionNames":["lookup"]}`,
+	)
+}

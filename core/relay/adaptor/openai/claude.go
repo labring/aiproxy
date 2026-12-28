@@ -40,7 +40,7 @@ func ConvertClaudeRequest(
 	}
 
 	// Marshal the converted request
-	jsonData, err := sonic.Marshal(openAIRequest)
+	jsonData, err := utils.SortedRequestJSON.Marshal(openAIRequest)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
@@ -200,7 +200,7 @@ func convertClaudeContent(content any) convertClaudeContentResult {
 	case string:
 		result.Content = content
 	case []any:
-		rawBytes, _ := sonic.Marshal(content)
+		rawBytes, _ := utils.SortedRequestJSON.Marshal(content)
 
 		var contentArray []relaymodel.ClaudeContent
 
@@ -247,7 +247,7 @@ func convertClaudeContent(content any) convertClaudeContentResult {
 				}
 			case "tool_use":
 				// Handle tool calls
-				args, _ := sonic.MarshalString(content.Input)
+				args, _ := utils.SortedRequestJSON.MarshalToString(content.Input)
 				toolCall := relaymodel.ToolCall{
 					ID:   content.ID,
 					Type: relaymodel.ToolChoiceTypeFunction,
@@ -1017,7 +1017,7 @@ func ConvertClaudeToResponsesRequest(
 	responsesReq.Store = &storeValue
 
 	// Marshal to JSON
-	jsonData, err := sonic.Marshal(responsesReq)
+	jsonData, err := utils.SortedRequestJSON.Marshal(responsesReq)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}

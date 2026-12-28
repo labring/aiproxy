@@ -67,16 +67,7 @@ func ConvertGeminiRequest(
 		messages = append(messages, systemMsgs...)
 	}
 
-	// Track pending tool calls to match responses
-	var pendingTools []relaymodel.ToolCall
-
-	// Convert contents to messages
-	for _, content := range geminiReq.Contents {
-		msgs := convertGeminiContentToOpenAI(content, &pendingTools)
-		messages = append(messages, msgs...)
-	}
-
-	openaiReq.Messages = messages
+	openaiReq.Messages = appendGeminiContentsToOpenAI(messages, geminiReq.Contents)
 
 	// Convert generation config
 	convertGeminiGenerationConfigToOpenAI(meta, geminiReq, &openaiReq)
@@ -98,7 +89,7 @@ func ConvertGeminiRequest(
 	}
 
 	// Marshal to JSON
-	data, err := sonic.Marshal(openaiReq)
+	data, err := utils.SortedRequestJSON.Marshal(openaiReq)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
@@ -864,9 +855,56 @@ func convertGeminiGenerationConfigToOpenAI(
 	}
 }
 
+func appendGeminiContentsToOpenAI(
+	messages []relaymodel.Message,
+	contents []*relaymodel.GeminiChatContent,
+) []relaymodel.Message {
+	// Reserve client-supplied response IDs so generated IDs cannot collide
+	// with IDs reused when a function response has no matching call.
+	reservedIDs := make(map[string]struct{})
+
+	for _, content := range contents {
+		if content == nil {
+			continue
+		}
+
+		for _, part := range content.Parts {
+			if part != nil && part.FunctionResponse != nil && part.FunctionResponse.ID != "" {
+				reservedIDs[part.FunctionResponse.ID] = struct{}{}
+			}
+		}
+	}
+
+	// Assign IDs in transcript order so repeated conversions preserve the prefix.
+	sequence := 0
+
+	nextCallID := func() string {
+		for {
+			sequence++
+
+			id := fmt.Sprintf("call_%032x", sequence)
+			if _, reserved := reservedIDs[id]; !reserved {
+				return id
+			}
+		}
+	}
+
+	var pendingTools []relaymodel.ToolCall
+
+	for _, content := range contents {
+		messages = append(
+			messages,
+			convertGeminiContentToOpenAI(content, &pendingTools, nextCallID)...,
+		)
+	}
+
+	return messages
+}
+
 func convertGeminiContentToOpenAI(
 	content *relaymodel.GeminiChatContent,
 	pendingTools *[]relaymodel.ToolCall,
+	nextCallID func() string,
 ) []relaymodel.Message {
 	if content == nil {
 		return nil
@@ -909,9 +947,9 @@ func convertGeminiContentToOpenAI(
 				continue
 			}
 
-			args, _ := sonic.MarshalString(part.FunctionCall.Args)
+			args, _ := utils.SortedRequestJSON.MarshalToString(part.FunctionCall.Args)
 			toolCall := relaymodel.ToolCall{
-				ID:   CallID(),
+				ID:   nextCallID(),
 				Type: relaymodel.ToolChoiceTypeFunction,
 				Function: relaymodel.Function{
 					Name:      part.FunctionCall.Name,
@@ -965,10 +1003,7 @@ func convertGeminiContentToOpenAI(
 				if part.FunctionResponse.ID != "" && len(part.FunctionResponse.ID) <= 40 {
 					id = part.FunctionResponse.ID
 				} else {
-					// Fallback to generated ID if not provided or too long
-					// We use CallID() which generates a short ID (e.g. "call_" + uuid)
-					// to ensure it meets length requirements
-					id = CallID()
+					id = nextCallID()
 				}
 
 				// Inject synthetic Assistant message with ToolCall to satisfy OpenAI protocol
@@ -990,7 +1025,9 @@ func convertGeminiContentToOpenAI(
 				messages = append(messages, syntheticMsg)
 			}
 
-			responseContent, _ := sonic.MarshalString(part.FunctionResponse.Response)
+			responseContent, _ := utils.SortedRequestJSON.MarshalToString(
+				part.FunctionResponse.Response,
+			)
 
 			toolMsg := relaymodel.Message{
 				Role:       relaymodel.RoleTool,
@@ -1161,12 +1198,7 @@ func ConvertGeminiToResponsesRequest(
 		}
 	}
 
-	// Convert contents
-	var pendingTools []relaymodel.ToolCall
-	for _, content := range geminiReq.Contents {
-		msgs := convertGeminiContentToOpenAI(content, &pendingTools)
-		messages = append(messages, msgs...)
-	}
+	messages = appendGeminiContentsToOpenAI(messages, geminiReq.Contents)
 
 	// Create Responses API request
 	responsesReq := relaymodel.CreateResponseRequest{
@@ -1253,7 +1285,7 @@ func ConvertGeminiToResponsesRequest(
 	responsesReq.Store = &storeValue
 
 	// Marshal to JSON
-	jsonData, err := sonic.Marshal(responsesReq)
+	jsonData, err := utils.SortedRequestJSON.Marshal(responsesReq)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}

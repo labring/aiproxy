@@ -88,7 +88,7 @@ func convertClaudeRequest(
 		ToolConfig:        buildToolConfig(textRequest),
 	}
 
-	data, err := sonic.Marshal(geminiRequest)
+	data, err := utils.SortedRequestJSON.Marshal(geminiRequest)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
