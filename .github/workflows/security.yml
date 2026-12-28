@@ -1,0 +1,318 @@
+name: Security
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 18 * * 0"
+  push:
+    branches:
+      - "main"
+    tags:
+      - "v*.*.*"
+    paths-ignore:
+      - "**/*.md"
+  pull_request:
+    branches:
+      - "**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The scan runs as the runner's own user, so that git accepts the checkout.
+      # gitleaks v8.30.1
+      - name: Scan the new commits for secrets
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          # A pull request is scanned by its own commits, a push by the commits
+          # it adds, and the weekly run by the commits of the last two weeks.
+          range=""
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$BASE..$PR_HEAD" =~ ^[0-9a-f]{40}[.][.][0-9a-f]{40}$ ]]; then
+            range="$BASE..$PR_HEAD"
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$BEFORE..$AFTER" =~ ^[0-9a-f]{40}[.][.][0-9a-f]{40}$ ]] \
+               && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE..$AFTER"
+          fi
+          if [ -n "$range" ]; then
+            options=(--log-opts="$range")
+          else
+            options=(--log-opts=--since=14.days)
+          fi
+
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            -v "$GITHUB_WORKSPACE:/repo" \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            detect --source /repo --redact --report-format sarif --report-path /repo/gitleaks.sarif "${options[@]}" \
+            2>&1 | tee "$RUNNER_TEMP/gitleaks.log"
+
+          # A range that saw no commit found nothing only because it looked at nothing.
+          if [ -n "$range" ] && grep -qE "(^|[^0-9])0 commits scanned" "$RUNNER_TEMP/gitleaks.log"; then
+            echo "::error::gitleaks scanned no commit of this change"
+            exit 1
+          fi
+
+      - name: Report the findings
+        if: ${{ always() && hashFiles('gitleaks.sarif') != '' }}
+        run: python3 .github/scripts/security-report.py secrets gitleaks.sarif
+
+      - name: Upload the findings to code scanning
+        if: ${{ always() && hashFiles('gitleaks.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: gitleaks.sarif
+          category: gitleaks
+
+  misconfig:
+    name: Misconfiguration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    # A finding fails this job, and only the weekly run fails with it: on a pull request or a push
+    # the workflow stays green, so that this job does not stand in the way of merging.
+    continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A finding fails this job, and the next step still reports them all.
+      - name: Scan the manifests, charts, and Dockerfiles
+        shell: bash
+        run: |
+          # Trivy 0.77.0
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo" ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            fs --scanners misconfig --severity CRITICAL,HIGH --exit-code 1 --timeout 10m --config /repo/.trivy.yaml \
+            --format json --output /repo/trivy-misconfig.json /repo
+
+      - name: Report the findings
+        if: ${{ always() && hashFiles('trivy-misconfig.json') != '' }}
+        run: python3 .github/scripts/security-report.py misconfig trivy-misconfig.json
+
+      - name: Collect the findings
+        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
+        shell: bash
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo" ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            convert --format sarif --output /repo/trivy-misconfig.sarif /repo/trivy-misconfig.json
+
+      - name: Upload the findings to code scanning
+        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-misconfig.sarif
+          category: trivy-misconfig
+
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    # A finding fails this job, and only the weekly run fails with it: on a pull request or a push
+    # the workflow stays green, so that this job does not stand in the way of merging.
+    continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A finding fails this job, and the next step still reports them all.
+      - name: Scan the dependencies for known vulnerabilities
+        shell: bash
+        run: |
+          # Trivy 0.77.0
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo" ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            fs --scanners vuln --pkg-types library --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 --timeout 10m \
+            --format json --output /repo/trivy-dependencies.json /repo
+
+      - name: Report the findings
+        if: ${{ always() && hashFiles('trivy-dependencies.json') != '' }}
+        run: python3 .github/scripts/security-report.py dependencies trivy-dependencies.json
+
+      - name: Collect the findings
+        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
+        shell: bash
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo" ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            convert --format sarif --output /repo/trivy-dependencies.sarif /repo/trivy-dependencies.json
+
+      - name: Upload the findings to code scanning
+        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-dependencies.sarif
+          category: trivy-dependencies
+
+  workflows:
+    name: Workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    # A finding fails this job, and only the weekly run fails with it: on a pull request or a push
+    # the workflow stays green, so that this job does not stand in the way of merging.
+    continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install zizmor
+        shell: bash
+        run: |
+          # zizmor 1.33.1: pip takes only a wheel whose hash is listed here.
+          wheel="$RUNNER_TEMP/zizmor"
+          mkdir -p "$wheel"
+          cat > "$wheel/requirements.txt" <<'HASHES'
+          zizmor==1.33.1 \
+              --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151 \
+              --hash=sha256:0927b0f2f86d67a98444ae7fe2529963e29ffc3acff73e588f479f33361c926c \
+              --hash=sha256:05d49c0ba1ba20531b1abe24d839dac3a6d5600d81944547015195d7cfccf336 \
+              --hash=sha256:3ed1dba4e9bbe590515a35359abbbe926c9cbd5f5fe52eb2f7e791250bdc536f
+          HASHES
+          python3 -m pip download --quiet --no-input --disable-pip-version-check --only-binary=:all: \
+            --python-version 3.11 --no-deps --require-hashes --dest "$wheel" --requirement "$wheel/requirements.txt"
+          python3 -m zipfile --extract "$wheel"/zizmor-*.whl "$wheel/unpacked"
+          # A wheel carries no permission bits.
+          chmod +x "$RUNNER_TEMP/zizmor/unpacked/zizmor-1.33.1.data/scripts/zizmor"
+
+      # A warning or an error fails this job; a notice does not.
+      - name: Audit the workflows
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ONLINE_AUDITS: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+        run: |
+          options=(--no-progress --color never --min-severity medium)
+          if [ "$ONLINE_AUDITS" != true ]; then
+            options+=(--no-online-audits)
+          fi
+          "$RUNNER_TEMP/zizmor/unpacked/zizmor-1.33.1.data/scripts/zizmor" "${options[@]}" --format github .
+
+      - name: Collect the findings
+        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$RUNNER_TEMP/zizmor/unpacked/zizmor-1.33.1.data/scripts/zizmor" --no-progress --color never --min-severity medium --format sarif . > zizmor.sarif
+
+      - name: Upload the findings to code scanning
+        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: zizmor.sarif
+          category: zizmor
+
+  dependency-review:
+    name: Dependency review
+    # Only a pull request has a change of dependencies to review.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # A vulnerable dependency that the change adds fails this job, and the
+    # workflow stays green, as it does for the other jobs on a pull request.
+    continue-on-error: true
+    steps:
+      - name: Review the dependencies the change adds or updates
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          show-patched-versions: true
+
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # A finding fails this job, and only the weekly run fails with it: on a pull request or a push
+    # the workflow stays green, so that this job does not stand in the way of merging.
+    continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No module cache: the code of a pull request runs here, and a cache it
+      # wrote would be restored by later runs.
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+      # One run per module. The job fails when the code reaches a vulnerability
+      # or when the scan does not complete: a report that was cut short would
+      # otherwise pass for a clean one.
+      - name: Scan each module for vulnerabilities that the code reaches
+        shell: bash
+        run: |
+          result=0
+          for module in core mcp-servers openapi-mcp; do
+            if [ ! -d "$module" ]; then
+              echo "::notice::govulncheck skipped $module, which this branch does not have"
+              continue
+            fi
+            report="$RUNNER_TEMP/$(echo "$module" | tr / _).json"
+            errors="$RUNNER_TEMP/$(echo "$module" | tr / _).log"
+            status=0
+            (cd "$module" && govulncheck -format json ./...) > "$report" 2> "$errors" || status=$?
+            python3 .github/scripts/security-report.py govulncheck "$report" "$module" "$status" "$errors" || result=1
+          done
+          exit "$result"
+
+  report-script:
+    name: Report script
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    # A failing test fails this job, and on a pull request or a push the workflow stays
+    # green, as it does for the other jobs.
+    continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the report script
+        run: python3 .github/scripts/test_security_report.py
