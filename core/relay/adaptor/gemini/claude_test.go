@@ -502,20 +502,41 @@ func TestConvertClaudeRequestJSONStability(t *testing.T) {
 	}`
 
 	var first string
+
 	for i := range 30 {
-		req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(request))
+		req := httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/v1/messages",
+			strings.NewReader(request),
+		)
 		req.Header.Set("Content-Type", "application/json")
 		result, err := gemini.ConvertClaudeRequest(&meta.Meta{ActualModel: "example"}, req)
 		require.NoError(t, err)
+
 		body, err := io.ReadAll(result.Body)
 		require.NoError(t, err)
+
 		if i == 0 {
 			first = string(body)
 		}
+
 		require.Equal(t, first, string(body), "conversion %d", i+1)
 	}
 
-	require.Contains(t, first, `"properties":{"area":{"properties":{"east":{"type":"number"},"west":{"type":"number"}},"type":"object"},"zone":{"description":"<north>&","type":"string"}}`)
-	require.Contains(t, first, `"functionCall":{"args":{"area":{"east":1,"west":2},"zone":"<north>&"},"name":"lookup"}`)
-	require.Contains(t, first, `"functionCallingConfig":{"mode":"ANY","allowedFunctionNames":["lookup"]}`)
+	require.Contains(
+		t,
+		first,
+		`"properties":{"area":{"properties":{"east":{"type":"number"},"west":{"type":"number"}},"type":"object"},"zone":{"description":"<north>&","type":"string"}}`,
+	)
+	require.Contains(
+		t,
+		first,
+		`"functionCall":{"args":{"area":{"east":1,"west":2},"zone":"<north>&"},"name":"lookup"}`,
+	)
+	require.Contains(
+		t,
+		first,
+		`"functionCallingConfig":{"mode":"ANY","allowedFunctionNames":["lookup"]}`,
+	)
 }

@@ -862,10 +862,12 @@ func appendGeminiContentsToOpenAI(
 	// Reserve client-supplied response IDs so generated IDs cannot collide
 	// with IDs reused when a function response has no matching call.
 	reservedIDs := make(map[string]struct{})
+
 	for _, content := range contents {
 		if content == nil {
 			continue
 		}
+
 		for _, part := range content.Parts {
 			if part != nil && part.FunctionResponse != nil && part.FunctionResponse.ID != "" {
 				reservedIDs[part.FunctionResponse.ID] = struct{}{}
@@ -874,10 +876,12 @@ func appendGeminiContentsToOpenAI(
 	}
 
 	// Assign IDs in transcript order so repeated conversions preserve the prefix.
-	var sequence int
+	sequence := 0
+
 	nextCallID := func() string {
 		for {
 			sequence++
+
 			id := fmt.Sprintf("call_%032x", sequence)
 			if _, reserved := reservedIDs[id]; !reserved {
 				return id
@@ -886,8 +890,12 @@ func appendGeminiContentsToOpenAI(
 	}
 
 	var pendingTools []relaymodel.ToolCall
+
 	for _, content := range contents {
-		messages = append(messages, convertGeminiContentToOpenAI(content, &pendingTools, nextCallID)...)
+		messages = append(
+			messages,
+			convertGeminiContentToOpenAI(content, &pendingTools, nextCallID)...,
+		)
 	}
 
 	return messages
@@ -1017,7 +1025,9 @@ func convertGeminiContentToOpenAI(
 				messages = append(messages, syntheticMsg)
 			}
 
-			responseContent, _ := utils.SortedRequestJSON.MarshalToString(part.FunctionResponse.Response)
+			responseContent, _ := utils.SortedRequestJSON.MarshalToString(
+				part.FunctionResponse.Response,
+			)
 
 			toolMsg := relaymodel.Message{
 				Role:       relaymodel.RoleTool,
