@@ -100,9 +100,9 @@ jobs:
     # The rules are pinned and the code changes only through a pull request or a push, so the
     # weekly run is left to the checks whose findings change while the code does not.
     if: ${{ github.event_name != 'schedule' }}
-    # A finding fails this job, and only the weekly run fails with it: on a pull request or a push
-    # the workflow stays green, so that this job does not stand in the way of merging.
-    continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    # A finding fails this job. On a pull request the workflow stays green, so that this job
+    # does not stand in the way of merging; on a push and on the weekly run it fails with it.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -156,9 +156,9 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    # A finding fails this job, and only the weekly run fails with it: on a pull request or a push
-    # the workflow stays green, so that this job does not stand in the way of merging.
-    continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    # A finding fails this job. On a pull request the workflow stays green, so that this job
+    # does not stand in the way of merging; on a push and on the weekly run it fails with it.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -217,9 +217,9 @@ jobs:
     # The rules are pinned and the code changes only through a pull request or a push, so the
     # weekly run is left to the checks whose findings change while the code does not.
     if: ${{ github.event_name != 'schedule' }}
-    # A finding fails this job, and only the weekly run fails with it: on a pull request or a push
-    # the workflow stays green, so that this job does not stand in the way of merging.
-    continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    # A finding fails this job. On a pull request the workflow stays green, so that this job
+    # does not stand in the way of merging; on a push and on the weekly run it fails with it.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -266,9 +266,9 @@ jobs:
     name: ${{ matrix.module.dir == '.' && 'govulncheck' || format('govulncheck ({0})', matrix.module.dir) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # A finding fails this job, and only the weekly run fails with it: on a pull request or a push
-    # the workflow stays green, so that this job does not stand in the way of merging.
-    continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    # A finding fails this job. On a pull request the workflow stays green, so that this job
+    # does not stand in the way of merging; on a push and on the weekly run it fails with it.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
