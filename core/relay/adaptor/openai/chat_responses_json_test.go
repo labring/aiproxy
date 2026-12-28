@@ -60,4 +60,25 @@ func TestConvertChatCompletionToResponsesRequestJSONStability(t *testing.T) {
 			`"schema":{"properties":{"a":{"type":"string"},"b":{"type":"string"},"c":{"type":"string"}},"required":["a","b","c"],"type":"object"}`,
 		)
 	})
+
+	t.Run("tool result as text parts", func(t *testing.T) {
+		const request = `{
+			"model":"example-model",
+			"messages":[
+				{"role":"user","content":"Look up a place."},
+				{"role":"assistant","content":null,"tool_calls":[{"id":"call_example","type":"function","function":{"name":"lookup","arguments":"{}"}}]},
+				{"role":"tool","tool_call_id":"call_example","content":[{"type":"text","text":"Found it."},{"type":"text","text":"Rank 3."}]}
+			]
+		}`
+
+		first := testutil.RequireStableRequestJSON(
+			t,
+			convert(&model.Channel{Type: model.ChannelTypeOpenAI}, request),
+		)
+		require.Contains(
+			t,
+			first,
+			`"output":"[{\"text\":\"Found it.\",\"type\":\"text\"},{\"text\":\"Rank 3.\",\"type\":\"text\"}]"`,
+		)
+	})
 }

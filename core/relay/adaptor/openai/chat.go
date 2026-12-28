@@ -1546,7 +1546,9 @@ func functionCallOutput(content any) any {
 		return item.Content
 	}
 
-	data, err := sonic.MarshalString(content)
+	// The parts are decoded maps: sorted keys keep the output string identical
+	// across identical requests.
+	data, err := utils.SortedRequestJSON.MarshalToString(content)
 	if err != nil {
 		return ""
 	}
