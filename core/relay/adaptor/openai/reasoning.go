@@ -114,27 +114,6 @@ func (opts ChatConversionOptions) applyReasoning(
 	reasoning relaymodel.NormalizedReasoning,
 	rawEffort string,
 ) {
-	if !opts.PreserveEffort {
-		applyReasoningToOpenAIRequestForModel(m, req, reasoning)
-		return
-	}
-
-	// A mapped OpenAI model name must not constrain a different upstream.
-	effort := utils.ReasoningToOpenAIEffort(reasoning)
-	if reasoning.Enabled() && strings.EqualFold(strings.TrimSpace(rawEffort), "max") {
-		effort = "max"
-	}
-
-	if effort != "" {
-		req.ReasoningEffort = &effort
-	}
-}
-
-func applyReasoningToOpenAIRequestForModel(
-	m *meta.Meta,
-	req *relaymodel.GeneralOpenAIRequest,
-	reasoning relaymodel.NormalizedReasoning,
-) {
 	if req == nil || !reasoning.Specified {
 		return
 	}
@@ -144,8 +123,14 @@ func applyReasoningToOpenAIRequestForModel(
 		return
 	}
 
-	effortString := openAIReasoningEffortForMeta(m, effort)
-	req.ReasoningEffort = &effortString
+	if !opts.PreserveEffort {
+		effort = openAIReasoningEffortForMeta(m, effort)
+	} else if reasoning.Enabled() && strings.EqualFold(strings.TrimSpace(rawEffort), "max") {
+		// These upstreams distinguish max from xhigh, even under an OpenAI alias.
+		effort = "max"
+	}
+
+	req.ReasoningEffort = &effort
 	req.Thinking = nil
 }
 

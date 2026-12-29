@@ -533,9 +533,9 @@ Exact mapping for toggle-capable Kimi models:
 | `high` | `thinking.type=enabled` |
 | `xhigh` | `thinking.type=enabled` |
 
-For non-toggle Kimi models, the adaptor removes `reasoning_effort` and does not
-send `thinking`. Kimi output currently preserves only on/off semantics, not
-budget or fine-grained effort.
+`kimi-k3.2-flash` omits `thinking` and preserves `reasoning_effort` levels
+`low`, `medium`, `high`, `xhigh` and `max`. Other non-toggle Kimi models
+omit both fields.
 
 ---
 
@@ -844,6 +844,7 @@ The Moonshot adaptor currently treats these actual upstream model names as think
 | --- | --- |
 | `kimi-k2.5*` | yes |
 | `kimi-k2.6*` | yes |
+| `kimi-k3.2-flash` | no, sends the five effort levels listed in section 4.8 via `reasoning_effort` |
 | other Kimi model names | no; `reasoning_effort` is removed and `thinking` is omitted |
 
 Exact effort mapping for toggle-capable Kimi models:
@@ -857,12 +858,12 @@ Exact effort mapping for toggle-capable Kimi models:
 | `high` | `thinking.type=enabled`; `reasoning_effort` removed |
 | `xhigh` | `thinking.type=enabled`; `reasoning_effort` removed |
 
-For non-toggle Kimi models, such as dedicated thinking models, the adaptor removes `reasoning_effort` and omits `thinking`.
+For other non-toggle Kimi models, such as dedicated thinking models, the adaptor removes `reasoning_effort` and omits `thinking`.
 It does not send `thinking.type=disabled` to a model that cannot be disabled.
 
 Notes:
 
-- Only on/off semantics are preserved; budget and fine-grained effort are dropped.
+- Toggle-capable models preserve only the on/off setting.
 - Model support is checked against `ActualModel`, because the upstream Kimi model name after channel mapping determines whether `thinking` is valid.
 
 ---

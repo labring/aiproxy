@@ -1759,9 +1759,9 @@ data: [DONE]
 				raw, err := json.Marshal(history)
 				require.NoError(t, err)
 
-				request := `{"contents":[` + string(
-					raw,
-				) + `,{"role":"user","parts":[{"functionResponse":{"name":"lookup","response":{"value":1}}}]}]}`
+				const toolResult = `{"role":"user","parts":[{"functionResponse":{"name":"lookup","response":{"value":1}}}]}`
+
+				request := `{"contents":[` + string(raw) + `,` + toolResult + `]}`
 				req := httptest.NewRequestWithContext(
 					t.Context(),
 					http.MethodPost,

@@ -201,63 +201,46 @@ func (a *Adaptor) ConvertRequest(
 	store adaptor.Store,
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
-	if isM4(meta) {
-		switch meta.Mode {
-		case mode.ChatCompletions:
-			return openai.ConvertChatCompletionsRequest(
-				meta,
-				req,
-				true,
-				func(node *ast.Node) (bool, error) {
-					return patchM4Node(meta, node)
-				},
-			)
-		case mode.Gemini:
-			opts := openai.ChatConversionOptions{PreserveEffort: true, PreserveThinking: true}
-
-			return opts.ConvertGeminiRequest(
-				meta,
-				req,
-				func(chat *relaymodel.GeneralOpenAIRequest) error {
-					chat.Temperature = nil
-					chat.TopP = nil
-
-					if effort := chat.ReasoningEffort; effort != nil {
-						switch *effort {
-						case relaymodel.ReasoningEffortNone:
-							chat.ReasoningEffort = nil
-						case relaymodel.ReasoningEffortMinimal:
-							*effort = relaymodel.ReasoningEffortLow
-						}
-					}
-
-					if isUSHosting(meta) &&
-						((chat.ResponseFormat != nil && chat.ResponseFormat.Type != "text") ||
-							(chat.ToolChoice != nil && chat.ToolChoice != "auto")) {
-						return utils.ConvertRequestError(meta, usCapabilityError)
-					}
-
-					return nil
-				},
-			)
-		case mode.Anthropic:
-			opts := anthropic.MessagesOptions{DefaultMaxTokens: 128_000}
-
-			return opts.ConvertRequest(meta, req, func(node *ast.Node) error {
-				_, err := patchM4Node(meta, node)
-
-				return err
-			})
-		}
-	}
-
 	switch meta.Mode {
 	case mode.ChatCompletions:
-		return openai.ConvertChatCompletionsRequest(meta, req, true)
+		if !isM4(meta) {
+			return openai.ConvertChatCompletionsRequest(meta, req, true)
+		}
+
+		return openai.ConvertChatCompletionsRequest(
+			meta,
+			req,
+			true,
+			func(node *ast.Node) (bool, error) {
+				return patchM4Node(meta, node)
+			},
+		)
 	case mode.Gemini:
-		return openai.ConvertGeminiRequest(meta, req)
+		if !isM4(meta) {
+			return openai.ConvertGeminiRequest(meta, req)
+		}
+
+		opts := openai.ChatConversionOptions{PreserveEffort: true, PreserveThinking: true}
+
+		return opts.ConvertGeminiRequest(
+			meta,
+			req,
+			func(chat *relaymodel.GeneralOpenAIRequest) error {
+				return patchM4GeminiRequest(meta, chat)
+			},
+		)
 	case mode.Anthropic:
-		return anthropic.ConvertRequest(meta, req)
+		if !isM4(meta) {
+			return anthropic.ConvertRequest(meta, req)
+		}
+
+		opts := anthropic.MessagesOptions{DefaultMaxTokens: 128_000}
+
+		return opts.ConvertRequest(meta, req, func(node *ast.Node) error {
+			_, err := patchM4Node(meta, node)
+
+			return err
+		})
 	case mode.AudioSpeech:
 		return ConvertTTSRequest(meta, req)
 	default:
@@ -282,6 +265,28 @@ func isUSHosting(mt *meta.Meta) bool {
 	u, err := url.Parse(mt.Channel.BaseURL)
 
 	return err == nil && strings.EqualFold(u.Hostname(), "api-us.minimax.io")
+}
+
+func patchM4GeminiRequest(mt *meta.Meta, chat *relaymodel.GeneralOpenAIRequest) error {
+	chat.Temperature = nil
+	chat.TopP = nil
+
+	if effort := chat.ReasoningEffort; effort != nil {
+		switch *effort {
+		case relaymodel.ReasoningEffortNone:
+			chat.ReasoningEffort = nil
+		case relaymodel.ReasoningEffortMinimal:
+			*effort = relaymodel.ReasoningEffortLow
+		}
+	}
+
+	if isUSHosting(mt) &&
+		((chat.ResponseFormat != nil && chat.ResponseFormat.Type != "text") ||
+			(chat.ToolChoice != nil && chat.ToolChoice != "auto")) {
+		return utils.ConvertRequestError(mt, usCapabilityError)
+	}
+
+	return nil
 }
 
 func patchM4Node(mt *meta.Meta, node *ast.Node) (bool, error) {
