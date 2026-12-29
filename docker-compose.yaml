@@ -1,4 +1,3 @@
-version: "3.3"
 services:
   aiproxy:
     image: 'ghcr.io/labring/aiproxy:latest'
@@ -10,13 +9,19 @@ services:
       redis:
         condition: service_healthy
     ports:
-      - "3000:3000/tcp"
+      # Published on this host only. AIPROXY_ADDRESS names another address to
+      # publish on; 0.0.0.0 is every interface.
+      - "${AIPROXY_ADDRESS:-127.0.0.1}:3000:3000/tcp"
     environment:
-      - ADMIN_KEY=aiproxy
+      # Without a key the server generates one on the first start and saves it
+      # to /aiproxy/.env.aiproxy.local, where the next starts find it.
+      - ADMIN_KEY=${ADMIN_KEY:-}
       - LOG_DETAIL_STORAGE_HOURS=1
       - TZ=Asia/Shanghai
-      - SQL_DSN=postgres://postgres:aiproxy@pgsql:5432/aiproxy
+      - SQL_DSN=postgres://postgres:${POSTGRES_PASSWORD:-aiproxy}@pgsql:5432/aiproxy
       - REDIS=redis://redis
+    volumes:
+      - aiproxy-data:/aiproxy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/api/status"]
       interval: 5s
@@ -24,16 +29,20 @@ services:
       retries: 10
 
   pgsql:
+    # The database answers inside the compose network only. Set
+    # POSTGRES_PASSWORD before the first start to use another password: the
+    # data directory keeps the one it was created with. PostgreSQL 18 and
+    # later keep their files in a directory of their own under /var/lib/postgresql.
     image: "postgres:latest"
     restart: unless-stopped
     container_name: postgres
     volumes:
-      - ./pgsql:/var/lib/postgresql/data
+      - ./pgsql:/var/lib/postgresql
     environment:
       TZ: Asia/Shanghai
       POSTGRES_USER: postgres
       POSTGRES_DB: aiproxy
-      POSTGRES_PASSWORD: aiproxy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aiproxy}
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres", "-d", "aiproxy"]
       interval: 5s
@@ -51,3 +60,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+volumes:
+  aiproxy-data:

@@ -133,7 +133,20 @@ curl -O https://raw.githubusercontent.com/labring/aiproxy/main/docker-compose.ya
 
 # Start services
 docker-compose up -d
+
+# Read the admin key the server generated on the first start
+docker-compose exec aiproxy cat /aiproxy/.env.aiproxy.local
 ```
+
+The compose file takes three settings from the environment or from a `.env` file next to it, so a new download of the file keeps them:
+
+- `ADMIN_KEY`: unset, the server generates a key on the first start and saves it to the data volume; the command above shows it. Set it to choose a key of your own, before or after one was generated: the environment wins.
+- `AIPROXY_ADDRESS`: the address of the host that the port is published on, `127.0.0.1` by default, so the server answers this host only. Put a reverse proxy in front of it to serve other hosts, or set `0.0.0.0` to publish on every interface.
+- `POSTGRES_PASSWORD`: the password of the PostgreSQL service, which answers inside the compose network only. Set it before the first start to use another password; the data directory keeps the one it was created with. Use characters that need no escaping in a URL, since the server gets the password in `SQL_DSN`.
+
+An earlier `docker-compose.yaml` started the server with the public key `aiproxy` and published the port on every interface. If you still run it, set `ADMIN_KEY` to a key of your own; the server warns about the public one when it starts.
+
+That file also mounted `pgsql` at `/var/lib/postgresql/data`, which the image of PostgreSQL 18 and later refuses, so it no longer starts with `postgres:latest`. A `pgsql` directory that holds a database of PostgreSQL 17 or earlier makes that image refuse to start as well: keep the image and the mount point of that version for it until the database is upgraded with `pg_upgrade`.
 
 ## 🔧 Configuration
 
@@ -143,7 +156,7 @@ docker-compose up -d
 
 ```bash
 LISTEN=:3000                    # Server listen address
-ADMIN_KEY=your-admin-key        # Admin API key
+ADMIN_KEY=your-admin-key        # Admin API key; unset, one is generated and saved to .env.aiproxy.local
 ADMIN_API_ALLOWED_IPS=10.0.0.0/8,192.168.1.10  # Only these addresses (IP or CIDR) may call the admin API; unset allows any
 DISABLE_WEB_ROOT=true           # Redirect only `/` to GitHub, keep other web routes available
 ```

@@ -151,39 +151,54 @@ func setupHTTPServer(listen string) (*http.Server, *gin.Engine) {
 
 var loadedEnvFiles []string
 
+// loadEnv loads the dotenv files of the working directory; a later file
+// overrides the earlier ones and the environment. The ADMIN_KEY that an
+// earlier start generated into .env.aiproxy.local is the exception: it counts
+// only when the environment, .env and .env.local name no key, so that a
+// deployment replaces a generated key by setting its own.
 func loadEnv() {
-	envfiles := []string{
-		".env",
-		".env.local",
-		".env.aiproxy.local",
+	loadEnvFile(".env")
+	loadEnvFile(".env.local")
+
+	adminKey := os.Getenv("ADMIN_KEY")
+
+	loadEnvFile(".env.aiproxy.local")
+
+	if adminKey == "" {
+		return
 	}
-	for _, envfile := range envfiles {
-		absPath, err := filepath.Abs(envfile)
-		if err != nil {
-			panic(
-				fmt.Sprintf(
-					"failed to get absolute path of env file: %s, error: %s",
-					envfile,
-					err.Error(),
-				),
-			)
-		}
 
-		file, err := os.Stat(absPath)
-		if err != nil {
-			continue
-		}
-
-		if file.IsDir() {
-			continue
-		}
-
-		if err := godotenv.Overload(absPath); err != nil {
-			panic(fmt.Sprintf("failed to load env file: %s, error: %s", absPath, err.Error()))
-		}
-
-		loadedEnvFiles = append(loadedEnvFiles, absPath)
+	if err := os.Setenv("ADMIN_KEY", adminKey); err != nil {
+		panic("failed to restore ADMIN_KEY: " + err.Error())
 	}
+}
+
+func loadEnvFile(envfile string) {
+	absPath, err := filepath.Abs(envfile)
+	if err != nil {
+		panic(
+			fmt.Sprintf(
+				"failed to get absolute path of env file: %s, error: %s",
+				envfile,
+				err.Error(),
+			),
+		)
+	}
+
+	file, err := os.Stat(absPath)
+	if err != nil {
+		return
+	}
+
+	if file.IsDir() {
+		return
+	}
+
+	if err := godotenv.Overload(absPath); err != nil {
+		panic(fmt.Sprintf("failed to load env file: %s, error: %s", absPath, err.Error()))
+	}
+
+	loadedEnvFiles = append(loadedEnvFiles, absPath)
 }
 
 func printLoadedEnvFiles() {
@@ -245,9 +260,21 @@ func writeToEnvFile(envFile, key, value string) error {
 	)
 }
 
+// exampleAdminKey is the key that docker-compose.yaml set for every
+// deployment until it was removed. It is public: a server that still takes it
+// accepts anyone as its admin.
+const exampleAdminKey = "aiproxy"
+
 func ensureAdminKey() error {
 	if config.AdminKey != "" {
-		log.Info("AdminKey is already set")
+		if config.AdminKey == exampleAdminKey {
+			log.Warn(
+				"ADMIN_KEY is the example value of the documentation and is public: set your own",
+			)
+		} else {
+			log.Info("AdminKey is already set")
+		}
+
 		return nil
 	}
 
