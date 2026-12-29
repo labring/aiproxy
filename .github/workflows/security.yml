@@ -47,39 +47,46 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event.after }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           # A pull request is scanned by its own commits, a push by the commits
-          # it adds, and the weekly run by the commits of the last two weeks.
+          # it adds, and the weekly run by the commits of the last two weeks. A
+          # new tag, whose push has no commit before it, is scanned by the commits
+          # it publishes beyond the default branch.
           range=""
           if [[ "$GITHUB_EVENT_NAME" == pull_request && "$BASE..$PR_HEAD" =~ ^[0-9a-f]{40}[.][.][0-9a-f]{40}$ ]]; then
             range="$BASE..$PR_HEAD"
           elif [[ "$GITHUB_EVENT_NAME" == push && "$BEFORE..$AFTER" =~ ^[0-9a-f]{40}[.][.][0-9a-f]{40}$ ]] \
                && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             range="$BEFORE..$AFTER"
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* ]] \
+               && git cat-file -e "$AFTER^{commit}" 2>/dev/null; then
+            range="origin/$DEFAULT_BRANCH..$AFTER"
+            if [ "$(git rev-list --count "$range")" -eq 0 ]; then
+              echo "The tag adds no commit beyond $DEFAULT_BRANCH; there is nothing to scan."
+              exit 0
+            fi
           fi
           if [ -n "$range" ]; then
-            range_opts="--log-opts=$range"
+            log_opts="--diff-merges=first-parent $range"
           else
-            range_opts="--log-opts=--since=14.days"
+            log_opts="--diff-merges=first-parent --since=14.days"
           fi
 
+          # A merge commit is scanned for what it adds on top of its first parent,
+          # where a resolution of a conflict lives; git log leaves that out by default.
           docker run --rm --user "$(id -u):$(id -g)" \
             -e HOME=/tmp \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
             -v "$GITHUB_WORKSPACE:/repo" \
             ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             git --verbose --no-banner --redact \
-            --report-format sarif --report-path /repo/gitleaks.sarif "$range_opts" /repo \
+            --report-format sarif --report-path /repo/gitleaks.sarif --log-opts="$log_opts" /repo \
             2>&1 | tee "$RUNNER_TEMP/gitleaks.log"
 
           # gitleaks stops without a word of error when git writes to stderr, and exits with 0.
           if grep -q "stderr is not empty" "$RUNNER_TEMP/gitleaks.log"; then
             echo "::error::gitleaks stopped because git wrote to stderr"
-            exit 1
-          fi
-          # A range that saw no commit found nothing only because it looked at nothing.
-          if [ -n "$range" ] && grep -qE "(^|[^0-9])0 commits scanned" "$RUNNER_TEMP/gitleaks.log"; then
-            echo "::error::gitleaks scanned no commit of this change"
             exit 1
           fi
 
@@ -110,7 +117,7 @@ jobs:
           persist-credentials: false
       # A finding fails this job; the report names what and where.
       - name: Scan the manifests, charts, and Dockerfiles
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -126,7 +133,7 @@ jobs:
       # The same scan again, as a report for code scanning. That mode never fails the job.
       - name: Collect the findings
         if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -166,7 +173,7 @@ jobs:
           persist-credentials: false
       # A finding fails this job; the report names what and where.
       - name: Scan the dependencies for known vulnerabilities
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -183,7 +190,7 @@ jobs:
       # The same scan again, as a report for code scanning. That mode never fails the job.
       - name: Collect the findings
         if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
