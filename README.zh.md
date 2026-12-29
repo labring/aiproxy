@@ -124,6 +124,8 @@ docker run -d \
   registry.cn-hangzhou.aliyuncs.com/labring/aiproxy:main
 ```
 
+容器以 uid 1000 运行。若宿主机上的挂载目录由 Docker 自动创建，其属主是 root：请让它对 uid 1000 可写，或以 `--user 0` 启动容器，此时入口脚本会把目录移交给 `PUID:PGID`（默认 1000）并切换到该用户。
+
 ### Docker Compose
 
 ```bash

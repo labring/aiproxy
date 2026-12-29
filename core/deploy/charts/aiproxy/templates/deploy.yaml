@@ -29,11 +29,30 @@ spec:
         {{- end }}
     spec:
       terminationGracePeriodSeconds: 600
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - image: {{.Values.image}}
           imagePullPolicy: IfNotPresent
           name: aiproxy
           resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          # The server writes to its working directory only when no SQL_DSN is
+          # set (SQLite) or no ADMIN_KEY is given, and to /tmp for audio.
+          volumeMounts:
+            - name: data
+              mountPath: /aiproxy
+            - name: tmp
+              mountPath: /tmp
           envFrom:
             - configMapRef:
                 name: {{ include "aiproxy.fullname" . }}-env
@@ -50,6 +69,12 @@ spec:
             failureThreshold: 30
             successThreshold: 1
             timeoutSeconds: 1
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
 ---
 apiVersion: v1
 kind: Service

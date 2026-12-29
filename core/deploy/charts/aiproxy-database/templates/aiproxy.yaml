@@ -1,48 +1,5 @@
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  labels:
-    sealos-db-provider-cr: {{.Values.pgsql.name}}
-    app.kubernetes.io/instance: {{.Values.pgsql.name}}
-    app.kubernetes.io/managed-by: kbcli
-  name: {{.Values.pgsql.name}}
-  namespace: {{.Release.Namespace}}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  labels:
-    sealos-db-provider-cr: {{.Values.pgsql.name}}
-    app.kubernetes.io/instance: {{.Values.pgsql.name}}
-    app.kubernetes.io/managed-by: kbcli
-  name: {{.Values.pgsql.name}}
-  namespace: {{.Release.Namespace}}
-rules:
-  - apiGroups:
-      - '*'
-    resources:
-      - '*'
-    verbs:
-      - '*'
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  labels:
-    sealos-db-provider-cr: {{.Values.pgsql.name}}
-    app.kubernetes.io/instance: {{.Values.pgsql.name}}
-    app.kubernetes.io/managed-by: kbcli
-  name: {{.Values.pgsql.name}}
-  namespace: {{.Release.Namespace}}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{.Values.pgsql.name}}
-subjects:
-  - kind: ServiceAccount
-    name: {{.Values.pgsql.name}}
-    namespace: {{.Release.Namespace}}
----
+# The service account of each component is left to KubeBlocks, which creates
+# one with the least privileges the component needs.
 apiVersion: apps.kubeblocks.io/v1alpha1
 kind: Cluster
 metadata:
@@ -72,7 +29,6 @@ spec:
       name: postgresql
       replicas: {{ .Values.pgsql.replicas }}
       resources: {{ toYaml .Values.pgsql.resources | nindent 8 }}
-      serviceAccountName: {{.Values.pgsql.name}}
       switchPolicy:
         type: Noop
       volumeClaimTemplates:
