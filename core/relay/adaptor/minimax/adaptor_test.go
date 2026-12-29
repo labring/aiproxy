@@ -272,17 +272,20 @@ func TestM4DefaultChatPath(t *testing.T) {
 	)
 
 	for _, tc := range []struct {
-		actual string
-		config model.ChannelConfigs
-		path   string
+		actual    string
+		config    model.ChannelConfigs
+		path      string
+		wantUsage bool
 	}{
-		{miniMaxM4, nil, chat},
-		{"provider/MiniMax-M4", nil, chat},
-		{"deployment", nil, chat},
-		{miniMaxM4, model.ChannelConfigs{"use_chat_completions_path": false}, legacy},
-		{"MiniMax-M4-Highspeed", nil, legacy},
-		{"MiniMax-M1", nil, legacy},
-		{"abab6.5-chat", nil, legacy},
+		{miniMaxM4, nil, chat, true},
+		{"provider/MiniMax-M4", nil, chat, true},
+		{"deployment", nil, chat, true},
+		{miniMaxM4, model.ChannelConfigs{"use_chat_completions_path": false}, legacy, false},
+		{miniMaxM4, model.ChannelConfigs{"use_chat_completions_path": true}, chat, true},
+		{"MiniMax-M4-Highspeed", nil, legacy, false},
+		{"MiniMax-M3", model.ChannelConfigs{"use_chat_completions_path": true}, chat, false},
+		{"MiniMax-M1", nil, legacy, false},
+		{"abab6.5-chat", nil, legacy, false},
 	} {
 		for _, m := range []mode.Mode{mode.ChatCompletions, mode.Gemini} {
 			mt := &meta.Meta{
@@ -292,6 +295,20 @@ func TestM4DefaultChatPath(t *testing.T) {
 			target, err := (&Adaptor{}).GetRequestURL(mt, nil, nil)
 			require.NoError(t, err)
 			assert.Equal(t, baseURL+tc.path, target.URL, tc.actual)
+
+			if m == mode.ChatCompletions {
+				got := convertWithMeta(t, mt, `{"stream":true}`)
+				if tc.wantUsage {
+					assert.Equal(
+						t,
+						map[string]any{"include_usage": true},
+						got["stream_options"],
+						tc.actual,
+					)
+				} else {
+					assert.NotContains(t, got, "stream_options", tc.actual)
+				}
+			}
 		}
 	}
 }
@@ -300,6 +317,13 @@ func convertM4(t *testing.T, m mode.Mode, body string) map[string]any {
 	t.Helper()
 
 	mt := &meta.Meta{Mode: m, ActualModel: miniMaxM4, Channel: meta.ChannelMeta{BaseURL: baseURL}}
+
+	return convertWithMeta(t, mt, body)
+}
+
+func convertWithMeta(t *testing.T, mt *meta.Meta, body string) map[string]any {
+	t.Helper()
+
 	req := httptest.NewRequestWithContext(
 		t.Context(),
 		http.MethodPost,
@@ -313,6 +337,11 @@ func convertM4(t *testing.T, m mode.Mode, body string) map[string]any {
 	require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
 
 	return got
+}
+
+func TestM4NullStreamOptions(t *testing.T) {
+	got := convertM4(t, mode.ChatCompletions, `{"stream":true,"stream_options":null}`)
+	assert.Equal(t, map[string]any{"include_usage": true}, got["stream_options"])
 }
 
 func TestM4JSONAndTools(t *testing.T) {
@@ -380,6 +409,14 @@ func TestM4USHosting(t *testing.T) {
 		valid bool
 	}{
 		{mode.ChatCompletions, `{"messages":[]}`, true},
+		{mode.ChatCompletions, `{"tool_choice":null}`, true},
+		{mode.ChatCompletions, `{"parallel_tool_calls":null}`, true},
+		{mode.Anthropic, `{"tool_choice":null}`, true},
+		{mode.Anthropic, `{"tool_choice":{"type":"auto","disable_parallel_tool_use":null}}`, true},
+		{mode.Anthropic, `{"output_config":{"format":null}}`, true},
+		{mode.Anthropic, `{"output_config":{"format":{"type":"json_schema"}}}`, false},
+		{mode.Anthropic, `{"tool_choice":{"type":"auto","disable_parallel_tool_use":false}}`, false},
+		{mode.ChatCompletions, `{"parallel_tool_calls":true}`, false},
 		{mode.ChatCompletions, `{"tool_choice":"auto","response_format":{"type":"text"}}`, true},
 		{mode.ChatCompletions, `{"response_format":{"type":"json_object"}}`, false},
 		{mode.ChatCompletions, `{"tool_choice":"required"}`, false},
@@ -401,9 +438,13 @@ func TestM4USHosting(t *testing.T) {
 
 		_, err := (&Adaptor{}).ConvertRequest(mt, nil, req)
 		if tc.valid {
-			require.NoError(t, err)
+			assert.NoError(t, err, tc.body)
 		} else {
 			require.ErrorContains(t, err, "api-us.minimax.io")
+
+			var requestErr interface{ StatusCode() int }
+			require.ErrorAs(t, err, &requestErr)
+			assert.Equal(t, http.StatusBadRequest, requestErr.StatusCode())
 		}
 	}
 }

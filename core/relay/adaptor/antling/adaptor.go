@@ -167,7 +167,7 @@ func (a *Adaptor) ConvertRequest(
 				PreserveSamplingParams: true,
 			}
 
-			return opts.ConvertRequest(meta, req)
+			return opts.ConvertRequest(meta, req, patchMessagesEffort)
 		case mode.ChatCompletions:
 			return openai.ConvertChatCompletionsRequest(
 				meta,
@@ -178,7 +178,9 @@ func (a *Adaptor) ConvertRequest(
 				},
 			)
 		case mode.Gemini:
-			return openai.ConvertGeminiRequest(
+			opts := openai.ChatConversionOptions{PreserveThinking: true}
+
+			return opts.ConvertGeminiRequest(
 				meta,
 				req,
 				func(chat *relaymodel.GeneralOpenAIRequest) error {
@@ -193,6 +195,38 @@ func (a *Adaptor) ConvertRequest(
 	}
 
 	return a.Adaptor.ConvertRequest(meta, store, req)
+}
+
+func patchMessagesEffort(node *ast.Node) error {
+	output := node.Get("output_config")
+
+	effort := output.Get("effort")
+	if !effort.Exists() {
+		return nil
+	}
+
+	raw, _ := effort.String()
+	_, _ = output.Unset("effort")
+
+	if n, _ := output.Len(); n == 0 {
+		_, _ = node.Unset("output_config")
+	}
+
+	if thinking := node.Get("thinking"); thinking.Exists() && thinking.TypeSafe() != ast.V_NULL {
+		return nil
+	}
+
+	kind := relaymodel.ClaudeThinkingTypeEnabled
+	switch relaymodel.NormalizeReasoningEffort(raw) {
+	case "":
+		return nil
+	case relaymodel.ReasoningEffortNone:
+		kind = relaymodel.ClaudeThinkingTypeDisabled
+	}
+
+	_, err := node.SetAny("thinking", relaymodel.ClaudeThinking{Type: kind})
+
+	return err
 }
 
 func patchChat(ctx context.Context, node *ast.Node) (bool, error) {
@@ -228,6 +262,12 @@ func (a *Adaptor) DoResponse(
 			return anthropic.StreamHandler(meta, c, resp)
 		}
 		return anthropic.Handler(meta, c, resp)
+	}
+
+	if meta.Mode == mode.Gemini && isLing33Flash(meta) {
+		opts := openai.DoResponseOptions{ChatCompletionsOnly: true, PreserveThinking: true}
+
+		return openai.DoResponse(meta, store, c, resp, opts)
 	}
 
 	return a.Adaptor.DoResponse(meta, store, c, resp)

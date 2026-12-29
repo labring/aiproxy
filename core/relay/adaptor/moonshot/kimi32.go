@@ -35,17 +35,22 @@ func isKimi32Flash(mt *meta.Meta) bool {
 	return false
 }
 
-func supportsKimi32Effort(effort string) bool {
+// K3.2 defaults to max when effort is omitted, and distinguishes max from xhigh.
+func kimi32Effort(raw string) string {
+	effort := strings.ToLower(strings.TrimSpace(raw))
 	switch effort {
+	case "minimal":
+		return "low"
 	case "low", "medium", "high", "xhigh", "max":
-		return true
+		return effort
 	default:
-		return false
+		return ""
 	}
 }
 
 func patchKimi32Chat(ctx context.Context, node *ast.Node) (bool, error) {
-	if ttl, _ := node.Get("prompt_cache_options").Get("ttl").String(); ttl == "1h" {
+	ttl, _ := node.Get("prompt_cache_options").Get("ttl").String()
+	if strings.EqualFold(ttl, "1h") {
 		return false, errCacheTTL
 	}
 
@@ -59,14 +64,26 @@ func patchKimi32Chat(ctx context.Context, node *ast.Node) (bool, error) {
 		changed = changed || removed
 	}
 
-	if effort, _ := node.Get("reasoning_effort").String(); !supportsKimi32Effort(effort) {
-		dropped, _ := node.Unset("reasoning_effort")
-		changed = changed || dropped
+	if effort := node.Get("reasoning_effort"); effort.Exists() {
+		raw, _ := effort.String()
+		if normalized := kimi32Effort(raw); normalized == "" {
+			_, _ = node.Unset("reasoning_effort")
+			changed = true
+		} else if normalized != raw {
+			*effort = ast.NewString(normalized)
+			changed = true
+		}
 	}
 
-	if limit := node.Get("max_tokens"); limit.Exists() {
-		if !node.Get("max_completion_tokens").Exists() {
-			if _, err := node.Set("max_completion_tokens", *limit); err != nil {
+	limit := node.Get("max_completion_tokens")
+	if limit.Exists() && limit.TypeSafe() == ast.V_NULL {
+		_, _ = node.Unset("max_completion_tokens")
+		changed = true
+	}
+
+	if legacy := node.Get("max_tokens"); legacy.Exists() {
+		if legacy.TypeSafe() != ast.V_NULL && !node.Get("max_completion_tokens").Exists() {
+			if _, err := node.Set("max_completion_tokens", *legacy); err != nil {
 				return false, err
 			}
 		}
@@ -89,8 +106,11 @@ func convertKimi32Request(mt *meta.Meta, req *http.Request) (adaptor.ConvertResu
 		chat.PresencePenalty = nil
 		chat.N = 0
 
-		if effort := chat.ReasoningEffort; effort != nil && !supportsKimi32Effort(*effort) {
-			chat.ReasoningEffort = nil
+		if effort := chat.ReasoningEffort; effort != nil {
+			*effort = kimi32Effort(*effort)
+			if *effort == "" {
+				chat.ReasoningEffort = nil
+			}
 		}
 
 		if chat.MaxCompletionTokens == 0 {
@@ -111,17 +131,39 @@ func convertKimi32Request(mt *meta.Meta, req *http.Request) (adaptor.ConvertResu
 	}
 
 	// Check the requested TTL before Messages conversion drops cache_control.
-	body, err := common.GetRequestBodyReusable(req)
+	node, err := common.UnmarshalRequest2ValidatedNode(req)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
 
-	ttl, _ := common.GetJSONNodeNoCopy(body, "cache_control", "ttl")
-	if value, _ := ttl.String(); value == "1h" {
+	if hasHourCache(&node) {
 		return adaptor.ConvertResult{}, utils.ConvertRequestError(mt, errCacheTTL.Error())
 	}
 
 	return opts.ConvertClaudeRequest(mt, req, patch)
+}
+
+// Follow Messages block arrays, including tool_result.content, but never tool inputs or schemas.
+func hasHourCache(node *ast.Node) bool {
+	if ttl, _ := node.Get("cache_control").Get("ttl").String(); strings.EqualFold(ttl, "1h") {
+		return true
+	}
+
+	for _, key := range []string{"system", "messages", "tools", "content"} {
+		child := node.Get(key)
+		if !child.Exists() || child.TypeSafe() != ast.V_ARRAY {
+			continue
+		}
+
+		blocks, _ := child.ArrayUseNode()
+		for i := range blocks {
+			if hasHourCache(&blocks[i]) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // K3.2 Flash always thinks and rejects a named choice. Requiring the selected function
@@ -156,20 +198,63 @@ func restrictToolChoiceNode(node *ast.Node) (bool, error) {
 	}
 
 	name, _ := choice.Get("function").Get("name").String()
-	tools := node.Get("tools")
-	list, _ := tools.ArrayUseNode()
+	if name == "" {
+		return false, errToolChoice
+	}
 
+	found := keepNamedTool(node.Get("tools"), name)
+	if !found {
+		_, _ = node.Unset("tools")
+	}
+
+	// Dynamic tools become visible at their original position in the conversation.
+	messages := node.Get("messages")
+	list, _ := messages.ArrayUseNode()
+	kept := list[:0]
+
+	for i := range list {
+		msg := &list[i]
+		role, _ := msg.Get("role").String()
+
+		if role == "system" && msg.Get("tools").Exists() {
+			switch {
+			case !found && keepNamedTool(msg.Get("tools"), name):
+				found = true
+			case msg.Get("content").Exists():
+				_, _ = msg.Unset("tools")
+			default:
+				continue
+			}
+		}
+
+		kept = append(kept, *msg)
+	}
+
+	if !found {
+		return false, errToolChoice
+	}
+
+	if len(list) > 0 {
+		*messages = ast.NewArray(kept)
+	}
+
+	*node.Get("tool_choice") = ast.NewString(relaymodel.ToolChoiceRequired)
+
+	return true, nil
+}
+
+func keepNamedTool(tools *ast.Node, name string) bool {
+	list, _ := tools.ArrayUseNode()
 	for i := range list {
 		kind, _ := list[i].Get("type").String()
 		declared, _ := list[i].Get("function").Get("name").String()
 
-		if name != "" && kind == relaymodel.ToolChoiceTypeFunction && declared == name {
+		if kind == relaymodel.ToolChoiceTypeFunction && declared == name {
 			*tools = ast.NewArray([]ast.Node{list[i]})
-			*choice = ast.NewString(relaymodel.ToolChoiceRequired)
 
-			return true, nil
+			return true
 		}
 	}
 
-	return false, errToolChoice
+	return false
 }

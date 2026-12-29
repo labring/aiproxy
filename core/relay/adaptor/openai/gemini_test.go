@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/relay/adaptor"
+	"github.com/labring/aiproxy/core/relay/adaptor/antling"
 	"github.com/labring/aiproxy/core/relay/adaptor/minimax"
 	"github.com/labring/aiproxy/core/relay/adaptor/moonshot"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
@@ -1718,6 +1719,7 @@ data: [DONE]
 	for name, a := range map[string]adaptor.Adaptor{
 		"kimi-k3.2-flash": &moonshot.Adaptor{},
 		"MiniMax-M4":      &minimax.Adaptor{},
+		"Ling-3.3-flash":  &antling.Adaptor{},
 		"kimi-k2.5":       &moonshot.Adaptor{},
 	} {
 		for mime, body := range map[string]string{"application/json": reply, "text/event-stream": stream} {

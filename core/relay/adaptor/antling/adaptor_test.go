@@ -182,6 +182,8 @@ func TestLing33FlashThinking(t *testing.T) {
 		mode       mode.Mode
 		body, want string
 	}{
+		{mode.Anthropic, `{"output_config":{"effort":"none"}}`, "disabled"},
+		{mode.Anthropic, `{"output_config":{"effort":"high"}}`, "enabled"},
 		{mode.ChatCompletions, `{"model":"Ling-3.3-flash","reasoning_effort":"none"}`, "disabled"},
 		{mode.ChatCompletions, `{"reasoning_effort":"high"}`, "enabled"},
 		{mode.ChatCompletions, `{"messages":[{"role":"user","content":"hello"}]}`, ""},
@@ -191,6 +193,7 @@ func TestLing33FlashThinking(t *testing.T) {
 	} {
 		got := convert(t, tc.mode, flash, tc.body)
 		assert.NotContains(t, got, "reasoning_effort", tc.body)
+		assert.NotContains(t, got, "output_config", tc.body)
 
 		if tc.want == "" {
 			assert.NotContains(t, got, "thinking")
@@ -198,6 +201,28 @@ func TestLing33FlashThinking(t *testing.T) {
 			assert.Equal(t, map[string]any{"type": tc.want}, got["thinking"], tc.body)
 		}
 	}
+}
+
+func TestLing33FlashGeminiHistory(t *testing.T) {
+	got := convert(t, mode.Gemini, flash, `{"contents":[{"role":"model",
+		"parts":[{"thought":true,"text":"plan"},{"text":"ok"}]}]}`)
+	assert.JSONEq(t, `[{"role":"assistant","reasoning_content":"plan","content":"ok"}]`,
+		mustMarshalMessages(t, got))
+}
+
+func TestLing33FlashNativeThinking(t *testing.T) {
+	got := convert(t, mode.Anthropic, flash, `{"thinking":{"type":"disabled"},
+		"output_config":{"effort":"high","format":{"type":"json_schema"}},
+		"temperature":0.4,"top_p":0.8}`)
+	assert.Equal(t, map[string]any{"type": "disabled"}, got["thinking"])
+	assert.Equal(
+		t,
+		map[string]any{"format": map[string]any{"type": "json_schema"}},
+		got["output_config"],
+	)
+	assert.EqualValues(t, 32000, got["max_tokens"])
+	assert.Equal(t, 0.4, got["temperature"])
+	assert.Equal(t, 0.8, got["top_p"])
 }
 
 func TestAntLingMessagesMaxTokens(t *testing.T) {
