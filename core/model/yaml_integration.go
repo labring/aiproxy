@@ -266,7 +266,6 @@ func LoadYAMLConfig() *YAMLConfig {
 
 	// Parse YAML directly into our types
 	var yamlConfig YAMLConfig
-	//nolint:musttag
 	if err := yaml.Unmarshal(data, &yamlConfig); err != nil {
 		log.Errorf("unmarshal config: %v", err)
 
