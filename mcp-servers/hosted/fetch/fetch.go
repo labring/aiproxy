@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"codeberg.org/readeck/go-readability/v2"
 	md "github.com/JohannesKaufmann/html-to-markdown"
-	"github.com/go-shiori/go-readability"
 	mcpservers "github.com/labring/aiproxy/mcp-servers"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -27,17 +27,19 @@ const (
 // extractContentFromHTML extracts and converts HTML content to Markdown format
 func extractContentFromHTML(htmlContent string) string {
 	article, err := readability.FromReader(strings.NewReader(htmlContent), nil)
-	if err != nil {
+	if err != nil || article.Node == nil {
 		return "<error>Page failed to be simplified from HTML</error>"
 	}
 
-	if article.Content == "" {
+	var content strings.Builder
+
+	if err := article.RenderHTML(&content); err != nil {
 		return "<error>Page failed to be simplified from HTML</error>"
 	}
 
 	converter := md.NewConverter("", true, nil)
 
-	markdown, err := converter.ConvertString(article.Content)
+	markdown, err := converter.ConvertString(content.String())
 	if err != nil {
 		return "<error>Failed to convert HTML to markdown</error>"
 	}
