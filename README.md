@@ -123,6 +123,8 @@ docker run -d \
   ghcr.io/labring/aiproxy:main
 ```
 
+The container runs as uid 1000. A host directory that the Docker engine created for a bind mount belongs to root: either make it writable for uid 1000, or start the container with `--user 0`, in which case the entrypoint hands the directory over to `PUID:PGID` (1000 by default) and switches to that user.
+
 ### Docker Compose
 
 ```bash

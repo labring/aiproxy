@@ -20,21 +20,29 @@ RUN go build -trimpath -ldflags "-s -w" -o aiproxy
 
 FROM alpine:latest
 
-RUN mkdir -p /aiproxy
+RUN apk add --no-cache ca-certificates tzdata ffmpeg curl su-exec && \
+    rm -rf /var/cache/apk/* && \
+    addgroup -g 1000 -S aiproxy && \
+    adduser -u 1000 -S -G aiproxy -H -h /aiproxy -s /sbin/nologin aiproxy && \
+    mkdir -p /aiproxy && \
+    chown aiproxy:aiproxy /aiproxy
 
 WORKDIR /aiproxy
 
 VOLUME /aiproxy
 
-RUN apk add --no-cache ca-certificates tzdata ffmpeg curl && \
-    rm -rf /var/cache/apk/*
-
 COPY --from=builder /aiproxy/core/aiproxy /usr/local/bin/aiproxy
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-ENV PUID=0 PGID=0 UMASK=022
+# The server runs as uid 1000. PUID and PGID name the user the entrypoint
+# switches to when the container is started as root to prepare a mounted
+# data directory.
+ENV PUID=1000 PGID=1000 UMASK=022
 
 ENV FFMPEG_ENABLED=true
 
 EXPOSE 3000
 
-ENTRYPOINT ["aiproxy"]
+USER 1000:1000
+
+ENTRYPOINT ["docker-entrypoint.sh"]
