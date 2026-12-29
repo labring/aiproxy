@@ -56,9 +56,9 @@ func (n *auditNotifier) messages() []string {
 }
 
 // setupAuditTest answers the audited routes of a small part of the admin API,
-// the audit and the authentication in front of them, and keeps the records in
-// a database of their own.
-func setupAuditTest(t *testing.T) (*gin.Engine, *auditNotifier) {
+// the audit and the authentication in front of them, keeps the records in a
+// database of their own, and also returns the instant it dates a request by.
+func setupAuditTest(t *testing.T) (*gin.Engine, *auditNotifier, time.Time) {
 	t.Helper()
 
 	db, err := model.OpenSQLite(filepath.Join(t.TempDir(), "audit.db"))
@@ -148,7 +148,7 @@ func setupAuditTest(t *testing.T) (*gin.Engine, *auditNotifier) {
 	api.GET("/dashboard/", func(c *gin.Context) { c.String(http.StatusOK, "dashboard") })
 	api.POST("/channels/batch_info", readBody)
 
-	return engine, notifier
+	return engine, notifier, requestAt
 }
 
 // auditCall sends a request the way a client of the admin API would.
@@ -195,7 +195,7 @@ func auditRows(t *testing.T) []*model.AuditLog {
 }
 
 func TestAuditAdminAPIRecordsAWrite(t *testing.T) {
-	engine, notifier := setupAuditTest(t)
+	engine, notifier, requestAt := setupAuditTest(t)
 
 	body := `{"name": "openai", "key": "sk-live-123", "type": 1, "models": ["gpt-4o"]}`
 
@@ -227,7 +227,7 @@ func TestAuditAdminAPIRecordsAWrite(t *testing.T) {
 	require.Equal(t, "audit-test-agent/1.0", row.UserAgent)
 
 	// The record is dated by the arrival of the request and timed to its end.
-	require.True(t, row.CreatedAt.Equal(time.Now().Truncate(time.Second).Add(-2*time.Second)))
+	require.True(t, row.CreatedAt.Equal(requestAt))
 	require.GreaterOrEqual(t, row.LatencyMs, int64(2000))
 	require.JSONEq(t,
 		`{"name": "openai", "key": "<set>", "type": 1, "models": ["gpt-4o"]}`,
@@ -238,7 +238,7 @@ func TestAuditAdminAPIRecordsAWrite(t *testing.T) {
 }
 
 func TestAuditAdminAPIKeepsTheForwardedForListAndTheQueryOfAnAddress(t *testing.T) {
-	engine, _ := setupAuditTest(t)
+	engine, _, _ := setupAuditTest(t)
 
 	response := auditCall(
 		engine,
@@ -263,7 +263,7 @@ func TestAuditAdminAPIKeepsTheForwardedForListAndTheQueryOfAnAddress(t *testing.
 }
 
 func TestAuditAdminAPIRecordsTheGroupOfAResource(t *testing.T) {
-	engine, _ := setupAuditTest(t)
+	engine, _, _ := setupAuditTest(t)
 
 	response := auditCallAsAdmin(
 		engine,
@@ -305,7 +305,7 @@ func TestAuditAdminAPIRecordsTheGroupOfAResource(t *testing.T) {
 }
 
 func TestAuditAdminAPIRecordsATestWithAnUnsavedKey(t *testing.T) {
-	engine, _ := setupAuditTest(t)
+	engine, _, _ := setupAuditTest(t)
 
 	response := auditCallAsAdmin(
 		engine,
@@ -326,7 +326,7 @@ func TestAuditAdminAPIRecordsATestWithAnUnsavedKey(t *testing.T) {
 }
 
 func TestAuditAdminAPINamesTheOptionOfAnUpdate(t *testing.T) {
-	engine, _ := setupAuditTest(t)
+	engine, _, _ := setupAuditTest(t)
 
 	responses := []*httptest.ResponseRecorder{
 		auditCallAsAdmin(engine, http.MethodPut, "/api/option/",
@@ -358,7 +358,7 @@ func TestAuditAdminAPINamesTheOptionOfAnUpdate(t *testing.T) {
 }
 
 func TestAuditAdminAPIRecordsACallThatPanics(t *testing.T) {
-	engine, _ := setupAuditTest(t)
+	engine, _, _ := setupAuditTest(t)
 
 	// The recovery of the server answers 500, once the record is written.
 	response := auditCallAsAdmin(engine, http.MethodPut, "/api/token/panic", `{"name": "team-a"}`)
@@ -373,7 +373,7 @@ func TestAuditAdminAPIRecordsACallThatPanics(t *testing.T) {
 }
 
 func TestAuditAdminAPIRecordsAListOfTheLogsThatAsksForTheirDetail(t *testing.T) {
-	engine, _ := setupAuditTest(t)
+	engine, _, _ := setupAuditTest(t)
 
 	// The console asks for a list of the logs again and again: it leaves a
 	// record only when it asks for the content of the requests.
@@ -404,7 +404,7 @@ func TestAuditAdminAPIRecordsAListOfTheLogsThatAsksForTheirDetail(t *testing.T) 
 }
 
 func TestAuditAdminAPILeavesTheOtherRoutesOut(t *testing.T) {
-	engine, _ := setupAuditTest(t)
+	engine, _, _ := setupAuditTest(t)
 
 	require.Equal(t, http.StatusOK,
 		auditCallAsAdmin(engine, http.MethodGet, "/api/dashboard/", "").Code)
@@ -415,7 +415,7 @@ func TestAuditAdminAPILeavesTheOtherRoutesOut(t *testing.T) {
 }
 
 func TestAuditAdminAPIRecordsARejectedRequest(t *testing.T) {
-	engine, notifier := setupAuditTest(t)
+	engine, notifier, _ := setupAuditTest(t)
 
 	response := auditCall(
 		engine,
@@ -445,7 +445,7 @@ func TestAuditAdminAPIRecordsARejectedRequest(t *testing.T) {
 }
 
 func TestAuditAdminAPIAlertsOnRepeatedRejectionsAndLimitsTheirRecords(t *testing.T) {
-	engine, notifier := setupAuditTest(t)
+	engine, notifier, _ := setupAuditTest(t)
 
 	for range 15 {
 		response := auditCall(
@@ -574,7 +574,7 @@ func TestAuthFailureTrackerForgetsTheAddressesWhoseWindowIsOver(t *testing.T) {
 }
 
 func TestAuditAdminAPIRecordsNoBodyThatIsNotJSON(t *testing.T) {
-	engine, _ := setupAuditTest(t)
+	engine, _, _ := setupAuditTest(t)
 
 	response := auditCall(
 		engine,
@@ -594,7 +594,7 @@ func TestAuditAdminAPIRecordsNoBodyThatIsNotJSON(t *testing.T) {
 }
 
 func TestAuditAdminAPIKeepsARecordWhenTheBodyIsTooLong(t *testing.T) {
-	engine, _ := setupAuditTest(t)
+	engine, _, _ := setupAuditTest(t)
 
 	models := make([]string, 0, 20000)
 
@@ -615,7 +615,7 @@ func TestAuditAdminAPIKeepsARecordWhenTheBodyIsTooLong(t *testing.T) {
 }
 
 func TestAuditAdminAPIGoesOnWhenTheRecordCannotBeWritten(t *testing.T) {
-	engine, notifier := setupAuditTest(t)
+	engine, notifier, _ := setupAuditTest(t)
 
 	require.NoError(t, model.DB.Migrator().DropTable(&model.AuditLog{}))
 
