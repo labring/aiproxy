@@ -235,8 +235,8 @@ modelconfigs:
     warn_error_rate: 0.5
     max_error_rate: 0.8
     price:
-      input: 0.03  # Price per 1000 input tokens
-      output: 0.06  # Price per 1000 output tokens
+      input_price: 0.03  # Price per 1000 input tokens
+      output_price: 0.06  # Price per 1000 output tokens
     config:
       max_context_tokens: 8192
       max_output_tokens: 4096
@@ -249,8 +249,8 @@ modelconfigs:
     rpm: 3000
     tpm: 1000000
     price:
-      input: 0.00002
-      output: 0
+      input_price: 0.00002
+      output_price: 0
 ```
 
 #### Model Type Names
