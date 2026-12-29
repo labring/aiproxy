@@ -1,6 +1,7 @@
 package moonshot
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
+	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
@@ -88,6 +90,12 @@ func (a *Adaptor) ConvertRequest(
 	patch := func(chat *relaymodel.GeneralOpenAIRequest) error {
 		patchReasoningRequest(name, chat)
 
+		if k3 {
+			if err := restrictToolChoice(chat); err != nil {
+				return utils.ConvertRequestError(meta, err.Error())
+			}
+		}
+
 		if name == kimi32Flash {
 			if chat.MaxCompletionTokens == 0 {
 				chat.MaxCompletionTokens = chat.MaxTokens
@@ -115,8 +123,19 @@ func (a *Adaptor) ConvertRequest(
 			false,
 			func(node *ast.Node) (bool, error) {
 				changed, err := patchReasoningFromNode(name, node)
+				if err != nil || !k3 {
+					return changed, err
+				}
+
+				selected, err := restrictToolChoiceNode(node)
+				changed = changed || selected
+
 				if err != nil || name != kimi32Flash {
 					return changed, err
+				}
+
+				if ttl, _ := node.Get("prompt_cache_options").Get("ttl").String(); ttl == "1h" {
+					return false, errCacheTTL
 				}
 
 				if limit := node.Get("max_tokens"); limit.Exists() {
@@ -136,6 +155,19 @@ func (a *Adaptor) ConvertRequest(
 			},
 		)
 	case mode.Anthropic:
+		if name == kimi32Flash {
+			// The generic Messages conversion does not retain top-level cache_control.
+			body, err := common.GetRequestBodyReusable(req)
+			if err != nil {
+				return adaptor.ConvertResult{}, err
+			}
+
+			ttl, _ := common.GetJSONNodeNoCopy(body, "cache_control", "ttl")
+			if value, _ := ttl.String(); value == "1h" {
+				return adaptor.ConvertResult{}, utils.ConvertRequestError(meta, errCacheTTL.Error())
+			}
+		}
+
 		return opts.ConvertClaudeRequest(meta, req, patch)
 	case mode.Gemini:
 		return opts.ConvertGeminiRequest(meta, req, patch)
@@ -155,8 +187,66 @@ func (a *Adaptor) DoResponse(
 		store,
 		c,
 		resp,
-		openai.DoResponseOptions{ChatCompletionsOnly: true},
+		openai.DoResponseOptions{
+			ChatCompletionsOnly: true,
+			PreserveThinking:    isKimiK3(moonshotModelName(meta)),
+		},
 	)
+}
+
+var (
+	errCacheTTL   = errors.New("1h cache writes unsupported for kimi-k3.2-flash, use 5m")
+	errToolChoice = errors.New("tool_choice must name a declared function")
+)
+
+// K3 always thinks and rejects a named choice. Requiring the selected function
+// as the only available tool preserves the caller's constraint.
+func restrictToolChoice(chat *relaymodel.GeneralOpenAIRequest) error {
+	choice, ok := chat.ToolChoice.(map[string]any)
+	if !ok || choice["type"] != relaymodel.ToolChoiceTypeFunction {
+		return nil
+	}
+
+	fn, _ := choice["function"].(map[string]any)
+	name, _ := fn["name"].(string)
+
+	for _, tool := range chat.Tools {
+		if name != "" && tool.Type == relaymodel.ToolChoiceTypeFunction &&
+			tool.Function.Name == name {
+			chat.Tools = []relaymodel.Tool{tool}
+			chat.ToolChoice = relaymodel.ToolChoiceRequired
+
+			return nil
+		}
+	}
+
+	return errToolChoice
+}
+
+// Keep the original Chat tool schema, including fields unknown to the typed converter.
+func restrictToolChoiceNode(node *ast.Node) (bool, error) {
+	choice := node.Get("tool_choice")
+	if kind, _ := choice.Get("type").String(); kind != relaymodel.ToolChoiceTypeFunction {
+		return false, nil
+	}
+
+	name, _ := choice.Get("function").Get("name").String()
+	tools := node.Get("tools")
+	list, _ := tools.ArrayUseNode()
+
+	for i := range list {
+		kind, _ := list[i].Get("type").String()
+		declared, _ := list[i].Get("function").Get("name").String()
+
+		if name != "" && kind == relaymodel.ToolChoiceTypeFunction && declared == name {
+			*tools = ast.NewArray([]ast.Node{list[i]})
+			*choice = ast.NewString(relaymodel.ToolChoiceRequired)
+
+			return true, nil
+		}
+	}
+
+	return false, errToolChoice
 }
 
 func patchReasoningFromNode(name string, node *ast.Node) (bool, error) {

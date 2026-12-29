@@ -75,7 +75,7 @@ func (opts ChatConversionOptions) ConvertGeminiRequest(
 		messages = append(messages, systemMsgs...)
 	}
 
-	openaiReq.Messages = appendGeminiContentsToOpenAI(messages, geminiReq.Contents)
+	openaiReq.Messages = opts.appendGeminiContentsToOpenAI(messages, geminiReq.Contents)
 
 	// Convert generation config
 	opts.convertGeminiGenerationConfigToOpenAI(meta, geminiReq, &openaiReq)
@@ -158,6 +158,13 @@ func ConvertOpenAIToGeminiResponse(
 	meta *meta.Meta,
 	openaiResp *relaymodel.TextResponse,
 ) *relaymodel.GeminiChatResponse {
+	return DoResponseOptions{}.convertOpenAIToGeminiResponse(meta, openaiResp)
+}
+
+func (opts DoResponseOptions) convertOpenAIToGeminiResponse(
+	meta *meta.Meta,
+	openaiResp *relaymodel.TextResponse,
+) *relaymodel.GeminiChatResponse {
 	geminiResp := &relaymodel.GeminiChatResponse{
 		ModelVersion: responseModelName(meta),
 	}
@@ -192,6 +199,13 @@ func ConvertOpenAIToGeminiResponse(
 			candidate.FinishReason = relaymodel.GeminiFinishReasonSafety
 		default:
 			candidate.FinishReason = relaymodel.GeminiFinishReasonStop
+		}
+
+		if opts.PreserveThinking && choice.Message.ReasoningContent != "" {
+			candidate.Content.Parts = append(candidate.Content.Parts, &relaymodel.GeminiPart{
+				Thought: true,
+				Text:    choice.Message.ReasoningContent,
+			})
 		}
 
 		// Convert content
@@ -256,6 +270,14 @@ func GeminiStreamHandler(
 	c *gin.Context,
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
+	return DoResponseOptions{}.geminiStreamHandler(meta, c, resp)
+}
+
+func (opts DoResponseOptions) geminiStreamHandler(
+	meta *meta.Meta,
+	c *gin.Context,
+	resp *http.Response,
+) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
 		return adaptor.DoResponseResult{}, GeminiErrorHandler(resp)
 	}
@@ -267,6 +289,7 @@ func GeminiStreamHandler(
 	usage := model.Usage{}
 	outputText := strings.Builder{}
 	streamState := NewGeminiStreamState()
+	streamState.preserveThinking = opts.PreserveThinking
 	writed := false
 	failed := false
 	sawDone := false
@@ -373,7 +396,8 @@ func GeminiStreamHandler(
 }
 
 type GeminiStreamState struct {
-	ToolCallBuffer map[string]*ToolCallState
+	preserveThinking bool
+	ToolCallBuffer   map[string]*ToolCallState
 }
 
 type ToolCallState struct {
@@ -426,6 +450,14 @@ func (s *GeminiStreamState) ConvertOpenAIStreamToGemini(
 				Role:  relaymodel.GeminiRoleModel,
 				Parts: []*relaymodel.GeminiPart{},
 			},
+		}
+
+		if s.preserveThinking && choice.Delta.ReasoningContent != "" {
+			candidate.Content.Parts = append(candidate.Content.Parts, &relaymodel.GeminiPart{
+				Thought: true,
+				Text:    choice.Delta.ReasoningContent,
+			})
+			hasContent = true
 		}
 
 		// Convert delta content
@@ -559,6 +591,14 @@ func GeminiHandler(
 	c *gin.Context,
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
+	return DoResponseOptions{}.geminiHandler(meta, c, resp)
+}
+
+func (opts DoResponseOptions) geminiHandler(
+	meta *meta.Meta,
+	c *gin.Context,
+	resp *http.Response,
+) (adaptor.DoResponseResult, adaptor.Error) {
 	if resp.StatusCode != http.StatusOK {
 		return adaptor.DoResponseResult{}, GeminiErrorHandler(resp)
 	}
@@ -603,7 +643,7 @@ func GeminiHandler(
 		)
 	}
 
-	geminiResp := ConvertOpenAIToGeminiResponse(meta, &openaiResp)
+	geminiResp := opts.convertOpenAIToGeminiResponse(meta, &openaiResp)
 
 	jsonResponse, err := sonic.Marshal(geminiResp)
 	if err != nil {
@@ -861,7 +901,7 @@ func (opts ChatConversionOptions) convertGeminiGenerationConfigToOpenAI(
 	}
 }
 
-func appendGeminiContentsToOpenAI(
+func (opts ChatConversionOptions) appendGeminiContentsToOpenAI(
 	messages []relaymodel.Message,
 	contents []*relaymodel.GeminiChatContent,
 ) []relaymodel.Message {
@@ -900,14 +940,14 @@ func appendGeminiContentsToOpenAI(
 	for _, content := range contents {
 		messages = append(
 			messages,
-			convertGeminiContentToOpenAI(content, &pendingTools, nextCallID)...,
+			opts.convertGeminiContentToOpenAI(content, &pendingTools, nextCallID)...,
 		)
 	}
 
 	return messages
 }
 
-func convertGeminiContentToOpenAI(
+func (opts ChatConversionOptions) convertGeminiContentToOpenAI(
 	content *relaymodel.GeminiChatContent,
 	pendingTools *[]relaymodel.ToolCall,
 	nextCallID func() string,
@@ -936,7 +976,10 @@ func convertGeminiContentToOpenAI(
 		Role: role,
 	}
 
-	var currentContentParts []relaymodel.MessageContent
+	var (
+		currentContentParts []relaymodel.MessageContent
+		thought             strings.Builder
+	)
 
 	hasContent := false
 
@@ -976,7 +1019,10 @@ func convertGeminiContentToOpenAI(
 					currentMsg.Content = currentContentParts
 				}
 
+				currentMsg.ReasoningContent = thought.String()
 				messages = append(messages, currentMsg)
+
+				thought.Reset()
 				// Reset
 				currentMsg = relaymodel.Message{Role: role}
 				currentContentParts = nil
@@ -1043,6 +1089,11 @@ func convertGeminiContentToOpenAI(
 			}
 			messages = append(messages, toolMsg)
 
+		case opts.PreserveThinking && role == relaymodel.RoleAssistant && part.Thought && part.Text != "":
+			thought.WriteString(part.Text)
+
+			hasContent = true
+
 		case part.Text != "":
 			currentContentParts = append(currentContentParts, relaymodel.MessageContent{
 				Type: relaymodel.ContentTypeText,
@@ -1077,6 +1128,7 @@ func convertGeminiContentToOpenAI(
 			}
 		}
 
+		currentMsg.ReasoningContent = thought.String()
 		messages = append(messages, currentMsg)
 	}
 
@@ -1204,7 +1256,7 @@ func ConvertGeminiToResponsesRequest(
 		}
 	}
 
-	messages = appendGeminiContentsToOpenAI(messages, geminiReq.Contents)
+	messages = ChatConversionOptions{}.appendGeminiContentsToOpenAI(messages, geminiReq.Contents)
 
 	// Create Responses API request
 	responsesReq := relaymodel.CreateResponseRequest{

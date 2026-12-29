@@ -472,3 +472,61 @@ func TestMoonshotUsesChatProtocol(t *testing.T) {
 	assert.JSONEq(t, body, rec.Body.String())
 	assert.EqualValues(t, 8, res.Usage.CacheCreationTokens)
 }
+
+func TestKimi32NamedToolChoice(t *testing.T) {
+	for m, body := range map[mode.Mode]string{
+		mode.ChatCompletions: `{"tools":[{"type":"function","function":{"name":"other"}},{"type":"function","function":{"name":"lookup","description":"keep"}}],
+    "tool_choice":{"type":"function","function":{"name":"lookup"}}}`,
+		mode.Anthropic: `{"tools":[{"name":"other"},{"name":"lookup","description":"keep"}],"tool_choice":{"type":"tool","name":"lookup"}}`,
+		mode.Gemini: `{"tools":[{"functionDeclarations":[{"name":"other"},{"name":"lookup","description":"keep"}]}],
+    "toolConfig":{"functionCallingConfig":{"mode":"ANY","allowedFunctionNames":["lookup"]}}}`,
+	} {
+		mt := &meta.Meta{Mode: m, ActualModel: kimi32Flash}
+		got := convertAndDecodePayload(t, &Adaptor{}, mt, newJSONRequest(t, "/", body))
+		assert.Equal(t, "required", got["tool_choice"], m)
+		tools, ok := got["tools"].([]any)
+		require.True(t, ok)
+		require.Len(t, tools, 1)
+		tool, ok := tools[0].(map[string]any)
+		require.True(t, ok)
+		assert.Subset(t, tool["function"], map[string]any{"name": "lookup", "description": "keep"})
+
+		bad := strings.Replace(
+			body,
+			`"name":"lookup","description"`,
+			`"name":"other2","description"`,
+			1,
+		)
+		_, err := (&Adaptor{}).ConvertRequest(mt, nil, newJSONRequest(t, "/", bad))
+		require.ErrorContains(t, err, "tool_choice")
+	}
+}
+
+func TestKimi32CacheTTL(t *testing.T) {
+	for m, body := range map[mode.Mode]string{
+		mode.ChatCompletions: `{"prompt_cache_options":{"mode":"implicit","ttl":"1h"}}`,
+		mode.Anthropic:       `{"cache_control":{"type":"ephemeral","ttl":"1h"}}`,
+	} {
+		mt := &meta.Meta{Mode: m, ActualModel: "deployment", OriginModel: kimi32Flash}
+		_, err := (&Adaptor{}).ConvertRequest(mt, nil, newJSONRequest(t, "/", body))
+
+		var requestErr interface{ StatusCode() int }
+		require.ErrorAs(t, err, &requestErr)
+		assert.Equal(t, http.StatusBadRequest, requestErr.StatusCode())
+		assert.ErrorContains(t, err, "1h")
+
+		got := convertAndDecodePayload(
+			t,
+			&Adaptor{},
+			mt,
+			newJSONRequest(t, "/", strings.Replace(body, "1h", "5m", 1)),
+		)
+		if m == mode.ChatCompletions {
+			assert.Equal(
+				t,
+				map[string]any{"mode": "implicit", "ttl": "5m"},
+				got["prompt_cache_options"],
+			)
+		}
+	}
+}

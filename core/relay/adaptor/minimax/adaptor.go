@@ -213,7 +213,7 @@ func (a *Adaptor) ConvertRequest(
 				},
 			)
 		case mode.Gemini:
-			opts := openai.ChatConversionOptions{PreserveEffort: true}
+			opts := openai.ChatConversionOptions{PreserveEffort: true, PreserveThinking: true}
 
 			return opts.ConvertGeminiRequest(
 				meta,
@@ -222,8 +222,13 @@ func (a *Adaptor) ConvertRequest(
 					chat.Temperature = nil
 					chat.TopP = nil
 
-					if chat.ReasoningEffort != nil && *chat.ReasoningEffort == "none" {
-						chat.ReasoningEffort = nil
+					if effort := chat.ReasoningEffort; effort != nil {
+						switch *effort {
+						case relaymodel.ReasoningEffortNone:
+							chat.ReasoningEffort = nil
+						case relaymodel.ReasoningEffortMinimal:
+							*effort = relaymodel.ReasoningEffortLow
+						}
 					}
 
 					if isUSHosting(meta) &&
@@ -304,19 +309,22 @@ func patchM4Node(mt *meta.Meta, node *ast.Node) (bool, error) {
 		changed = changed || removed
 	}
 
-	dropped := dropDisabledEffort(node, "reasoning_effort")
-	outputDropped := dropDisabledEffort(node.Get("output_config"), "effort")
+	effortChanged := patchM4Effort(node, "reasoning_effort")
+	outputChanged := patchM4Effort(node.Get("output_config"), "effort")
 
-	return changed || dropped || outputDropped, nil
+	return changed || effortChanged || outputChanged, nil
 }
 
-func dropDisabledEffort(node *ast.Node, key string) bool {
+func patchM4Effort(node *ast.Node, key string) bool {
 	effort, _ := node.Get(key).String()
-	if relaymodel.NormalizeReasoningEffort(effort) != relaymodel.ReasoningEffortNone {
+	switch relaymodel.NormalizeReasoningEffort(effort) {
+	case relaymodel.ReasoningEffortNone:
+		_, _ = node.Unset(key)
+	case relaymodel.ReasoningEffortMinimal:
+		*node.Get(key) = ast.NewString(relaymodel.ReasoningEffortLow)
+	default:
 		return false
 	}
-
-	_, _ = node.Unset(key)
 
 	return true
 }
@@ -343,7 +351,7 @@ func (a *Adaptor) DoResponse(
 		}
 
 		if isM4(meta) && (meta.Mode == mode.ChatCompletions || meta.Mode == mode.Gemini) {
-			opts := openai.DoResponseOptions{ChatCompletionsOnly: true}
+			opts := openai.DoResponseOptions{ChatCompletionsOnly: true, PreserveThinking: true}
 
 			return openai.DoResponse(meta, store, c, resp, opts)
 		}

@@ -27,6 +27,8 @@ type DoResponseOptions struct {
 	ChatNodePreHandler PreHandler
 	// ChatCompletionsOnly matches adaptors that always send a Chat Completions body.
 	ChatCompletionsOnly bool
+	// PreserveThinking emits Chat reasoning_content as separate Gemini thought parts.
+	PreserveThinking bool
 }
 
 func defaultConfig() Config {

@@ -702,9 +702,9 @@ func doResponse(
 			}
 		} else {
 			if utils.IsStreamResponse(resp) {
-				result, err = GeminiStreamHandler(meta, c, resp)
+				result, err = options.geminiStreamHandler(meta, c, resp)
 			} else {
-				result, err = GeminiHandler(meta, c, resp)
+				result, err = options.geminiHandler(meta, c, resp)
 			}
 		}
 	default:

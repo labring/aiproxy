@@ -11,6 +11,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/labring/aiproxy/core/relay/adaptor"
+	"github.com/labring/aiproxy/core/relay/adaptor/minimax"
+	"github.com/labring/aiproxy/core/relay/adaptor/moonshot"
 	"github.com/labring/aiproxy/core/relay/adaptor/openai"
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/labring/aiproxy/core/relay/mode"
@@ -1698,4 +1701,91 @@ func TestConvertGeminiRequest_AllowedFunctionNamesMultiple(t *testing.T) {
 			"function": map[string]any{"name": "get_weather"},
 		}, body.ToolChoice)
 	})
+}
+
+func TestGeminiThinkingRoundTrip(t *testing.T) {
+	const (
+		call   = `"tool_calls":[{"id":"a","type":"function","function":{"name":"lookup","arguments":"{}"}}]`
+		reply  = `{"choices":[{"message":{"role":"assistant","reasoning_content":"plan now","content":"ok",` + call + `},"finish_reason":"tool_calls"}]}`
+		stream = `data: {"choices":[{"delta":{"reasoning_content":"plan "}}]}
+
+data: {"choices":[{"delta":{"reasoning_content":"now","content":"ok",` + call + `},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`
+	)
+	for name, a := range map[string]adaptor.Adaptor{
+		"kimi-k3.2-flash": &moonshot.Adaptor{},
+		"MiniMax-M4":      &minimax.Adaptor{},
+		"kimi-k2.5":       &moonshot.Adaptor{},
+	} {
+		for mime, body := range map[string]string{"application/json": reply, "text/event-stream": stream} {
+			t.Run(name+"/"+mime, func(t *testing.T) {
+				mt := &meta.Meta{
+					Mode:        mode.Gemini,
+					ActualModel: name,
+					OriginModel: name,
+					Channel:     meta.ChannelMeta{BaseURL: a.DefaultBaseURL()},
+				}
+				w := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(w)
+				ctx.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+				_, respErr := a.DoResponse(mt, nil, ctx, &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {mime}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				})
+				require.Nil(t, respErr)
+
+				history := relaymodel.GeminiChatContent{Role: "model"}
+				for line := range strings.Lines(w.Body.String()) {
+					data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+					if data == "" || data == "[DONE]" {
+						continue
+					}
+
+					var chunk relaymodel.GeminiChatResponse
+					require.NoError(t, json.Unmarshal([]byte(data), &chunk))
+
+					for _, candidate := range chunk.Candidates {
+						history.Parts = append(history.Parts, candidate.Content.Parts...)
+					}
+				}
+
+				require.NotEmpty(t, history.Parts)
+				assert.Equal(t, name != "kimi-k2.5", history.Parts[0].Thought)
+
+				raw, err := json.Marshal(history)
+				require.NoError(t, err)
+
+				request := `{"contents":[` + string(
+					raw,
+				) + `,{"role":"user","parts":[{"functionResponse":{"name":"lookup","response":{"value":1}}}]}]}`
+				req := httptest.NewRequestWithContext(
+					t.Context(),
+					http.MethodPost,
+					"/",
+					strings.NewReader(request),
+				)
+				res, err := a.ConvertRequest(mt, nil, req)
+				require.NoError(t, err)
+
+				var chat relaymodel.GeneralOpenAIRequest
+				require.NoError(t, json.NewDecoder(res.Body).Decode(&chat))
+				require.Len(t, chat.Messages, 2)
+				msg := chat.Messages[0]
+				require.Len(t, msg.ToolCalls, 1)
+				assert.Equal(t, "lookup", msg.ToolCalls[0].Function.Name)
+				assert.Equal(t, msg.ToolCalls[0].ID, chat.Messages[1].ToolCallID)
+				assert.Equal(t, []any{map[string]any{"type": "text", "text": "ok"}}, msg.Content)
+
+				if name == "kimi-k2.5" {
+					assert.Empty(t, msg.ReasoningContent)
+				} else {
+					assert.Equal(t, "plan now", msg.ReasoningContent)
+				}
+			})
+		}
+	}
 }

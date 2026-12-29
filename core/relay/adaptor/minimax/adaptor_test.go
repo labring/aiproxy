@@ -407,3 +407,19 @@ func TestM4USHosting(t *testing.T) {
 		}
 	}
 }
+
+func TestM4MinimumEffort(t *testing.T) {
+	for _, budget := range []string{"1", "1024", "1025"} {
+		got := convertM4(
+			t,
+			mode.Gemini,
+			`{"generationConfig":{"thinkingConfig":{"thinkingBudget":`+budget+`}}}`,
+		)
+		assert.Equal(t, "low", got["reasoning_effort"], budget)
+	}
+
+	got := convertM4(t, mode.ChatCompletions, `{"reasoning_effort":"minimal"}`)
+	assert.Equal(t, "low", got["reasoning_effort"])
+	got = convertM4(t, mode.Anthropic, `{"output_config":{"effort":"minimal"}}`)
+	assert.Equal(t, map[string]any{"effort": "low"}, got["output_config"])
+}
