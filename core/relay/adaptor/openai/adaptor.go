@@ -619,7 +619,14 @@ func doResponse(
 		}
 
 		// Use the same protocol decision as URL and request conversion.
-		useResponses, configErr := ShouldUseResponsesAPI(meta)
+		var (
+			useResponses bool
+			configErr    error
+		)
+		if !options.ChatCompletionsOnly {
+			useResponses, configErr = ShouldUseResponsesAPI(meta)
+		}
+
 		if configErr != nil {
 			return adaptor.DoResponseResult{}, relaymodel.WrapperOpenAIError(
 				configErr, "load_channel_config_failed", http.StatusInternalServerError,
@@ -648,7 +655,8 @@ func doResponse(
 		}
 	case mode.Anthropic:
 		// Check if model required Responses API conversion
-		if IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {
+		if !options.ChatCompletionsOnly &&
+			IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {
 			// Convert Responses API response back to Claude format
 			if utils.IsStreamResponse(resp) {
 				result, err = ConvertResponsesToClaudeStreamResponse(meta, c, resp)
@@ -684,7 +692,8 @@ func doResponse(
 		result, err = VideoDeleteHandler(meta, c, resp)
 	case mode.Gemini:
 		// Check if model required Responses API conversion
-		if IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {
+		if !options.ChatCompletionsOnly &&
+			IsResponsesOnlyModelAny(&meta.ModelConfig, meta.OriginModel, meta.ActualModel) {
 			// Convert Responses API response back to Gemini format
 			if utils.IsStreamResponse(resp) {
 				result, err = ConvertResponsesToGeminiStreamResponse(meta, c, resp)
@@ -693,9 +702,9 @@ func doResponse(
 			}
 		} else {
 			if utils.IsStreamResponse(resp) {
-				result, err = GeminiStreamHandler(meta, c, resp)
+				result, err = options.geminiStreamHandler(meta, c, resp)
 			} else {
-				result, err = GeminiHandler(meta, c, resp)
+				result, err = options.geminiHandler(meta, c, resp)
 			}
 		}
 	default:

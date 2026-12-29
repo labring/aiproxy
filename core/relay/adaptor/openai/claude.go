@@ -24,7 +24,15 @@ func ConvertClaudeRequest(
 	req *http.Request,
 	hooks ...OpenAIRequestHook,
 ) (adaptor.ConvertResult, error) {
-	openAIRequest, err := ConvertClaudeRequestModel(meta, req)
+	return ChatConversionOptions{}.ConvertClaudeRequest(meta, req, hooks...)
+}
+
+func (opts ChatConversionOptions) ConvertClaudeRequest(
+	meta *meta.Meta,
+	req *http.Request,
+	hooks ...OpenAIRequestHook,
+) (adaptor.ConvertResult, error) {
+	openAIRequest, err := opts.convertClaudeRequestModel(meta, req)
 	if err != nil {
 		return adaptor.ConvertResult{}, err
 	}
@@ -66,6 +74,13 @@ func ConvertClaudeRequestModel(
 	meta *meta.Meta,
 	req *http.Request,
 ) (*relaymodel.GeneralOpenAIRequest, error) {
+	return ChatConversionOptions{}.convertClaudeRequestModel(meta, req)
+}
+
+func (opts ChatConversionOptions) convertClaudeRequestModel(
+	meta *meta.Meta,
+	req *http.Request,
+) (*relaymodel.GeneralOpenAIRequest, error) {
 	// Parse Claude request
 	var claudeRequest relaymodel.ClaudeAnyContentRequest
 
@@ -85,7 +100,7 @@ func ConvertClaudeRequestModel(
 	}
 
 	// Convert messages
-	openAIRequest.Messages = convertClaudeMessagesToOpenAI(claudeRequest)
+	openAIRequest.Messages = convertClaudeMessagesToOpenAI(claudeRequest, opts.PreserveThinking)
 
 	// Convert tools
 	if len(claudeRequest.Tools) > 0 {
@@ -112,11 +127,14 @@ func ConvertClaudeRequestModel(
 		}
 	}
 
-	applyReasoningToOpenAIRequestForModel(
-		meta,
-		&openAIRequest,
-		utils.ParseClaudeReasoning(claudeRequest.Thinking, claudeRequest.OutputConfig),
-	)
+	reasoning := utils.ParseClaudeReasoning(claudeRequest.Thinking, claudeRequest.OutputConfig)
+
+	var effort string
+	if cfg := claudeRequest.OutputConfig; cfg != nil && cfg.Effort != nil {
+		effort = *cfg.Effort
+	}
+
+	opts.applyReasoning(meta, &openAIRequest, reasoning, effort)
 
 	return &openAIRequest, nil
 }
@@ -143,6 +161,7 @@ func convertClaudeOutputFormat(
 // convertClaudeMessagesToOpenAI converts Claude message format to OpenAI format
 func convertClaudeMessagesToOpenAI(
 	claudeRequest relaymodel.ClaudeAnyContentRequest,
+	preserveThinking bool,
 ) []relaymodel.Message {
 	messages := make([]relaymodel.Message, 0)
 
@@ -173,14 +192,19 @@ func convertClaudeMessagesToOpenAI(
 			Role: msg.Role,
 		}
 
-		result := convertClaudeContent(msg.Content)
+		result := convertClaudeContent(
+			msg.Content,
+			preserveThinking && msg.Role == relaymodel.RoleAssistant,
+		)
 		messages = append(messages, result.Messages...)
 		openAIMsg.ToolCalls = result.ToolCalls
 
 		openAIMsg.Content = result.Content
-		// Include the message if it has content OR tool calls
-		// This is important for function calling flow where assistant may only have tool calls
-		if openAIMsg.Content != nil || len(openAIMsg.ToolCalls) > 0 {
+		openAIMsg.ReasoningContent = result.ReasoningContent
+
+		// An assistant turn may contain only reasoning or tool calls.
+		if openAIMsg.Content != nil || len(openAIMsg.ToolCalls) > 0 ||
+			openAIMsg.ReasoningContent != "" {
 			messages = append(messages, openAIMsg)
 		}
 	}
@@ -189,12 +213,13 @@ func convertClaudeMessagesToOpenAI(
 }
 
 type convertClaudeContentResult struct {
-	Content   any
-	ToolCalls []relaymodel.ToolCall
-	Messages  []relaymodel.Message
+	ReasoningContent string
+	Content          any
+	ToolCalls        []relaymodel.ToolCall
+	Messages         []relaymodel.Message
 }
 
-func convertClaudeContent(content any) convertClaudeContentResult {
+func convertClaudeContent(content any, preserveThinking bool) convertClaudeContentResult {
 	result := convertClaudeContentResult{}
 	switch content := content.(type) {
 	case string:
@@ -220,6 +245,11 @@ func convertClaudeContent(content any) convertClaudeContentResult {
 					Text: text,
 				})
 			case "thinking":
+				if preserveThinking {
+					result.ReasoningContent += content.Thinking
+					continue
+				}
+
 				text := strings.TrimSpace(content.Thinking)
 				if text == "" {
 					continue
@@ -273,7 +303,7 @@ func convertClaudeContent(content any) convertClaudeContentResult {
 				case string:
 					newContent = v
 				case []any:
-					result := convertClaudeContent(v)
+					result := convertClaudeContent(v, false)
 					newContent = result.Content
 				}
 

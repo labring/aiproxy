@@ -530,8 +530,8 @@ Moonshot / Kimi 只会对支持 thinking 开关的上游模型写 Kimi `thinking
 | `high` | `thinking.type=enabled` |
 | `xhigh` | `thinking.type=enabled` |
 
-对于不支持开关的 Kimi 模型，adaptor 会移除 `reasoning_effort`，并且不发送
-`thinking`。Kimi 输出当前只保留开关语义，不保留 budget / 细粒度 effort。
+`kimi-k3.2-flash` 省略 `thinking`，保留 `reasoning_effort` 的 `low`、`medium`、
+`high`、`xhigh` 和 `max` 五档。其他不支持开关的 Kimi 模型省略这两个字段。
 
 ---
 
@@ -840,6 +840,7 @@ Moonshot adaptor 当前把以下 actual upstream model name 视为支持 thinkin
 | --- | --- |
 | `kimi-k2.5*` | 是 |
 | `kimi-k2.6*` | 是 |
+| `kimi-k3.2-flash` | 否，通过 `reasoning_effort` 发送 4.8 节列出的五档强度 |
 | 其他 Kimi 模型名 | 否；移除 `reasoning_effort`，并省略 `thinking` |
 
 支持开关的 Kimi 模型精确映射：
@@ -853,12 +854,12 @@ Moonshot adaptor 当前把以下 actual upstream model name 视为支持 thinkin
 | `high` | `thinking.type=enabled`；移除 `reasoning_effort` |
 | `xhigh` | `thinking.type=enabled`；移除 `reasoning_effort` |
 
-对于不支持切换的 Kimi 模型，例如专用 thinking 模型，adaptor 会移除 `reasoning_effort` 并省略 `thinking`。
+对于其他不支持切换的 Kimi 模型，例如专用 thinking 模型，adaptor 会移除 `reasoning_effort` 并省略 `thinking`。
 它不会向不能关闭 thinking 的模型发送 `thinking.type=disabled`。
 
 说明：
 
-- 只保留开关语义，不保留 budget / 细粒度 effort。
+- 支持开关的模型只保留开关语义，不保留 budget / 细粒度 effort。
 - 模型能力判断使用 `ActualModel`，因为渠道映射后的最终 Kimi 上游模型名决定 `thinking` 字段是否合法。
 
 ---

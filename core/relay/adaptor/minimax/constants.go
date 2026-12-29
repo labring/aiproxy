@@ -5,9 +5,26 @@ import (
 	"github.com/labring/aiproxy/core/relay/mode"
 )
 
-// https://www.minimaxi.com/document/guides/chat-model/V2?id=65e0736ab2845de20908e2dd
+const miniMaxM4 = "MiniMax-M4"
 
 var ModelList = []model.ModelConfig{
+	{
+		Model: miniMaxM4,
+		Type:  mode.ChatCompletions,
+		Owner: model.ModelOwnerMiniMax,
+		// Domestic API rates in CNY per 1,000 tokens.
+		Price: model.Price{
+			InputPrice:  0.005,
+			OutputPrice: 0.02,
+			CachedPrice: 0.0003,
+		},
+		Config: model.NewModelConfig(
+			model.WithModelConfigMaxContextTokens(1_000_000),
+			model.WithModelConfigMaxOutputTokens(256_000),
+			model.WithModelConfigVision(true),
+			model.WithModelConfigToolChoice(true),
+		),
+	},
 	{
 		Model: "MiniMax-M1",
 		Type:  mode.ChatCompletions,

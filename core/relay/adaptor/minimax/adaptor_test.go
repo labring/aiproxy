@@ -3,11 +3,14 @@ package minimax
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor/anthropic"
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/labring/aiproxy/core/relay/mode"
@@ -245,4 +248,178 @@ func TestMinimaxSetupRequestHeaderAnthropic(t *testing.T) {
 		"token-efficient-tools-2025-02-19,context-management-2025-06-27",
 		req.Header.Get("Anthropic-Beta"),
 	)
+}
+
+func TestM4Preset(t *testing.T) {
+	cfg := ModelList[0]
+	assert.Equal(t, "MiniMax-M4", cfg.Model)
+	assert.Equal(t, model.NewModelConfig(
+		model.WithModelConfigMaxContextTokens(1_000_000),
+		model.WithModelConfigMaxOutputTokens(256_000),
+		model.WithModelConfigVision(true),
+		model.WithModelConfigToolChoice(true),
+	), cfg.Config)
+	assert.Equal(t, model.Price{
+		InputPrice: 0.005, OutputPrice: 0.02, CachedPrice: 0.0003,
+	}, cfg.Price)
+	assert.Equal(t, "MiniMax-M1", ModelList[1].Model)
+}
+
+func TestM4DefaultChatPath(t *testing.T) {
+	const (
+		legacy = "/text/chatcompletion_v2"
+		chat   = "/chat/completions"
+	)
+
+	for _, tc := range []struct {
+		actual string
+		config model.ChannelConfigs
+		path   string
+	}{
+		{miniMaxM4, nil, chat},
+		{"provider/MiniMax-M4", nil, chat},
+		{"deployment", nil, chat},
+		{miniMaxM4, model.ChannelConfigs{"use_chat_completions_path": false}, legacy},
+		{"MiniMax-M4-Highspeed", nil, legacy},
+		{"MiniMax-M1", nil, legacy},
+		{"abab6.5-chat", nil, legacy},
+	} {
+		for _, m := range []mode.Mode{mode.ChatCompletions, mode.Gemini} {
+			mt := &meta.Meta{
+				Mode: m, OriginModel: miniMaxM4, ActualModel: tc.actual,
+				Channel: meta.ChannelMeta{BaseURL: baseURL}, ChannelConfigs: tc.config,
+			}
+			target, err := (&Adaptor{}).GetRequestURL(mt, nil, nil)
+			require.NoError(t, err)
+			assert.Equal(t, baseURL+tc.path, target.URL, tc.actual)
+		}
+	}
+}
+
+func convertM4(t *testing.T, m mode.Mode, body string) map[string]any {
+	t.Helper()
+
+	mt := &meta.Meta{Mode: m, ActualModel: miniMaxM4, Channel: meta.ChannelMeta{BaseURL: baseURL}}
+	req := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"/",
+		strings.NewReader(body),
+	)
+	res, err := (&Adaptor{}).ConvertRequest(mt, nil, req)
+	require.NoError(t, err)
+
+	var got map[string]any
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
+
+	return got
+}
+
+func TestM4JSONAndTools(t *testing.T) {
+	for _, choice := range []string{`"required"`, `{"type":"function","function":{"name":"lookup"}}`} {
+		got := convertM4(
+			t,
+			mode.ChatCompletions,
+			`{"temperature":0.2,"top_p":0.4,"reasoning_effort":"max",
+            "response_format":{"type":"json_object"},"parallel_tool_calls":false,"tool_choice":`+choice+`}`,
+		)
+		assert.Equal(t, map[string]any{"type": "json_object"}, got["response_format"])
+		assert.Equal(t, "max", got["reasoning_effort"])
+		assert.Equal(t, false, got["parallel_tool_calls"])
+		assert.NotContains(t, got, "temperature")
+		assert.NotContains(t, got, "top_p")
+		data, err := json.Marshal(got["tool_choice"])
+		require.NoError(t, err)
+		assert.JSONEq(t, choice, string(data))
+	}
+
+	got := convertM4(t, mode.Gemini, `{"generationConfig":{"responseMimeType":"application/json",
+        "temperature":0.4,"topP":0.7,"thinkingConfig":{"thinkingLevel":"MAX"}},
+        "toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}`)
+	assert.Equal(t, map[string]any{"type": "json_object"}, got["response_format"])
+	assert.Equal(t, "required", got["tool_choice"])
+	assert.Equal(t, "max", got["reasoning_effort"])
+	assert.NotContains(t, got, "temperature")
+	assert.NotContains(t, got, "top_p")
+}
+
+func TestM4AdaptiveThinking(t *testing.T) {
+	for m, body := range map[mode.Mode]string{
+		mode.ChatCompletions: `{"model":"MiniMax-M4","reasoning_effort":"none","thinking":{"type":"disabled"}}`,
+		mode.Gemini:          `{"generationConfig":{"thinkingConfig":{"thinkingBudget":0}}}`,
+		mode.Anthropic:       `{"max_tokens":4096,"thinking":{"type":"disabled"},"output_config":{"effort":"none"}}`,
+	} {
+		got := convertM4(t, m, body)
+		assert.NotContains(t, got, "reasoning_effort")
+		assert.NotContains(t, got, "thinking")
+
+		if m == mode.Anthropic {
+			assert.NotContains(t, got["output_config"], "effort")
+			assert.Equal(t, float64(4096), got["max_tokens"])
+		}
+	}
+
+	for _, choice := range []string{`{"type":"any"}`, `{"type":"tool","name":"lookup"}`} {
+		got := convertM4(t, mode.Anthropic, `{"thinking":{"type":"enabled","budget_tokens":8000},
+            "output_config":{"effort":"max"},"temperature":0.3,"top_p":0.6,"tool_choice":`+choice+`}`)
+		assert.Equal(t, float64(128000), got["max_tokens"])
+		assert.Equal(t, map[string]any{"effort": "max"}, got["output_config"])
+		assert.NotContains(t, got, "temperature")
+		assert.NotContains(t, got, "top_p")
+		assert.NotContains(t, got, "thinking")
+		data, err := json.Marshal(got["tool_choice"])
+		require.NoError(t, err)
+		assert.JSONEq(t, choice, string(data))
+	}
+}
+
+func TestM4USHosting(t *testing.T) {
+	for _, tc := range []struct {
+		mode  mode.Mode
+		body  string
+		valid bool
+	}{
+		{mode.ChatCompletions, `{"messages":[]}`, true},
+		{mode.ChatCompletions, `{"tool_choice":"auto","response_format":{"type":"text"}}`, true},
+		{mode.ChatCompletions, `{"response_format":{"type":"json_object"}}`, false},
+		{mode.ChatCompletions, `{"tool_choice":"required"}`, false},
+		{mode.ChatCompletions, `{"parallel_tool_calls":false}`, false},
+		{mode.Anthropic, `{"tool_choice":{"type":"any"}}`, false},
+		{mode.Gemini, `{"generationConfig":{"responseMimeType":"application/json"}}`, false},
+	} {
+		mt := &meta.Meta{
+			Mode:        tc.mode,
+			ActualModel: miniMaxM4,
+			Channel:     meta.ChannelMeta{BaseURL: "https://api-us.minimax.io/v1"},
+		}
+		req := httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/",
+			strings.NewReader(tc.body),
+		)
+
+		_, err := (&Adaptor{}).ConvertRequest(mt, nil, req)
+		if tc.valid {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "api-us.minimax.io")
+		}
+	}
+}
+
+func TestM4MinimumEffort(t *testing.T) {
+	for _, budget := range []string{"1", "1024", "1025"} {
+		got := convertM4(
+			t,
+			mode.Gemini,
+			`{"generationConfig":{"thinkingConfig":{"thinkingBudget":`+budget+`}}}`,
+		)
+		assert.Equal(t, "low", got["reasoning_effort"], budget)
+	}
+
+	got := convertM4(t, mode.ChatCompletions, `{"reasoning_effort":"minimal"}`)
+	assert.Equal(t, "low", got["reasoning_effort"])
+	got = convertM4(t, mode.Anthropic, `{"output_config":{"effort":"minimal"}}`)
+	assert.Equal(t, map[string]any{"effort": "low"}, got["output_config"])
 }

@@ -102,10 +102,17 @@ func ReasoningToReasoningContentPreHandler(_ *meta.Meta, node *ast.Node) (bool, 
 	return modified, nil
 }
 
-func applyReasoningToOpenAIRequestForModel(
+// ChatConversionOptions enables upstream features that are not OpenAI defaults.
+type ChatConversionOptions struct {
+	PreserveEffort   bool // Use the upstream effort levels, including distinct max and xhigh.
+	PreserveThinking bool // keep assistant thinking separate from visible content
+}
+
+func (opts ChatConversionOptions) applyReasoning(
 	m *meta.Meta,
 	req *relaymodel.GeneralOpenAIRequest,
 	reasoning relaymodel.NormalizedReasoning,
+	rawEffort string,
 ) {
 	if req == nil || !reasoning.Specified {
 		return
@@ -116,8 +123,14 @@ func applyReasoningToOpenAIRequestForModel(
 		return
 	}
 
-	effortString := openAIReasoningEffortForMeta(m, effort)
-	req.ReasoningEffort = &effortString
+	if !opts.PreserveEffort {
+		effort = openAIReasoningEffortForMeta(m, effort)
+	} else if reasoning.Enabled() && strings.EqualFold(strings.TrimSpace(rawEffort), "max") {
+		// These upstreams distinguish max from xhigh, even under an OpenAI alias.
+		effort = "max"
+	}
+
+	req.ReasoningEffort = &effort
 	req.Thinking = nil
 }
 

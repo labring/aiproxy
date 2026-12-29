@@ -3,6 +3,7 @@ package moonshot
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/bytedance/sonic/ast"
@@ -58,15 +59,21 @@ func (a *Adaptor) GetRequestURL(
 	c *gin.Context,
 ) (adaptor.RequestURL, error) {
 	switch meta.Mode {
+	case mode.ChatCompletions, mode.Anthropic, mode.Gemini:
+		if isKimi32Flash(meta) {
+			target, err := url.JoinPath(meta.Channel.BaseURL, "/chat/completions")
+
+			return adaptor.RequestURL{Method: http.MethodPost, URL: target}, err
+		}
 	case mode.Responses,
 		mode.ResponsesGet,
 		mode.ResponsesDelete,
 		mode.ResponsesCancel,
 		mode.ResponsesInputItems:
 		return adaptor.RequestURL{}, fmt.Errorf("unsupported mode: %s", meta.Mode)
-	default:
-		return a.Adaptor.GetRequestURL(meta, store, c)
 	}
+
+	return a.Adaptor.GetRequestURL(meta, store, c)
 }
 
 func (a *Adaptor) ConvertRequest(
@@ -87,28 +94,44 @@ func (a *Adaptor) ConvertRequest(
 			req,
 			false,
 			func(node *ast.Node) (bool, error) {
+				if isKimi32Flash(meta) {
+					return patchKimi32Chat(req.Context(), node)
+				}
+
 				return patchReasoningFromNode(meta, node)
 			},
 		)
-	case mode.Anthropic:
-		return openai.ConvertClaudeRequest(
-			meta,
-			req,
-			func(openAIReq *relaymodel.GeneralOpenAIRequest) error {
-				return patchReasoningRequest(meta, openAIReq)
-			},
-		)
-	case mode.Gemini:
-		return openai.ConvertGeminiRequest(
-			meta,
-			req,
-			func(openAIReq *relaymodel.GeneralOpenAIRequest) error {
-				return patchReasoningRequest(meta, openAIReq)
-			},
-		)
+	case mode.Anthropic, mode.Gemini:
+		if isKimi32Flash(meta) {
+			return convertKimi32Request(meta, req)
+		}
+
+		patch := func(chat *relaymodel.GeneralOpenAIRequest) error {
+			return patchReasoningRequest(meta, chat)
+		}
+		if meta.Mode == mode.Gemini {
+			return openai.ConvertGeminiRequest(meta, req, patch)
+		}
+
+		return openai.ConvertClaudeRequest(meta, req, patch)
 	default:
 		return a.Adaptor.ConvertRequest(meta, store, req)
 	}
+}
+
+func (a *Adaptor) DoResponse(
+	mt *meta.Meta,
+	store adaptor.Store,
+	c *gin.Context,
+	resp *http.Response,
+) (adaptor.DoResponseResult, adaptor.Error) {
+	if !isKimi32Flash(mt) {
+		return a.Adaptor.DoResponse(mt, store, c, resp)
+	}
+
+	opts := openai.DoResponseOptions{ChatCompletionsOnly: true, PreserveThinking: true}
+
+	return openai.DoResponse(mt, store, c, resp, opts)
 }
 
 func patchReasoningFromNode(meta *meta.Meta, node *ast.Node) (bool, error) {
