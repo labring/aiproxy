@@ -134,7 +134,20 @@ curl -O https://raw.githubusercontent.com/labring/aiproxy/main/docker-compose.ya
 
 # 启动服务
 docker-compose up -d
+
+# 查看服务端首次启动时生成的管理员密钥
+docker-compose exec aiproxy cat /aiproxy/.env.aiproxy.local
 ```
+
+compose 文件从环境变量或同目录的 `.env` 文件读取三项设置，因此重新下载该文件不会丢失它们：
+
+- `ADMIN_KEY`：不设置时，服务端在首次启动时生成密钥并保存到数据卷，上面的命令可以查看。设置它即可使用自己的密钥，无论此前是否已生成过：环境变量优先。
+- `AIPROXY_ADDRESS`：端口发布到宿主机的地址，默认 `127.0.0.1`，即只对本机开放。要对外提供服务，请在前面放置反向代理，或设为 `0.0.0.0` 发布到所有网卡。
+- `POSTGRES_PASSWORD`：PostgreSQL 服务的口令，该数据库只在 compose 网络内可达。要使用其他口令，请在首次启动前设置；数据目录会保留创建时的口令。请使用在 URL 中无需转义的字符，服务端通过 `SQL_DSN` 读取该口令。
+
+早先的 `docker-compose.yaml` 以公开密钥 `aiproxy` 启动服务端，并把端口发布到所有网卡。如果你还在使用它，请把 `ADMIN_KEY` 设为自己的密钥；服务端启动时会对这个公开密钥给出警告。
+
+该文件还把 `pgsql` 挂载到 `/var/lib/postgresql/data`，PostgreSQL 18 及以上版本的镜像拒绝这个挂载点，因此它配 `postgres:latest` 已经无法启动。如果 `pgsql` 目录里是 PostgreSQL 17 或更早版本的数据库，新镜像同样会拒绝启动：请继续使用该版本的镜像和挂载点，直到用 `pg_upgrade` 升级数据库。
 
 ## 🔧 配置说明
 
@@ -144,7 +157,7 @@ docker-compose up -d
 
 ```bash
 LISTEN=:3000                    # 服务器监听地址
-ADMIN_KEY=your-admin-key        # 管理员 API 密钥
+ADMIN_KEY=your-admin-key        # 管理员 API 密钥；不设置时自动生成并保存到 .env.aiproxy.local
 ADMIN_API_ALLOWED_IPS=10.0.0.0/8,192.168.1.10  # 仅这些地址（IP 或 CIDR）可调用管理员 API；不设置则不限制
 DISABLE_WEB_ROOT=true           # 仅将 `/` 重定向到 GitHub，其他 Web 路径保持可访问
 ```
