@@ -10368,7 +10368,8 @@
                             60,
                             61,
                             62,
-                            63
+                            63,
+                            65
                         ],
                         "type": "integer",
                         "description": "Channel type",
@@ -18734,7 +18735,8 @@
                 60,
                 61,
                 62,
-                63
+                63,
+                65
             ],
             "x-enum-varnames": [
                 "ChannelTypeOpenAI",
@@ -18787,7 +18789,8 @@
                 "ChannelTypeVoyage",
                 "ChannelTypeTypeSafeAI",
                 "ChannelTypeAssetFeed",
-                "ChannelTypeHopscotch"
+                "ChannelTypeHopscotch",
+                "ChannelTypeTrustedRouter"
             ]
         },
         "model.ChartData": {
