@@ -106,6 +106,109 @@ func registerStrictYAMLFieldAliases(
 	}
 }
 
+type strictYAMLPair struct {
+	key   *yaml.Node
+	value *yaml.Node
+}
+
+// maxStrictYAMLMergeDepth bounds the chain of merge keys, which may refer to
+// the mapping that holds them.
+const maxStrictYAMLMergeDepth = 32
+
+// isStrictYAMLMergeKey reports whether a key merges another mapping with "<<".
+func isStrictYAMLMergeKey(key *yaml.Node) bool {
+	return key.Kind == yaml.ScalarNode && key.Value == "<<" &&
+		(key.Tag == "" || key.Tag == "!" || key.Tag == "!!merge")
+}
+
+// strictYAMLMappingPairs lists the key and value nodes of a mapping, followed
+// by those of the mappings its merge key refers to. The pairs keep the order in
+// which their keys take precedence.
+func strictYAMLMappingPairs(
+	node *yaml.Node,
+	typeName string,
+	depth int,
+) ([]strictYAMLPair, error) {
+	if depth > maxStrictYAMLMergeDepth {
+		return nil, fmt.Errorf("%s: merge keys are nested too deeply", typeName)
+	}
+
+	pairs := make([]strictYAMLPair, 0, len(node.Content)/2)
+	seenKeys := make(map[string]struct{}, len(node.Content)/2)
+
+	var mergeNode *yaml.Node
+
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		keyNode := node.Content[i]
+
+		if isStrictYAMLMergeKey(keyNode) {
+			// As in yaml.v3, only the last merge key of a mapping counts.
+			mergeNode = node.Content[i+1]
+
+			continue
+		}
+
+		if keyNode.Kind != yaml.ScalarNode {
+			return nil, fmt.Errorf("%s: key must be a string", typeName)
+		}
+
+		if _, ok := seenKeys[keyNode.Value]; ok {
+			return nil, fmt.Errorf("%s: duplicate key %q", typeName, keyNode.Value)
+		}
+
+		seenKeys[keyNode.Value] = struct{}{}
+
+		pairs = append(pairs, strictYAMLPair{key: keyNode, value: node.Content[i+1]})
+	}
+
+	if mergeNode == nil {
+		return pairs, nil
+	}
+
+	merged, err := strictYAMLMergedMappings(mergeNode, typeName)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, mapping := range merged {
+		mergedPairs, err := strictYAMLMappingPairs(mapping, typeName, depth+1)
+		if err != nil {
+			return nil, err
+		}
+
+		pairs = append(pairs, mergedPairs...)
+	}
+
+	return pairs, nil
+}
+
+// strictYAMLMergedMappings returns the mappings a merge key refers to.
+func strictYAMLMergedMappings(node *yaml.Node, typeName string) ([]*yaml.Node, error) {
+	node = resolveStrictYAMLNode(node)
+
+	err := fmt.Errorf("%s: merge key requires a mapping or a sequence of mappings", typeName)
+
+	switch node.Kind {
+	case yaml.MappingNode:
+		return []*yaml.Node{node}, nil
+	case yaml.SequenceNode:
+		mappings := make([]*yaml.Node, 0, len(node.Content))
+
+		for i := range node.Content {
+			element := resolveStrictYAMLNode(node.Content[i])
+			if element.Kind != yaml.MappingNode {
+				return nil, err
+			}
+
+			mappings = append(mappings, element)
+		}
+
+		return mappings, nil
+	default:
+		return nil, err
+	}
+}
+
 func decodeStrictYAMLMapping(
 	node *yaml.Node,
 	typeName string,
@@ -120,20 +223,20 @@ func decodeStrictYAMLMapping(
 		return fmt.Errorf("%s: expected YAML mapping, got %s", typeName, node.ShortTag())
 	}
 
-	seenFields := make(map[string]string, len(node.Content)/2)
-	seenKeys := make(map[string]struct{}, len(node.Content)/2)
+	pairs, err := strictYAMLMappingPairs(node, typeName, 0)
+	if err != nil {
+		return err
+	}
 
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		keyNode := node.Content[i]
-		valueNode := node.Content[i+1]
+	seenFields := make(map[string]string, len(pairs))
+	seenKeys := make(map[string]struct{}, len(pairs))
 
-		if keyNode.Kind != yaml.ScalarNode {
-			return fmt.Errorf("%s: key must be a string", typeName)
-		}
+	for _, pair := range pairs {
+		key := pair.key.Value
 
-		key := keyNode.Value
+		// A key merged with "<<" only counts where the mapping does not set it.
 		if _, ok := seenKeys[key]; ok {
-			return fmt.Errorf("%s: duplicate key %q", typeName, key)
+			continue
 		}
 
 		seenKeys[key] = struct{}{}
@@ -149,7 +252,7 @@ func decodeStrictYAMLMapping(
 
 		seenFields[field.canonical] = key
 
-		if err := field.decode(valueNode); err != nil {
+		if err := field.decode(pair.value); err != nil {
 			return fmt.Errorf("%s: key %q: %w", typeName, key, err)
 		}
 	}

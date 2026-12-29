@@ -17,7 +17,10 @@ func useConfigFile(t *testing.T, content string) {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	require.NoError(
+		t,
+		os.WriteFile(path, []byte(content), 0o600), //nolint:gosec // test input in a temp file
+	)
 
 	previousPath, previousDisabled := config.ConfigFilePath, config.DisableModelConfig
 	config.ConfigFilePath = path

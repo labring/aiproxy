@@ -233,6 +233,103 @@ func TestCustomPriceYAML(t *testing.T) {
 `, "unknown key")
 	})
 
+	t.Run("duplicate_price_key_rejected", func(t *testing.T) {
+		requireCustomPriceYAMLError(t, `modelconfigs:
+  - model: custom-price-yaml-model
+    owner: openai
+    type_name: chat
+    price:
+      input_price: 0.03
+      input_price: 0.04
+`, "duplicate key")
+	})
+
+	t.Run("merge_key", func(t *testing.T) {
+		useConfigFile(t, `modelconfigs:
+  - model: custom-price-yaml-model
+    owner: openai
+    type_name: chat
+    price: &shared
+      input_price: 0.03
+      output_price: 0.06
+  - model: custom-price-yaml-merged
+    owner: openai
+    type_name: chat
+    price:
+      <<: *shared
+      output_price: 0.09
+`)
+
+		yamlConfig := LoadYAMLConfig()
+		require.NotNil(t, yamlConfig)
+		require.Len(t, yamlConfig.ModelConfigs, 2)
+
+		merged := yamlConfig.ModelConfigs[1].Price
+		require.Equal(t, 0.03, float64(merged.InputPrice), "merged key")
+		require.Equal(t, 0.09, float64(merged.OutputPrice), "the key of the mapping itself")
+	})
+
+	t.Run("merge_key_sequence", func(t *testing.T) {
+		useConfigFile(t, `modelconfigs:
+  - model: custom-price-yaml-model
+    price: &first
+      input_price: 0.03
+      output_price: 0.06
+  - model: custom-price-yaml-second
+    price: &second
+      input_price: 5
+  - model: custom-price-yaml-merged
+    price:
+      <<: [*first, *second]
+`)
+
+		yamlConfig := LoadYAMLConfig()
+		require.NotNil(t, yamlConfig)
+		require.Len(t, yamlConfig.ModelConfigs, 3)
+
+		merged := yamlConfig.ModelConfigs[2].Price
+		require.Equal(
+			t,
+			0.03,
+			float64(merged.InputPrice),
+			"of two merged mappings, the first one sets the key",
+		)
+		require.Equal(t, 0.06, float64(merged.OutputPrice))
+	})
+
+	t.Run("merge_key_unknown_key_rejected", func(t *testing.T) {
+		requireCustomPriceYAMLError(t, `x-defaults: &shared
+  input_price: 0.03
+  outpout_price: 0.06
+modelconfigs:
+  - model: custom-price-yaml-model
+    owner: openai
+    type_name: chat
+    price:
+      <<: *shared
+`, "unknown key")
+	})
+
+	t.Run("merge_key_requires_mapping", func(t *testing.T) {
+		requireCustomPriceYAMLError(t, `modelconfigs:
+  - model: custom-price-yaml-model
+    owner: openai
+    type_name: chat
+    price:
+      <<: 5
+`, "merge key requires a mapping or a sequence of mappings")
+	})
+
+	t.Run("merge_key_referring_to_itself_rejected", func(t *testing.T) {
+		requireCustomPriceYAMLError(t, `modelconfigs:
+  - model: custom-price-yaml-model
+    owner: openai
+    type_name: chat
+    price: &shared
+      <<: *shared
+`, "merge keys are nested too deeply")
+	})
+
 	t.Run("canonical_price_fields", func(t *testing.T) {
 		modelConfig := loadCustomPriceYAMLModelConfig(t, `modelconfigs:
   - model: custom-price-yaml-model

@@ -83,7 +83,6 @@ func TestRetryBudgetSerializationAndValidation(t *testing.T) {
 		require.NoError(t, err)
 
 		decoded = model.ModelConfig{}
-		//nolint:musttag // Verify the actual model configuration round trip.
 		require.NoError(t, yaml.Unmarshal(yamlData, &decoded))
 		require.Equal(t, budget, decoded.RetryBudget)
 	}
