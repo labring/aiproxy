@@ -29,6 +29,7 @@ import (
 	_ "github.com/labring/aiproxy/core/relay/adaptor/hopscotch"
 	_ "github.com/labring/aiproxy/core/relay/adaptor/jina"
 	_ "github.com/labring/aiproxy/core/relay/adaptor/lingyiwanwu"
+	_ "github.com/labring/aiproxy/core/relay/adaptor/martllm"
 	_ "github.com/labring/aiproxy/core/relay/adaptor/minimax"
 	_ "github.com/labring/aiproxy/core/relay/adaptor/mistral"
 	_ "github.com/labring/aiproxy/core/relay/adaptor/moonshot"
