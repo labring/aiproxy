@@ -136,34 +136,11 @@ func convertKimi32Request(mt *meta.Meta, req *http.Request) (adaptor.ConvertResu
 		return adaptor.ConvertResult{}, err
 	}
 
-	if hasHourCache(&node) {
+	if openai.HasClaudeHourCache(&node) {
 		return adaptor.ConvertResult{}, utils.ConvertRequestError(mt, errCacheTTL.Error())
 	}
 
 	return opts.ConvertClaudeRequest(mt, req, patch)
-}
-
-// Follow Messages block arrays, including tool_result.content, but never tool inputs or schemas.
-func hasHourCache(node *ast.Node) bool {
-	if ttl, _ := node.Get("cache_control").Get("ttl").String(); strings.EqualFold(ttl, "1h") {
-		return true
-	}
-
-	for _, key := range []string{"system", "messages", "tools", "content"} {
-		child := node.Get(key)
-		if !child.Exists() || child.TypeSafe() != ast.V_ARRAY {
-			continue
-		}
-
-		blocks, _ := child.ArrayUseNode()
-		for i := range blocks {
-			if hasHourCache(&blocks[i]) {
-				return true
-			}
-		}
-	}
-
-	return false
 }
 
 // K3.2 Flash always thinks and rejects a named choice. Requiring the selected function

@@ -304,10 +304,22 @@ func (a *Adaptor) ConvertRequest(
 		return openai.ConvertEmbeddingsRequest(meta, req, true)
 	case mode.ChatCompletions:
 		return ConvertChatCompletionsRequest(meta, req)
-	case mode.Anthropic:
+	case mode.Anthropic, mode.Gemini:
+		if flash := arkFlashModel(meta); flash != "" {
+			return flash.convertToChat(meta, req)
+		}
+
+		if meta.Mode == mode.Gemini {
+			return openai.ConvertGeminiRequest(meta, req, reasoningHook)
+		}
+
 		return openai.ConvertClaudeRequest(meta, req, reasoningHook)
-	case mode.Gemini:
-		return openai.ConvertGeminiRequest(meta, req, reasoningHook)
+	case mode.Responses:
+		if flash := arkFlashModel(meta); flash != "" {
+			return openai.ConvertResponseRequest(meta, req, flash.patch(meta))
+		}
+
+		return openai.ConvertRequest(meta, store, req)
 	default:
 		return openai.ConvertRequest(meta, store, req)
 	}
@@ -372,11 +384,14 @@ func (a *Adaptor) DoResponse(
 			resp,
 			embeddingPreHandler,
 		)
-	case mode.Gemini:
-		if utils.IsStreamResponse(resp) {
-			return openai.GeminiStreamHandler(meta, c, resp)
+	case mode.Anthropic, mode.Gemini:
+		flash := arkFlashModel(meta) != ""
+		opts := openai.DoResponseOptions{
+			ChatCompletionsOnly: meta.Mode == mode.Gemini || flash,
+			PreserveThinking:    flash,
 		}
-		return openai.GeminiHandler(meta, c, resp)
+
+		return openai.DoResponse(meta, store, c, resp, opts)
 	case mode.Responses,
 		mode.ResponsesGet,
 		mode.ResponsesDelete,

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/bytedance/sonic"
+	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/common/conv"
@@ -17,6 +18,30 @@ import (
 	"github.com/labring/aiproxy/core/relay/render"
 	"github.com/labring/aiproxy/core/relay/utils"
 )
+
+// HasClaudeHourCache checks Messages blocks, including nested tool results, before
+// conversion drops cache_control. Tool arguments and schemas are opaque user data.
+func HasClaudeHourCache(node *ast.Node) bool {
+	if ttl, _ := node.Get("cache_control").Get("ttl").String(); strings.EqualFold(ttl, "1h") {
+		return true
+	}
+
+	for _, key := range []string{"system", "messages", "tools", "content"} {
+		child := node.Get(key)
+		if !child.Exists() || child.TypeSafe() != ast.V_ARRAY {
+			continue
+		}
+
+		blocks, _ := child.ArrayUseNode()
+		for i := range blocks {
+			if HasClaudeHourCache(&blocks[i]) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
 
 // ConvertClaudeRequest converts Claude API request format to OpenAI format
 func ConvertClaudeRequest(
@@ -130,7 +155,7 @@ func (opts ChatConversionOptions) convertClaudeRequestModel(
 	reasoning := utils.ParseClaudeReasoning(claudeRequest.Thinking, claudeRequest.OutputConfig)
 
 	var effort string
-	if cfg := claudeRequest.OutputConfig; cfg != nil && cfg.Effort != nil {
+	if cfg := claudeRequest.OutputConfig; cfg != nil && cfg.Effort != nil && !reasoning.Disabled {
 		effort = *cfg.Effort
 	}
 

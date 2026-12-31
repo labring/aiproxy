@@ -5,6 +5,12 @@ import (
 	"github.com/labring/aiproxy/core/relay/mode"
 )
 
+const (
+	kimi32Flash            = "kimi-k3-2-flash-261221"
+	deepSeek41Flash        = "deepseek-v4-1-flash-261214"
+	deepSeek41FlashEconomy = "deepseek-v4-1-flash-economy-261214"
+)
+
 // https://console.volcengine.com/ark/region:ark+cn-beijing/model
 // https://www.volcengine.com/docs/82379/1544106
 
@@ -208,6 +214,58 @@ var ModelList = []model.ModelConfig{
 				},
 			},
 		},
+	},
+	// Ark standard online rates in CNY per 1K tokens. Use the Plugin #644 token limits.
+	{
+		Model: kimi32Flash,
+		Type:  mode.ChatCompletions,
+		Owner: model.ModelOwnerDoubao,
+		Price: model.Price{
+			InputPrice:         0.002,
+			CachedPrice:        0.00004,
+			OutputPrice:        0.008,
+			CacheCreationPrice: 0.002, // 5m only. The adaptor rejects 1h writes.
+		},
+		Config: model.NewModelConfig(
+			model.WithModelConfigMaxContextTokens(1_048_576),
+			model.WithModelConfigMaxOutputTokens(1_048_576),
+			model.WithModelConfigVision(true),
+			model.WithModelConfigToolChoice(true),
+		),
+	},
+	// Both DeepSeek presets use peak rates. PriceCondition cannot express
+	// workdays and statutory holidays for off-peak pricing.
+	{
+		Model: deepSeek41Flash,
+		Type:  mode.ChatCompletions,
+		Owner: model.ModelOwnerDoubao,
+		Price: model.Price{
+			InputPrice:  0.002,
+			CachedPrice: 0.00004,
+			OutputPrice: 0.008,
+		},
+		Config: model.NewModelConfig(
+			model.WithModelConfigMaxContextTokens(1_024_000),
+			model.WithModelConfigMaxOutputTokens(384_000),
+			model.WithModelConfigVision(true),
+			model.WithModelConfigToolChoice(true),
+		),
+	},
+	{
+		Model: deepSeek41FlashEconomy,
+		Type:  mode.ChatCompletions,
+		Owner: model.ModelOwnerDoubao,
+		Price: model.Price{
+			InputPrice:  0.0016,
+			CachedPrice: 0.000032,
+			OutputPrice: 0.0064,
+		},
+		Config: model.NewModelConfig(
+			model.WithModelConfigMaxContextTokens(1_024_000),
+			model.WithModelConfigMaxOutputTokens(384_000),
+			model.WithModelConfigVision(true),
+			model.WithModelConfigToolChoice(true),
+		),
 	},
 	{
 		Model: "doubao-seed-1-6-250615",
