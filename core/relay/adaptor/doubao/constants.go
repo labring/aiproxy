@@ -233,7 +233,7 @@ var ModelList = []model.ModelConfig{
 			model.WithModelConfigToolChoice(true),
 		),
 	},
-	// Both DeepSeek presets use peak rates. PriceCondition cannot express
+	// Both DeepSeek presets default to peak rates. PriceCondition cannot express
 	// workdays and statutory holidays for off-peak pricing.
 	{
 		Model: deepSeek41Flash,
@@ -243,6 +243,16 @@ var ModelList = []model.ModelConfig{
 			InputPrice:  0.002,
 			CachedPrice: 0.00004,
 			OutputPrice: 0.008,
+			ConditionalPrices: []model.ConditionalPrice{
+				{
+					Condition: model.PriceCondition{ServiceTier: "flex"},
+					Price: model.Price{
+						InputPrice:  0.001,
+						CachedPrice: 0.00002,
+						OutputPrice: 0.004,
+					},
+				},
+			},
 		},
 		Config: model.NewModelConfig(
 			model.WithModelConfigMaxContextTokens(1_024_000),

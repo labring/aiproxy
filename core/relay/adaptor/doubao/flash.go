@@ -63,15 +63,20 @@ func (model flashModel) patch(mt *meta.Meta) func(*ast.Node) (bool, error) {
 	return func(node *ast.Node) (bool, error) {
 		changed := false
 		if model == kimi32Flash {
-			ttl, _ := node.Get("prompt_cache_options").Get("ttl").String()
-			if strings.EqualFold(ttl, "1h") {
+			cache := node.Get("prompt_cache_options")
+			cacheMode, _ := cache.Get("mode").String()
+			ttl, _ := cache.Get("ttl").String()
+			// Explicit caches have their own lifetime. Ark ignores the request TTL.
+			if cacheMode != "explicit" && strings.EqualFold(ttl, "1h") {
 				return false, utils.ConvertRequestError(mt, kimiCacheError)
 			}
 
-			for _, key := range []string{"temperature", "frequency_penalty", "presence_penalty"} {
-				removed, _ := node.Unset(key)
-				changed = changed || removed
-			}
+			changed, _ = node.Unset("temperature")
+		}
+
+		for _, key := range []string{"frequency_penalty", "presence_penalty"} {
+			removed, _ := node.Unset(key)
+			changed = changed || removed
 		}
 
 		updated, err := model.patchEffort(node, mt.Mode)
@@ -87,17 +92,19 @@ func (model flashModel) patchEffort(node *ast.Node, m mode.Mode) (bool, error) {
 	}
 
 	raw, _ := target.Get(key).String()
+	kind, _ := node.Get("thinking").Get("type").String()
 
 	effort := model.effort(raw)
-	if effort == "" {
-		// A standalone native thinking switch still works on DeepSeek.
-		if model != kimi32Flash {
-			return false, nil
-		}
-
-		if kind, _ := node.Get("thinking").Get("type").String(); kind == "disabled" {
+	switch {
+	case model == kimi32Flash:
+		if effort == "" && kind == "disabled" {
 			effort = "low"
 		}
+	case kind == "disabled":
+		// A conflicting effort (even minimal) would turn DeepSeek thinking back on.
+		effort = relaymodel.ReasoningEffortNone
+	case effort == "":
+		return false, nil
 	}
 
 	// Write the effort first. Unsetting a sibling can invalidate a child node.
@@ -129,9 +136,10 @@ func (model flashModel) convertToChat(
 	patch := func(chat *relaymodel.GeneralOpenAIRequest) error {
 		if model == kimi32Flash {
 			chat.Temperature = nil
-			chat.FrequencyPenalty = nil
-			chat.PresencePenalty = nil
 		}
+
+		chat.FrequencyPenalty = nil
+		chat.PresencePenalty = nil
 
 		return nil
 	}

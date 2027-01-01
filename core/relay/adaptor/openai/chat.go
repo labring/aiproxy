@@ -695,13 +695,15 @@ func StreamHandler(
 	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
 	var (
-		usage      relaymodel.ChatUsage
-		upstreamID string
-		writed     bool
-		failed     bool
-		sawDone    bool
+		usageContext model.UsageContext
+		usage        relaymodel.ChatUsage
+		upstreamID   string
+		writed       bool
+		failed       bool
+		sawDone      bool
 	)
 
+	useResponseTier := meta.GetBool(MetaUseResponseServiceTier)
 	for scanner.Scan() {
 		data := scanner.Bytes()
 		if !render.IsValidSSEData(data) {
@@ -745,6 +747,12 @@ func StreamHandler(
 		if err != nil {
 			log.Error("error unmarshalling stream response: " + err.Error())
 			continue
+		}
+
+		if useResponseTier {
+			if tier, _ := node.Get("service_tier").String(); tier != "" {
+				usageContext.ServiceTier = tier
+			}
 		}
 
 		rewrite := modified || modelDiffers
@@ -849,8 +857,9 @@ func StreamHandler(
 	}
 
 	return adaptor.DoResponseResult{
-		Usage:      usage.ToModelUsage(),
-		UpstreamID: upstreamID,
+		Usage:        usage.ToModelUsage(),
+		UsageContext: usageContext,
+		UpstreamID:   upstreamID,
 	}, nil
 }
 
@@ -1195,9 +1204,15 @@ func Handler(
 		log.Warnf("write response body failed: %v", err)
 	}
 
+	var usageContext model.UsageContext
+	if meta.GetBool(MetaUseResponseServiceTier) {
+		usageContext.ServiceTier, _ = node.Get("service_tier").String()
+	}
+
 	return adaptor.DoResponseResult{
-		Usage:      usage.ToModelUsage(),
-		UpstreamID: upstreamID,
+		Usage:        usage.ToModelUsage(),
+		UsageContext: usageContext,
+		UpstreamID:   upstreamID,
 	}, nil
 }
 
@@ -1973,9 +1988,10 @@ func ConvertResponsesToChatCompletionResponse(
 }
 
 type responsesStreamErrorState struct {
-	usage      model.Usage
-	outputText strings.Builder
-	meta       *meta.Meta
+	usageContext model.UsageContext
+	usage        model.Usage
+	outputText   strings.Builder
+	meta         *meta.Meta
 	// report reports an error of the upstream to the client of the stream.
 	report         func(statusCode int, e relaymodel.OpenAIError) adaptor.Error
 	responseID     string
@@ -2021,6 +2037,7 @@ func (s *responsesStreamErrorState) update(event *relaymodel.ResponseStreamEvent
 		event.Response.Usage = s.estimatedUsage()
 	}
 
+	updateResponseTier(s.meta, &s.usageContext, event.Response)
 	s.lastResponse = event.Response
 	s.usage = event.Response.ToModelUsage()
 }
@@ -2083,9 +2100,10 @@ func (s *responsesStreamErrorState) result() adaptor.DoResponseResult {
 	}
 
 	return adaptor.DoResponseResult{
-		Usage:      s.usage,
-		UpstreamID: s.responseID,
-		AsyncUsage: asyncUsage,
+		Usage:        s.usage,
+		UsageContext: s.usageContext,
+		UpstreamID:   s.responseID,
+		AsyncUsage:   asyncUsage,
 	}
 }
 

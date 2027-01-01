@@ -3,11 +3,13 @@ package doubao_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common/consume"
 	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
@@ -128,7 +130,8 @@ func TestArkFlashThinkingSwitch(t *testing.T) {
 		mt,
 		`{"thinking":{"type":"disabled"},"tool_choice":"required","temperature":0.2}`,
 	)
-	assert.Equal(t, map[string]any{"type": "disabled"}, got["thinking"])
+	assert.Equal(t, "none", got["reasoning_effort"])
+	assert.NotContains(t, got, "thinking")
 	assert.Equal(t, "required", got["tool_choice"])
 	assert.Equal(t, 0.2, got["temperature"])
 
@@ -148,20 +151,76 @@ func TestArkFlashThinkingSwitch(t *testing.T) {
 	assert.Equal(t, 0.2, got["temperature"])
 }
 
-func TestArkKimiSampling(t *testing.T) {
-	const params = `"temperature":0.2,"top_p":0.8,"frequency_penalty":0.5,"presence_penalty":0.5`
+func TestArkDeepSeekDisabled(t *testing.T) {
+	for _, name := range []string{standard, economy} {
+		mt := &meta.Meta{ActualModel: name}
+		for _, raw := range []string{"minimal", "low", "medium", "high", "xhigh", "max"} {
+			mt.Mode = mode.ChatCompletions
+			got := convertFlash(
+				t,
+				mt,
+				`{"thinking":{"type":"disabled"},"reasoning_effort":"`+raw+`"}`,
+			)
+			assert.Equal(t, "none", got["reasoning_effort"], raw)
+			assert.NotContains(t, got, "thinking")
 
-	for m, body := range map[mode.Mode]string{
-		mode.ChatCompletions: `{"model":"` + kimi + `",` + params + `}`,
-		mode.Responses:       `{"model":"` + kimi + `",` + params + `}`,
-		mode.Anthropic:       `{` + params + `}`,
-		mode.Gemini:          `{"generationConfig":{"temperature":0.2,"topP":0.8,"frequencyPenalty":0.5,"presencePenalty":0.5}}`,
-	} {
-		got := convertFlash(t, &meta.Meta{Mode: m, ActualModel: kimi}, body)
-		assert.Equal(t, 0.8, got["top_p"], m)
+			mt.Mode = mode.Responses
+			got = convertFlash(
+				t,
+				mt,
+				`{"thinking":{"type":"disabled"},"reasoning":{"effort":"`+raw+`","summary":"auto"}}`,
+			)
+			assert.Equal(
+				t,
+				map[string]any{"effort": "none", "summary": "auto"},
+				got["reasoning"],
+				raw,
+			)
+			assert.NotContains(t, got, "thinking")
+		}
 
-		for _, key := range []string{"temperature", "frequency_penalty", "presence_penalty", "thinking", "reasoning_effort", "reasoning"} {
-			assert.NotContains(t, got, key, m)
+		got := convertFlash(
+			t,
+			&meta.Meta{Mode: mode.Responses, ActualModel: name},
+			`{"thinking":{"type":"disabled"}}`,
+		)
+		assert.Equal(t, map[string]any{"effort": "none"}, got["reasoning"])
+		assert.NotContains(t, got, "thinking")
+	}
+}
+
+func TestArkFlashGeminiDefaultEffort(t *testing.T) {
+	for _, name := range []string{kimi, standard, economy} {
+		mt := &meta.Meta{Mode: mode.Gemini, ActualModel: name}
+		for _, cfg := range []string{`{"includeThoughts":false}`, `{"includeThoughts":true}`, `{"thinkingBudget":-1}`} {
+			got := convertFlash(t, mt, `{"generationConfig":{"thinkingConfig":`+cfg+`}}`)
+			assert.NotContains(t, got, "reasoning_effort", cfg)
+		}
+	}
+}
+
+func TestArkFlashSampling(t *testing.T) {
+	for _, name := range []string{kimi, standard, economy} {
+		const params = `"temperature":0.2,"top_p":0.8,"frequency_penalty":0.5,"presence_penalty":0.5`
+
+		for m, body := range map[mode.Mode]string{
+			mode.ChatCompletions: `{"model":"` + name + `",` + params + `}`,
+			mode.Responses:       `{"model":"` + name + `",` + params + `}`,
+			mode.Anthropic:       `{` + params + `}`,
+			mode.Gemini:          `{"generationConfig":{"temperature":0.2,"topP":0.8,"frequencyPenalty":0.5,"presencePenalty":0.5}}`,
+		} {
+			got := convertFlash(t, &meta.Meta{Mode: m, ActualModel: name}, body)
+			if name == kimi {
+				assert.NotContains(t, got, "temperature", m)
+			} else {
+				assert.Equal(t, 0.2, got["temperature"], m)
+			}
+
+			assert.Equal(t, 0.8, got["top_p"], m)
+
+			for _, key := range []string{"frequency_penalty", "presence_penalty", "thinking", "reasoning_effort", "reasoning"} {
+				assert.NotContains(t, got, key, m)
+			}
 		}
 	}
 }
@@ -173,17 +232,32 @@ func TestArkKimiCacheTTL(t *testing.T) {
 		mode.Anthropic:       `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":[{"type":"text","text":"ok","cache_control":{"type":"ephemeral","ttl":"%s"}}]}]}]}`,
 	} {
 		mt := &meta.Meta{Mode: m, OriginModel: "alias", ActualModel: kimi}
-		req := httptest.NewRequestWithContext(
-			t.Context(),
-			http.MethodPost,
-			"/",
-			strings.NewReader(fmt.Sprintf(body, "1h")),
-		)
-		_, err := (&doubao.Adaptor{}).ConvertRequest(mt, nil, req)
 
-		var apiErr adaptor.Error
-		require.ErrorAs(t, err, &apiErr)
-		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode())
+		blocked := []string{fmt.Sprintf(body, "1h")}
+		if m != mode.Anthropic {
+			got := convertFlash(t, mt, `{"prompt_cache_options":{"mode":"explicit","ttl":"1h"}}`)
+			assert.Equal(
+				t,
+				map[string]any{"mode": "explicit", "ttl": "1h"},
+				got["prompt_cache_options"],
+			)
+
+			blocked = append(blocked, `{"prompt_cache_options":{"mode":"implicit","ttl":"1h"}}`)
+		}
+
+		for _, input := range blocked {
+			req := httptest.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"/",
+				strings.NewReader(input),
+			)
+			_, err := (&doubao.Adaptor{}).ConvertRequest(mt, nil, req)
+
+			var apiErr adaptor.Error
+			require.ErrorAs(t, err, &apiErr)
+			assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode())
+		}
 
 		got := convertFlash(t, mt, fmt.Sprintf(body, "5m"))
 		if m != mode.Anthropic {
@@ -231,6 +305,21 @@ func TestArkFlashPresets(t *testing.T) {
 
 			assert.Equal(t, mode.ChatCompletions, cfg.Type)
 			assert.Equal(t, model.ModelOwnerDoubao, cfg.Owner)
+			require.NoError(t, cfg.Price.ValidateConditionalPrices())
+
+			if tc.name == standard {
+				tc.price.ConditionalPrices = []model.ConditionalPrice{
+					{
+						Condition: model.PriceCondition{ServiceTier: "flex"},
+						Price: model.Price{
+							InputPrice:  0.001,
+							CachedPrice: 0.00002,
+							OutputPrice: 0.004,
+						},
+					},
+				}
+			}
+
 			assert.Equal(t, tc.price, cfg.Price)
 
 			// 1K each of uncached input, cache hits and output, plus 1K writes for Kimi.
@@ -249,6 +338,18 @@ func TestArkFlashPresets(t *testing.T) {
 			)
 			assert.Equal(t, tc.amount, amount.UsedAmount)
 
+			flex := consume.CalculateAmountDetail(
+				http.StatusOK,
+				usage,
+				model.UsageContext{ServiceTier: "flex"},
+				cfg.Price,
+			)
+			if tc.name == standard {
+				assert.Equal(t, 0.00502, flex.UsedAmount)
+			} else {
+				assert.Equal(t, tc.amount, flex.UsedAmount)
+			}
+
 			assert.Equal(t, model.NewModelConfig(
 				model.WithModelConfigMaxContextTokens(tc.context),
 				model.WithModelConfigMaxOutputTokens(tc.output),
@@ -258,5 +359,45 @@ func TestArkFlashPresets(t *testing.T) {
 		}
 
 		assert.Equal(t, 1, matches, tc.name)
+	}
+}
+
+func TestArkDeepSeekServiceTier(t *testing.T) {
+	const (
+		chat     = `{"id":"chat","service_tier":"flex","choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`
+		response = `{"id":"resp","service_tier":"flex","status":"completed","usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`
+	)
+	for _, tc := range []struct {
+		mode       mode.Mode
+		mime, body string
+	}{
+		{mode.ChatCompletions, "application/json", chat},
+		{mode.Responses, "application/json", response},
+		{mode.ChatCompletions, "text/event-stream", `data: {"id":"chat","service_tier":"flex","choices":[{"delta":{"content":"ok"}}]}
+
+data: {"id":"chat","choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}
+
+data: [DONE]
+
+`},
+		{mode.Responses, "text/event-stream", `data: {"type":"response.created","response":{"id":"resp","service_tier":"flex"}}
+
+data: {"type":"response.completed","response":{"id":"resp","status":"completed","usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}}
+
+`},
+	} {
+		t.Run(tc.mode.String()+"/"+tc.mime, func(t *testing.T) {
+			mt := meta.NewMeta(nil, tc.mode, standard, model.ModelConfig{})
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+			result, err := (&doubao.Adaptor{}).DoResponse(mt, nil, c, &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {tc.mime}},
+				Body:       io.NopCloser(strings.NewReader(tc.body)),
+			})
+			require.Nil(t, err)
+			assert.Equal(t, "flex", result.UsageContext.ServiceTier)
+			assert.EqualValues(t, 3, result.Usage.TotalTokens)
+		})
 	}
 }

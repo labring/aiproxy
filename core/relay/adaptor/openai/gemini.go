@@ -896,6 +896,13 @@ func (opts ChatConversionOptions) convertGeminiGenerationConfigToOpenAI(
 		openaiReq.ResponseFormat = convertGeminiResponseFormatToOpenAI(geminiReq.GenerationConfig)
 
 		if cfg := geminiReq.GenerationConfig.ThinkingConfig; cfg != nil {
+			// Raw effort mappers leave the upstream default in place for a
+			// display preference alone or a dynamic budget (-1).
+			if opts.MapEffort != nil && cfg.ThinkingLevel == "" &&
+				(cfg.ThinkingBudget == nil || *cfg.ThinkingBudget == -1) {
+				return
+			}
+
 			opts.applyReasoning(meta, openaiReq, utils.ParseGeminiReasoning(cfg), cfg.ThinkingLevel)
 		}
 	}

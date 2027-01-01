@@ -331,6 +331,12 @@ func (a *Adaptor) DoResponse(
 	c *gin.Context,
 	resp *http.Response,
 ) (adaptor.DoResponseResult, adaptor.Error) {
+	if (meta.Mode == mode.ChatCompletions || meta.Mode == mode.Responses) &&
+		arkFlashModel(meta) == deepSeek41Flash {
+		meta.Set(openai.MetaUseResponseServiceTier, true)
+		defer meta.Delete(openai.MetaUseResponseServiceTier)
+	}
+
 	switch meta.Mode {
 	case mode.ImagesGenerations:
 		if utils.IsStreamResponse(resp) {
