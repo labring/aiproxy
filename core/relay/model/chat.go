@@ -28,6 +28,9 @@ func (u ChatUsage) ToModelUsage() model.Usage {
 		usage.AudioInputTokens = model.ZeroNullInt64(u.PromptTokensDetails.AudioTokens)
 		usage.VideoInputTokens = model.ZeroNullInt64(u.PromptTokensDetails.VideoTokens)
 		usage.CachedTokens = model.ZeroNullInt64(u.PromptTokensDetails.CachedTokens)
+		usage.CacheCreationHourTokens = model.ZeroNullInt64(
+			u.PromptTokensDetails.InputCacheWrite1hTokens,
+		)
 		usage.CacheCreationTokens = model.ZeroNullInt64(
 			u.PromptTokensDetails.CacheCreationTokenCount(),
 		)
@@ -79,6 +82,7 @@ func (u ChatUsage) ToClaudeUsage() ClaudeUsage {
 	if u.PromptTokensDetails != nil {
 		cu.CacheCreationInputTokens = u.PromptTokensDetails.CacheCreationTokenCount()
 		cu.CacheReadInputTokens = u.PromptTokensDetails.CachedTokens
+		cu.CacheCreation = u.PromptTokensDetails.toClaudeCacheCreation()
 	}
 
 	cu.InputTokens = uncachedInputTokens(
@@ -111,11 +115,12 @@ func (u ChatUsage) ToResponseUsage() ResponseUsage {
 			u.PromptTokensDetails.VideoTokens > 0 ||
 			u.PromptTokensDetails.AudioTokens > 0) {
 		usage.InputTokensDetails = &ResponseUsageDetails{
-			AudioTokens:      u.PromptTokensDetails.AudioTokens,
-			CachedTokens:     u.PromptTokensDetails.CachedTokens,
-			CacheWriteTokens: u.PromptTokensDetails.CacheCreationTokenCount(),
-			ImageTokens:      u.PromptTokensDetails.ImageTokens,
-			VideoTokens:      u.PromptTokensDetails.VideoTokens,
+			AudioTokens:         u.PromptTokensDetails.AudioTokens,
+			CachedTokens:        u.PromptTokensDetails.CachedTokens,
+			CacheWriteTokens:    u.PromptTokensDetails.CacheCreationTokenCount(),
+			CacheWriteBreakdown: u.PromptTokensDetails.CacheWriteBreakdown,
+			ImageTokens:         u.PromptTokensDetails.ImageTokens,
+			VideoTokens:         u.PromptTokensDetails.VideoTokens,
 		}
 	}
 
@@ -159,7 +164,29 @@ func (u ChatUsage) ToGeminiUsage() GeminiUsageMetadata {
 	return usage
 }
 
+// CacheWriteBreakdown describes subsets of cache_write_tokens, not extra input.
+type CacheWriteBreakdown struct {
+	InputCacheWrite5mTokens int64 `json:"input_cache_write_5m_tokens,omitempty"`
+	InputCacheWrite1hTokens int64 `json:"input_cache_write_1h_tokens,omitempty"`
+}
+
+func (d CacheWriteBreakdown) total(aggregate int64) int64 {
+	return max(aggregate, d.InputCacheWrite5mTokens+d.InputCacheWrite1hTokens)
+}
+
+func (d CacheWriteBreakdown) toClaudeCacheCreation() *ClaudeCacheCreation {
+	if d == (CacheWriteBreakdown{}) {
+		return nil
+	}
+
+	return &ClaudeCacheCreation{
+		Ephemeral5mInputTokens: d.InputCacheWrite5mTokens,
+		Ephemeral1hInputTokens: d.InputCacheWrite1hTokens,
+	}
+}
+
 type PromptTokensDetails struct {
+	CacheWriteBreakdown
 	CachedTokens        int64 `json:"cached_tokens"`
 	AudioTokens         int64 `json:"audio_tokens"`
 	ImageTokens         int64 `json:"image_tokens,omitempty"`
@@ -173,7 +200,7 @@ func (d *PromptTokensDetails) CacheCreationTokenCount() int64 {
 		return 0
 	}
 
-	return max(d.CacheCreationTokens, d.CacheWriteTokens)
+	return d.total(max(d.CacheCreationTokens, d.CacheWriteTokens))
 }
 
 func (d *PromptTokensDetails) Add(other *PromptTokensDetails) {
@@ -185,8 +212,11 @@ func (d *PromptTokensDetails) Add(other *PromptTokensDetails) {
 	d.AudioTokens += other.AudioTokens
 	d.ImageTokens += other.ImageTokens
 	d.VideoTokens += other.VideoTokens
+	// One chunk can report only the aggregate and another only the split.
+	d.CacheWriteTokens = d.total(d.CacheWriteTokens) + other.total(other.CacheWriteTokens)
 	d.CacheCreationTokens += other.CacheCreationTokens
-	d.CacheWriteTokens += other.CacheWriteTokens
+	d.InputCacheWrite5mTokens += other.InputCacheWrite5mTokens
+	d.InputCacheWrite1hTokens += other.InputCacheWrite1hTokens
 }
 
 type CompletionTokensDetails struct {

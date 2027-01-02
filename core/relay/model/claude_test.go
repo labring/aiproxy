@@ -223,6 +223,34 @@ func TestClaudeUsage(t *testing.T) {
 	})
 }
 
+func TestClaudeCacheWriteBreakdown(t *testing.T) {
+	var usage model.ClaudeUsage
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"input_tokens":10, "cache_read_input_tokens":3,
+		"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":4}
+	}`), &usage))
+
+	chat := usage.ToOpenAIUsage()
+	billed := chat.ToModelUsage()
+	assert.EqualValues(t, 19, billed.InputTokens)
+	assert.EqualValues(t, 6, billed.CacheCreationTokens)
+	assert.EqualValues(t, 4, billed.CacheCreationHourTokens)
+
+	response := usage.ToResponseUsage()
+	assert.Equal(t, billed, response.ToModelUsage())
+	back := response.ToClaudeUsage()
+	assert.Equal(t, usage.CacheCreation, back.CacheCreation)
+	assert.Equal(t, usage.InputTokens, back.InputTokens)
+	assert.Equal(t, billed, back.ToOpenAIUsage().ToModelUsage())
+
+	combined := model.ChatUsage{
+		PromptTokensDetails: &model.PromptTokensDetails{CacheWriteTokens: 1},
+	}
+	combined.Add(&chat)
+	assert.EqualValues(t, 7, combined.ToModelUsage().CacheCreationTokens)
+	assert.EqualValues(t, 4, combined.ToModelUsage().CacheCreationHourTokens)
+}
+
 func TestClaudeCacheControl(t *testing.T) {
 	convey.Convey("ClaudeCacheControl", t, func() {
 		convey.Convey("ResetTTL", func() {

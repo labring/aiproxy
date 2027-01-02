@@ -2037,7 +2037,7 @@ func (s *responsesStreamErrorState) update(event *relaymodel.ResponseStreamEvent
 		event.Response.Usage = s.estimatedUsage()
 	}
 
-	updateResponseTier(s.meta, &s.usageContext, event.Response)
+	updateResponseTier(s.meta, &s.usageContext, event.Response.ServiceTier)
 	s.lastResponse = event.Response
 	s.usage = event.Response.ToModelUsage()
 }

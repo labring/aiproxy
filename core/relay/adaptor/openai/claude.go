@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/common/conv"
+	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
@@ -602,6 +603,7 @@ func ClaudeStreamHandler(
 		messageID        = "msg_" + common.ShortUUID()
 		contentText      strings.Builder
 		thinkingText     strings.Builder
+		usageContext     model.UsageContext
 		usage            relaymodel.ChatUsage
 		stopReason       string
 		blocks           = &claudeStreamBlocks{c: c, index: -1}
@@ -646,6 +648,7 @@ func ClaudeStreamHandler(
 		}
 
 		openAIResponse := &chunk.ChatCompletionsStreamResponse
+		updateResponseTier(meta, &usageContext, openAIResponse.ServiceTier)
 
 		// Handle usage update
 		if openAIResponse.Usage != nil {
@@ -782,7 +785,10 @@ func ClaudeStreamHandler(
 		// end the stream with an error event in place of message_stop
 		_ = render.ClaudeEventObjectData(c, "error", streamErr)
 
-		return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
+		return adaptor.DoResponseResult{
+			Usage:        usage.ToModelUsage(),
+			UsageContext: usageContext,
+		}, nil
 	}
 
 	claudeUsage := usage.ToClaudeUsage()
@@ -805,7 +811,7 @@ func ClaudeStreamHandler(
 		Type: relaymodel.ClaudeStreamTypeMessageStop,
 	})
 
-	return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
+	return adaptor.DoResponseResult{Usage: usage.ToModelUsage(), UsageContext: usageContext}, nil
 }
 
 // streamUsage returns the usage of a stream. A stream that reports none is
@@ -983,7 +989,10 @@ func ClaudeHandler(
 	_, _ = c.Writer.Write(claudeResponseData)
 
 	// Bill from the upstream usage: prompt_tokens already includes cached tokens
-	return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
+	var usageContext model.UsageContext
+	updateResponseTier(meta, &usageContext, openAIResponse.ServiceTier)
+
+	return adaptor.DoResponseResult{Usage: usage.ToModelUsage(), UsageContext: usageContext}, nil
 }
 
 // convertFinishReasonToClaude converts OpenAI finish reason to Claude stop reason

@@ -221,10 +221,11 @@ var ModelList = []model.ModelConfig{
 		Type:  mode.ChatCompletions,
 		Owner: model.ModelOwnerDoubao,
 		Price: model.Price{
-			InputPrice:         0.002,
-			CachedPrice:        0.00004,
-			OutputPrice:        0.008,
-			CacheCreationPrice: 0.002, // 5m only. The adaptor rejects 1h writes.
+			InputPrice:             0.002,
+			CachedPrice:            0.00004,
+			OutputPrice:            0.008,
+			CacheCreationPrice:     0.002, // 5m
+			CacheCreationHourPrice: 0.004,
 		},
 		Config: model.NewModelConfig(
 			model.WithModelConfigMaxContextTokens(1_048_576),
@@ -236,9 +237,10 @@ var ModelList = []model.ModelConfig{
 	// Both DeepSeek presets default to peak rates. PriceCondition cannot express
 	// workdays and statutory holidays for off-peak pricing.
 	{
-		Model: deepSeek41Flash,
-		Type:  mode.ChatCompletions,
-		Owner: model.ModelOwnerDoubao,
+		Model:              deepSeek41Flash,
+		SummaryServiceTier: true,
+		Type:               mode.ChatCompletions,
+		Owner:              model.ModelOwnerDoubao,
 		Price: model.Price{
 			InputPrice:  0.002,
 			CachedPrice: 0.00004,

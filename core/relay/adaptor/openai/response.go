@@ -23,7 +23,7 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// MetaUseResponseServiceTier opts native Chat and Responses into billing by
+// MetaUseResponseServiceTier opts Chat (including conversions) and Responses into billing by
 // the tier actually served. An omitted tier leaves the request fallback intact.
 const MetaUseResponseServiceTier = "openai_use_response_service_tier"
 
@@ -461,7 +461,7 @@ func ResponseHandler(
 	usage := response.ToModelUsage()
 
 	var usageContext model.UsageContext
-	updateResponseTier(meta, &usageContext, &response)
+	updateResponseTier(meta, &usageContext, response.ServiceTier)
 
 	return adaptor.DoResponseResult{
 		Usage:        usage,
@@ -472,9 +472,8 @@ func ResponseHandler(
 }
 
 // The usage event may omit the tier already reported by response.created.
-func updateResponseTier(mt *meta.Meta, usage *model.UsageContext, response *relaymodel.Response) {
-	if tier := response.ServiceTier; tier != nil && *tier != "" &&
-		mt.GetBool(MetaUseResponseServiceTier) {
+func updateResponseTier(mt *meta.Meta, usage *model.UsageContext, tier *string) {
+	if tier != nil && *tier != "" && mt.GetBool(MetaUseResponseServiceTier) {
 		usage.ServiceTier = *tier
 	}
 }

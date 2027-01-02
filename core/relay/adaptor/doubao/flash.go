@@ -11,10 +11,7 @@ import (
 	"github.com/labring/aiproxy/core/relay/meta"
 	"github.com/labring/aiproxy/core/relay/mode"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
-	"github.com/labring/aiproxy/core/relay/utils"
 )
-
-const kimiCacheError = "1h cache writes unsupported for " + kimi32Flash + ", use 5m"
 
 type flashModel string
 
@@ -63,15 +60,19 @@ func (model flashModel) patch(mt *meta.Meta) func(*ast.Node) (bool, error) {
 	return func(node *ast.Node) (bool, error) {
 		changed := false
 		if model == kimi32Flash {
-			cache := node.Get("prompt_cache_options")
-			cacheMode, _ := cache.Get("mode").String()
-			ttl, _ := cache.Get("ttl").String()
-			// Explicit caches have their own lifetime. Ark ignores the request TTL.
-			if cacheMode != "explicit" && strings.EqualFold(ttl, "1h") {
-				return false, utils.ConvertRequestError(mt, kimiCacheError)
-			}
-
 			changed, _ = node.Unset("temperature")
+		}
+
+		if model == deepSeek41Flash && mt.Mode == mode.Responses {
+			tier, _ := node.Get("service_tier").String()
+			if strings.EqualFold(tier, "flex") {
+				// Ark defaults to storing responses, which flex does not allow.
+				if _, err := node.Set("store", ast.NewBool(false)); err != nil {
+					return false, err
+				}
+
+				changed = true
+			}
 		}
 
 		for _, key := range []string{"frequency_penalty", "presence_penalty"} {
@@ -138,6 +139,29 @@ func (model flashModel) convertToChat(
 			chat.Temperature = nil
 		}
 
+		if model == deepSeek41Flash {
+			body, err := common.GetRequestBodyReusable(req)
+			if err != nil {
+				return err
+			}
+
+			key := "service_tier"
+			if mt.Mode == mode.Gemini {
+				key = "serviceTier"
+			}
+
+			// Keep protocol-specific values such as Messages' standard_only out of Ark Chat.
+			node, _ := common.GetJSONNodeNoCopy(body, key)
+
+			tier, _ := node.String()
+			switch strings.ToLower(strings.TrimSpace(tier)) {
+			case "flex":
+				chat.ServiceTier = "flex"
+			case "default":
+				chat.ServiceTier = "default"
+			}
+		}
+
 		chat.FrequencyPenalty = nil
 		chat.PresencePenalty = nil
 
@@ -146,17 +170,6 @@ func (model flashModel) convertToChat(
 
 	if mt.Mode == mode.Gemini {
 		return opts.ConvertGeminiRequest(mt, req, patch)
-	}
-
-	if model == kimi32Flash {
-		node, err := common.UnmarshalRequest2ValidatedNode(req)
-		if err != nil {
-			return adaptor.ConvertResult{}, err
-		}
-
-		if openai.HasClaudeHourCache(&node) {
-			return adaptor.ConvertResult{}, utils.ConvertRequestError(mt, kimiCacheError)
-		}
 	}
 
 	return opts.ConvertClaudeRequest(mt, req, patch)

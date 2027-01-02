@@ -566,6 +566,11 @@ func (p *Price) UnmarshalYAML(value *yaml.Node) error {
 	)
 	registerStrictYAMLFieldAliases(
 		fields,
+		strictYAMLFloat64Field("cache_creation_hour_price", &decoded.CacheCreationHourPrice),
+		"cachecreationhourprice",
+	)
+	registerStrictYAMLFieldAliases(
+		fields,
 		strictYAMLInt64Field("cache_creation_price_unit", &decoded.CacheCreationPriceUnit),
 		"cachecreationpriceunit",
 	)

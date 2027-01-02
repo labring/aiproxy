@@ -68,6 +68,8 @@ type Price struct {
 	CachedPrice     ZeroNullFloat64 `json:"cached_price,omitempty"`
 	CachedPriceUnit ZeroNullInt64   `json:"cached_price_unit,omitempty"`
 
+	// One-hour writes can use a separate rate with the same price unit.
+	CacheCreationHourPrice ZeroNullFloat64 `json:"cache_creation_hour_price,omitempty"`
 	CacheCreationPrice     ZeroNullFloat64 `json:"cache_creation_price,omitempty"`
 	CacheCreationPriceUnit ZeroNullInt64   `json:"cache_creation_price_unit,omitempty"`
 
@@ -873,18 +875,19 @@ func (p *Price) GetWebSearchPriceUnit() int64 {
 }
 
 type Usage struct {
-	InputTokens         ZeroNullInt64 `json:"input_tokens,omitempty"`
-	ImageInputTokens    ZeroNullInt64 `json:"image_input_tokens,omitempty"`
-	AudioInputTokens    ZeroNullInt64 `json:"audio_input_tokens,omitempty"`
-	VideoInputTokens    ZeroNullInt64 `json:"video_input_tokens,omitempty"`
-	OutputTokens        ZeroNullInt64 `json:"output_tokens,omitempty"`
-	ImageOutputTokens   ZeroNullInt64 `json:"image_output_tokens,omitempty"`
-	AudioOutputTokens   ZeroNullInt64 `json:"audio_output_tokens,omitempty"`
-	CachedTokens        ZeroNullInt64 `json:"cached_tokens,omitempty"`
-	CacheCreationTokens ZeroNullInt64 `json:"cache_creation_tokens,omitempty"`
-	ReasoningTokens     ZeroNullInt64 `json:"reasoning_tokens,omitempty"`
-	TotalTokens         ZeroNullInt64 `json:"total_tokens,omitempty"`
-	WebSearchCount      ZeroNullInt64 `json:"web_search_count,omitempty"`
+	InputTokens             ZeroNullInt64 `json:"input_tokens,omitempty"`
+	ImageInputTokens        ZeroNullInt64 `json:"image_input_tokens,omitempty"`
+	AudioInputTokens        ZeroNullInt64 `json:"audio_input_tokens,omitempty"`
+	VideoInputTokens        ZeroNullInt64 `json:"video_input_tokens,omitempty"`
+	OutputTokens            ZeroNullInt64 `json:"output_tokens,omitempty"`
+	ImageOutputTokens       ZeroNullInt64 `json:"image_output_tokens,omitempty"`
+	AudioOutputTokens       ZeroNullInt64 `json:"audio_output_tokens,omitempty"`
+	CachedTokens            ZeroNullInt64 `json:"cached_tokens,omitempty"`
+	CacheCreationHourTokens ZeroNullInt64 `json:"cache_creation_hour_tokens,omitempty"` // subset of CacheCreationTokens
+	CacheCreationTokens     ZeroNullInt64 `json:"cache_creation_tokens,omitempty"`
+	ReasoningTokens         ZeroNullInt64 `json:"reasoning_tokens,omitempty"`
+	TotalTokens             ZeroNullInt64 `json:"total_tokens,omitempty"`
+	WebSearchCount          ZeroNullInt64 `json:"web_search_count,omitempty"`
 }
 
 func (u *Usage) Add(other Usage) {
@@ -897,6 +900,7 @@ func (u *Usage) Add(other Usage) {
 	u.AudioOutputTokens += other.AudioOutputTokens
 	u.CachedTokens += other.CachedTokens
 	u.CacheCreationTokens += other.CacheCreationTokens
+	u.CacheCreationHourTokens += other.CacheCreationHourTokens
 	u.ReasoningTokens += other.ReasoningTokens
 	u.TotalTokens += other.TotalTokens
 	u.WebSearchCount += other.WebSearchCount

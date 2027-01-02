@@ -334,12 +334,20 @@ type ClaudeServerToolUse struct {
 }
 
 func (u *ClaudeUsage) ToOpenAIUsage() ChatUsage {
+	var breakdown CacheWriteBreakdown
+	if u.CacheCreation != nil {
+		breakdown.InputCacheWrite5mTokens = u.CacheCreation.Ephemeral5mInputTokens
+		breakdown.InputCacheWrite1hTokens = u.CacheCreation.Ephemeral1hInputTokens
+	}
+
+	writes := breakdown.total(u.CacheCreationInputTokens)
 	usage := ChatUsage{
-		PromptTokens:     u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens,
+		PromptTokens:     u.InputTokens + u.CacheReadInputTokens + writes,
 		CompletionTokens: u.OutputTokens,
 		PromptTokensDetails: &PromptTokensDetails{
 			CachedTokens:        u.CacheReadInputTokens,
-			CacheCreationTokens: u.CacheCreationInputTokens,
+			CacheCreationTokens: writes,
+			CacheWriteBreakdown: breakdown,
 		},
 	}
 
@@ -353,19 +361,7 @@ func (u *ClaudeUsage) ToOpenAIUsage() ChatUsage {
 
 // ToResponseUsage converts ClaudeUsage to ResponseUsage (OpenAI Responses API format)
 func (u *ClaudeUsage) ToResponseUsage() ResponseUsage {
-	usage := ResponseUsage{
-		InputTokens:  u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens,
-		OutputTokens: u.OutputTokens,
-	}
-	usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-
-	if u.CacheReadInputTokens > 0 {
-		usage.InputTokensDetails = &ResponseUsageDetails{
-			CachedTokens: u.CacheReadInputTokens,
-		}
-	}
-
-	return usage
+	return u.ToOpenAIUsage().ToResponseUsage()
 }
 
 // ToGeminiUsage converts ClaudeUsage to GeminiUsageMetadata (Google Gemini format)
