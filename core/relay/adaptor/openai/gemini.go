@@ -286,6 +286,8 @@ func (opts DoResponseOptions) geminiStreamHandler(
 
 	scanner := utils.NewStreamScanner(resp.Body, meta.OriginModel, meta.ActualModel)
 
+	var usageContext model.UsageContext
+
 	usage := model.Usage{}
 	outputText := strings.Builder{}
 	streamState := NewGeminiStreamState()
@@ -329,6 +331,7 @@ func (opts DoResponseOptions) geminiStreamHandler(
 		}
 
 		openaiResp := &chunk.ChatCompletionsStreamResponse
+		updateResponseTier(meta, &usageContext, openaiResp.ServiceTier)
 
 		if openaiResp.Usage != nil {
 			usage = openaiResp.Usage.ToModelUsage()
@@ -392,7 +395,7 @@ func (opts DoResponseOptions) geminiStreamHandler(
 		meta.ActualModel,
 	)
 
-	return adaptor.DoResponseResult{Usage: usage}, nil
+	return adaptor.DoResponseResult{Usage: usage, UsageContext: usageContext}, nil
 }
 
 type GeminiStreamState struct {
@@ -661,7 +664,13 @@ func (opts DoResponseOptions) geminiHandler(
 	c.Writer.Header().Set("Content-Length", strconv.Itoa(len(jsonResponse)))
 	_, _ = c.Writer.Write(jsonResponse)
 
-	return adaptor.DoResponseResult{Usage: openaiResp.Usage.ToModelUsage()}, nil
+	var usageContext model.UsageContext
+	updateResponseTier(meta, &usageContext, openaiResp.ServiceTier)
+
+	return adaptor.DoResponseResult{
+		Usage:        openaiResp.Usage.ToModelUsage(),
+		UsageContext: usageContext,
+	}, nil
 }
 
 func convertGeminiSystemToOpenAI(geminiReq *relaymodel.GeminiChatRequest) []relaymodel.Message {
@@ -896,6 +905,13 @@ func (opts ChatConversionOptions) convertGeminiGenerationConfigToOpenAI(
 		openaiReq.ResponseFormat = convertGeminiResponseFormatToOpenAI(geminiReq.GenerationConfig)
 
 		if cfg := geminiReq.GenerationConfig.ThinkingConfig; cfg != nil {
+			// Raw effort mappers leave the upstream default in place for a
+			// display preference alone or a dynamic budget (-1).
+			if opts.MapEffort != nil && cfg.ThinkingLevel == "" &&
+				(cfg.ThinkingBudget == nil || *cfg.ThinkingBudget == -1) {
+				return
+			}
+
 			opts.applyReasoning(meta, openaiReq, utils.ParseGeminiReasoning(cfg), cfg.ThinkingLevel)
 		}
 	}

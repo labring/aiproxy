@@ -23,6 +23,10 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+// MetaUseResponseServiceTier opts Chat (including conversions) and Responses into billing by
+// the tier actually served. An omitted tier leaves the request fallback intact.
+const MetaUseResponseServiceTier = "openai_use_response_service_tier"
+
 // metaOpenAIResponsesImageGeneration marks a request that may stream the
 // images of the image generation tool of the Responses API: its events carry
 // whole images as base64, so its scanner gets the buffers of a multimodal
@@ -456,11 +460,22 @@ func ResponseHandler(
 	// Calculate usage
 	usage := response.ToModelUsage()
 
+	var usageContext model.UsageContext
+	updateResponseTier(meta, &usageContext, response.ServiceTier)
+
 	return adaptor.DoResponseResult{
-		Usage:      usage,
-		UpstreamID: response.ID,
-		AsyncUsage: responseNeedsAsyncUsage(&response),
+		Usage:        usage,
+		UsageContext: usageContext,
+		UpstreamID:   response.ID,
+		AsyncUsage:   responseNeedsAsyncUsage(&response),
 	}, nil
+}
+
+// The usage event may omit the tier already reported by response.created.
+func updateResponseTier(mt *meta.Meta, usage *model.UsageContext, tier *string) {
+	if tier != nil && *tier != "" && mt.GetBool(MetaUseResponseServiceTier) {
+		usage.ServiceTier = *tier
+	}
 }
 
 // ResponseStreamHandler handles streaming response

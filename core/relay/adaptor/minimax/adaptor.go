@@ -99,6 +99,19 @@ func (a *Adaptor) SetupRequestHeader(
 	return nil
 }
 
+func (a *Adaptor) useChatCompletionsPath(mt *meta.Meta) (bool, error) {
+	cfg, err := a.loadConfig(mt)
+	if err != nil {
+		return false, err
+	}
+
+	if cfg.UseChatCompletionsPath != nil {
+		return *cfg.UseChatCompletionsPath, nil
+	}
+
+	return isM4(mt), nil
+}
+
 func (a *Adaptor) GetRequestURL(
 	meta *meta.Meta,
 	store adaptor.Store,
@@ -106,17 +119,12 @@ func (a *Adaptor) GetRequestURL(
 ) (adaptor.RequestURL, error) {
 	switch meta.Mode {
 	case mode.ChatCompletions, mode.Gemini:
-		cfg, err := a.loadConfig(meta)
+		useChat, err := a.useChatCompletionsPath(meta)
 		if err != nil {
 			return adaptor.RequestURL{}, err
 		}
 
 		path := "/text/chatcompletion_v2"
-
-		useChat := isM4(meta)
-		if cfg.UseChatCompletionsPath != nil {
-			useChat = *cfg.UseChatCompletionsPath
-		}
 
 		if useChat {
 			path = "/chat/completions"
@@ -207,11 +215,24 @@ func (a *Adaptor) ConvertRequest(
 			return openai.ConvertChatCompletionsRequest(meta, req, true)
 		}
 
+		useChat, err := a.useChatCompletionsPath(meta)
+		if err != nil {
+			return adaptor.ConvertResult{}, err
+		}
+
 		return openai.ConvertChatCompletionsRequest(
 			meta,
 			req,
-			true,
+			!useChat,
 			func(node *ast.Node) (bool, error) {
+				// The shared stream patcher expects an object or an absent field.
+				if stream, _ := node.Get("stream").Bool(); useChat && stream {
+					options := node.Get("stream_options")
+					if options.Exists() && options.TypeSafe() == ast.V_NULL {
+						_, _ = node.Unset("stream_options")
+					}
+				}
+
 				return patchM4Node(meta, node)
 			},
 		)

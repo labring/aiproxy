@@ -356,6 +356,7 @@ modelconfigs:
       cached_price: 0.015
       cached_price_unit: 1500000
       cache_creation_price: 0.016
+      cache_creation_hour_price: 0.032
       cache_creation_price_unit: 1600000
       web_search_price: 0.02
       web_search_price_unit: 2000000
@@ -383,6 +384,7 @@ modelconfigs:
 		require.Equal(t, 0.015, float64(price.CachedPrice))
 		require.Equal(t, ZeroNullInt64(1500000), price.CachedPriceUnit)
 		require.Equal(t, 0.016, float64(price.CacheCreationPrice))
+		require.Equal(t, 0.032, float64(price.CacheCreationHourPrice))
 		require.Equal(t, ZeroNullInt64(1600000), price.CacheCreationPriceUnit)
 		require.Equal(t, 0.02, float64(price.WebSearchPrice))
 		require.Equal(t, ZeroNullInt64(2000000), price.WebSearchPriceUnit)

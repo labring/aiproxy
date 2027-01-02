@@ -51,6 +51,10 @@ func patchM4GeminiRequest(mt *meta.Meta, chat *relaymodel.GeneralOpenAIRequest) 
 	return nil
 }
 
+func hasValue(node *ast.Node) bool {
+	return node.Exists() && node.TypeSafe() != ast.V_NULL
+}
+
 func patchM4Node(mt *meta.Meta, node *ast.Node) (bool, error) {
 	if isUSHosting(mt) {
 		format, _ := node.Get("response_format").Get("type").String()
@@ -61,10 +65,10 @@ func patchM4Node(mt *meta.Meta, node *ast.Node) (bool, error) {
 			kind, _ = choice.Get("type").String()
 		}
 
-		if (format != "" && format != "text") || (choice.Exists() && kind != "auto") ||
-			node.Get("parallel_tool_calls").Exists() ||
-			choice.Get("disable_parallel_tool_use").Exists() ||
-			node.Get("output_config").Get("format").Exists() {
+		if (format != "" && format != "text") || (hasValue(choice) && kind != "auto") ||
+			hasValue(node.Get("parallel_tool_calls")) ||
+			hasValue(choice.Get("disable_parallel_tool_use")) ||
+			hasValue(node.Get("output_config").Get("format")) {
 			return false, utils.ConvertRequestError(mt, usCapabilityError)
 		}
 	}

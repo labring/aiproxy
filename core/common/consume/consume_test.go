@@ -162,9 +162,10 @@ func TestCalculateAmount(t *testing.T) {
 			name: "Cached Token Pricing",
 			code: http.StatusOK,
 			usage: model.Usage{
-				InputTokens:         4000,
-				CacheCreationTokens: 1000,
-				CachedTokens:        2000,
+				InputTokens:             4000,
+				CacheCreationTokens:     1000,
+				CacheCreationHourTokens: 500, // No hourly override: all writes use the base price.
+				CachedTokens:            2000,
 			},
 			price: model.Price{
 				InputPrice:         0.01,
@@ -863,7 +864,7 @@ func TestSummaryGroupChannelRecordsScopedSummaryWithAmount(t *testing.T) {
 		Channel:     meta.ChannelMeta{ID: 2, Scope: model.ChannelScopeGroup, GroupID: "group"},
 		OriginModel: "gpt-5",
 		Mode:        mode.ChatCompletions,
-		ModelConfig: model.ModelConfig{Model: "gpt-5"},
+		ModelConfig: model.ModelConfig{Model: "gpt-5", SummaryServiceTier: true},
 	}
 
 	consume.Summary(
@@ -871,7 +872,7 @@ func TestSummaryGroupChannelRecordsScopedSummaryWithAmount(t *testing.T) {
 		now,
 		requestMeta,
 		model.Usage{InputTokens: 5, OutputTokens: 7, TotalTokens: 12},
-		model.UsageContext{},
+		model.UsageContext{ServiceTier: "flex"},
 		model.Price{InputPrice: 1, InputPriceUnit: 1, OutputPrice: 1, OutputPriceUnit: 1},
 		true,
 	)
@@ -891,6 +892,8 @@ func TestSummaryGroupChannelRecordsScopedSummaryWithAmount(t *testing.T) {
 	require.Equal(t, int64(1), gotChannelSummary.Data.RequestCount)
 	require.Equal(t, model.ZeroNullInt64(12), gotChannelSummary.Data.TotalTokens)
 	require.Equal(t, 12.0, gotChannelSummary.Data.UsedAmount)
+	require.Equal(t, int64(1), gotChannelSummary.Data.ServiceTierFlex.RequestCount)
+	require.Equal(t, 12.0, gotChannelSummary.Data.ServiceTierFlex.UsedAmount)
 
 	var gotTokenSummary model.GroupChannelTokenSummary
 	require.NoError(t, db.Where(
@@ -978,7 +981,7 @@ func TestConsumeAdminGroupChannelRecordsLogAndSummaryWithoutTokenSummary(t *test
 		Channel:     meta.ChannelMeta{ID: 2, Scope: model.ChannelScopeGroup, GroupID: "group"},
 		OriginModel: "gpt-5",
 		Mode:        mode.ChatCompletions,
-		ModelConfig: model.ModelConfig{Model: "gpt-5"},
+		ModelConfig: model.ModelConfig{Model: "gpt-5", SummaryServiceTier: true},
 	}
 
 	consume.Consume(
@@ -989,7 +992,7 @@ func TestConsumeAdminGroupChannelRecordsLogAndSummaryWithoutTokenSummary(t *test
 		http.StatusOK,
 		requestMeta,
 		model.Usage{InputTokens: 5, OutputTokens: 7, TotalTokens: 12},
-		model.UsageContext{},
+		model.UsageContext{ServiceTier: "flex"},
 		model.Price{InputPrice: 1, InputPriceUnit: 1, OutputPrice: 1, OutputPriceUnit: 1},
 		"",
 		"127.0.0.1",
@@ -1009,6 +1012,7 @@ func TestConsumeAdminGroupChannelRecordsLogAndSummaryWithoutTokenSummary(t *test
 	require.Equal(t, "group", logEntry.GroupID)
 	require.Equal(t, 2, logEntry.GroupChannelID)
 	require.Equal(t, 12.0, logEntry.Amount.UsedAmount)
+	require.Equal(t, "flex", logEntry.UsageContext.ServiceTier)
 
 	var gotChannelSummary model.GroupChannelSummary
 	require.NoError(t, db.Where(
@@ -1020,6 +1024,8 @@ func TestConsumeAdminGroupChannelRecordsLogAndSummaryWithoutTokenSummary(t *test
 	require.Equal(t, int64(1), gotChannelSummary.Data.RequestCount)
 	require.Equal(t, model.ZeroNullInt64(12), gotChannelSummary.Data.TotalTokens)
 	require.Equal(t, 12.0, gotChannelSummary.Data.UsedAmount)
+	require.Equal(t, int64(1), gotChannelSummary.Data.ServiceTierFlex.RequestCount)
+	require.Equal(t, 12.0, gotChannelSummary.Data.ServiceTierFlex.UsedAmount)
 
 	var tokenSummaryCount int64
 	require.NoError(t, db.Model(&model.GroupChannelTokenSummary{}).Count(&tokenSummaryCount).Error)

@@ -15,6 +15,10 @@ func ConvertChatCompletionsRequest(
 	meta *meta.Meta,
 	req *http.Request,
 ) (adaptor.ConvertResult, error) {
+	if flash := arkFlashModel(meta); flash != "" {
+		return openai.ConvertChatCompletionsRequest(meta, req, false, flash.patch(meta))
+	}
+
 	callbacks := []func(node *ast.Node) (bool, error){
 		func(node *ast.Node) (bool, error) {
 			reasoning, err := utils.ParseOpenAIReasoningFromNode(node)

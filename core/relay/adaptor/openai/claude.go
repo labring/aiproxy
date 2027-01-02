@@ -8,15 +8,41 @@ import (
 	"strings"
 
 	"github.com/bytedance/sonic"
+	"github.com/bytedance/sonic/ast"
 	"github.com/gin-gonic/gin"
 	"github.com/labring/aiproxy/core/common"
 	"github.com/labring/aiproxy/core/common/conv"
+	"github.com/labring/aiproxy/core/model"
 	"github.com/labring/aiproxy/core/relay/adaptor"
 	"github.com/labring/aiproxy/core/relay/meta"
 	relaymodel "github.com/labring/aiproxy/core/relay/model"
 	"github.com/labring/aiproxy/core/relay/render"
 	"github.com/labring/aiproxy/core/relay/utils"
 )
+
+// HasClaudeHourCache checks Messages blocks, including nested tool results, before
+// conversion drops cache_control. Tool arguments and schemas are opaque user data.
+func HasClaudeHourCache(node *ast.Node) bool {
+	if ttl, _ := node.Get("cache_control").Get("ttl").String(); strings.EqualFold(ttl, "1h") {
+		return true
+	}
+
+	for _, key := range []string{"system", "messages", "tools", "content"} {
+		child := node.Get(key)
+		if !child.Exists() || child.TypeSafe() != ast.V_ARRAY {
+			continue
+		}
+
+		blocks, _ := child.ArrayUseNode()
+		for i := range blocks {
+			if HasClaudeHourCache(&blocks[i]) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
 
 // ConvertClaudeRequest converts Claude API request format to OpenAI format
 func ConvertClaudeRequest(
@@ -130,7 +156,7 @@ func (opts ChatConversionOptions) convertClaudeRequestModel(
 	reasoning := utils.ParseClaudeReasoning(claudeRequest.Thinking, claudeRequest.OutputConfig)
 
 	var effort string
-	if cfg := claudeRequest.OutputConfig; cfg != nil && cfg.Effort != nil {
+	if cfg := claudeRequest.OutputConfig; cfg != nil && cfg.Effort != nil && !reasoning.Disabled {
 		effort = *cfg.Effort
 	}
 
@@ -577,6 +603,7 @@ func ClaudeStreamHandler(
 		messageID        = "msg_" + common.ShortUUID()
 		contentText      strings.Builder
 		thinkingText     strings.Builder
+		usageContext     model.UsageContext
 		usage            relaymodel.ChatUsage
 		stopReason       string
 		blocks           = &claudeStreamBlocks{c: c, index: -1}
@@ -621,6 +648,7 @@ func ClaudeStreamHandler(
 		}
 
 		openAIResponse := &chunk.ChatCompletionsStreamResponse
+		updateResponseTier(meta, &usageContext, openAIResponse.ServiceTier)
 
 		// Handle usage update
 		if openAIResponse.Usage != nil {
@@ -757,7 +785,10 @@ func ClaudeStreamHandler(
 		// end the stream with an error event in place of message_stop
 		_ = render.ClaudeEventObjectData(c, "error", streamErr)
 
-		return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
+		return adaptor.DoResponseResult{
+			Usage:        usage.ToModelUsage(),
+			UsageContext: usageContext,
+		}, nil
 	}
 
 	claudeUsage := usage.ToClaudeUsage()
@@ -780,7 +811,7 @@ func ClaudeStreamHandler(
 		Type: relaymodel.ClaudeStreamTypeMessageStop,
 	})
 
-	return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
+	return adaptor.DoResponseResult{Usage: usage.ToModelUsage(), UsageContext: usageContext}, nil
 }
 
 // streamUsage returns the usage of a stream. A stream that reports none is
@@ -958,7 +989,10 @@ func ClaudeHandler(
 	_, _ = c.Writer.Write(claudeResponseData)
 
 	// Bill from the upstream usage: prompt_tokens already includes cached tokens
-	return adaptor.DoResponseResult{Usage: usage.ToModelUsage()}, nil
+	var usageContext model.UsageContext
+	updateResponseTier(meta, &usageContext, openAIResponse.ServiceTier)
+
+	return adaptor.DoResponseResult{Usage: usage.ToModelUsage(), UsageContext: usageContext}, nil
 }
 
 // convertFinishReasonToClaude converts OpenAI finish reason to Claude stop reason

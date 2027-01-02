@@ -104,6 +104,9 @@ func ReasoningToReasoningContentPreHandler(_ *meta.Meta, node *ast.Node) (bool, 
 
 // ChatConversionOptions enables upstream features that are not OpenAI defaults.
 type ChatConversionOptions struct {
+	// MapEffort lets an upstream resolve raw levels (or a budget-derived level)
+	// before OpenAI normalization loses distinctions such as max vs xhigh.
+	MapEffort        func(string) string
 	PreserveEffort   bool // Use the upstream effort levels, including distinct max and xhigh.
 	PreserveThinking bool // keep assistant thinking separate from visible content
 }
@@ -114,7 +117,24 @@ func (opts ChatConversionOptions) applyReasoning(
 	reasoning relaymodel.NormalizedReasoning,
 	rawEffort string,
 ) {
-	if req == nil || !reasoning.Specified {
+	if req == nil {
+		return
+	}
+
+	if opts.MapEffort != nil {
+		if rawEffort == "" {
+			rawEffort = utils.ReasoningToOpenAIEffort(reasoning)
+		}
+
+		if effort := opts.MapEffort(rawEffort); effort != "" {
+			req.ReasoningEffort = &effort
+			req.Thinking = nil
+		}
+
+		return
+	}
+
+	if !reasoning.Specified {
 		return
 	}
 

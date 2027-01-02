@@ -267,6 +267,7 @@ type InputItem struct {
 
 // ResponseUsageDetails represents detailed token usage information
 type ResponseUsageDetails struct {
+	CacheWriteBreakdown
 	AudioTokens      int64 `json:"audio_tokens,omitempty"`
 	CachedTokens     int64 `json:"cached_tokens,omitempty"`
 	CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
@@ -454,7 +455,9 @@ func (u *ResponseUsage) ToModelUsage() model.Usage {
 		usage.AudioInputTokens = model.ZeroNullInt64(u.InputTokensDetails.AudioTokens)
 		usage.VideoInputTokens = model.ZeroNullInt64(u.InputTokensDetails.VideoTokens)
 		usage.CachedTokens = model.ZeroNullInt64(u.InputTokensDetails.CachedTokens)
-		usage.CacheCreationTokens = model.ZeroNullInt64(u.InputTokensDetails.CacheWriteTokens)
+		details := u.InputTokensDetails
+		usage.CacheCreationTokens = model.ZeroNullInt64(details.total(details.CacheWriteTokens))
+		usage.CacheCreationHourTokens = model.ZeroNullInt64(details.InputCacheWrite1hTokens)
 	}
 
 	if u.OutputTokensDetails != nil {
@@ -476,16 +479,17 @@ func (u *ResponseUsage) ToChatUsage() ChatUsage {
 
 	if u.InputTokensDetails != nil &&
 		(u.InputTokensDetails.CachedTokens > 0 ||
-			u.InputTokensDetails.CacheWriteTokens > 0 ||
+			u.InputTokensDetails.total(u.InputTokensDetails.CacheWriteTokens) > 0 ||
 			u.InputTokensDetails.AudioTokens > 0 ||
 			u.InputTokensDetails.ImageTokens > 0 ||
 			u.InputTokensDetails.VideoTokens > 0) {
 		usage.PromptTokensDetails = &PromptTokensDetails{
-			AudioTokens:      u.InputTokensDetails.AudioTokens,
-			CachedTokens:     u.InputTokensDetails.CachedTokens,
-			CacheWriteTokens: u.InputTokensDetails.CacheWriteTokens,
-			ImageTokens:      u.InputTokensDetails.ImageTokens,
-			VideoTokens:      u.InputTokensDetails.VideoTokens,
+			AudioTokens:         u.InputTokensDetails.AudioTokens,
+			CachedTokens:        u.InputTokensDetails.CachedTokens,
+			CacheWriteTokens:    u.InputTokensDetails.CacheWriteTokens,
+			CacheWriteBreakdown: u.InputTokensDetails.CacheWriteBreakdown,
+			ImageTokens:         u.InputTokensDetails.ImageTokens,
+			VideoTokens:         u.InputTokensDetails.VideoTokens,
 		}
 	}
 
@@ -505,25 +509,7 @@ func (u *ResponseUsage) ToChatUsage() ChatUsage {
 
 // ToClaudeUsage converts ResponseUsage to ClaudeUsage (Anthropic Claude format)
 func (u *ResponseUsage) ToClaudeUsage() ClaudeUsage {
-	usage := ClaudeUsage{
-		OutputTokens: u.OutputTokens,
-	}
-
-	if u.InputTokensDetails != nil && u.InputTokensDetails.CachedTokens > 0 {
-		usage.CacheReadInputTokens = u.InputTokensDetails.CachedTokens
-	}
-
-	if u.InputTokensDetails != nil && u.InputTokensDetails.CacheWriteTokens > 0 {
-		usage.CacheCreationInputTokens = u.InputTokensDetails.CacheWriteTokens
-	}
-
-	usage.InputTokens = uncachedInputTokens(
-		u.InputTokens,
-		usage.CacheReadInputTokens,
-		usage.CacheCreationInputTokens,
-	)
-
-	return usage
+	return u.ToChatUsage().ToClaudeUsage()
 }
 
 // ToGeminiUsage converts ResponseUsage to GeminiUsageMetadata (Google Gemini format).

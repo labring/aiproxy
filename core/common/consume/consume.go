@@ -293,8 +293,19 @@ func CalculateAmountDetailWithOptions(
 		inputTokens -= usage.CachedTokens
 	}
 
+	// The prompt includes all writes. Charge the hourly subset only once,
+	// falling back to the regular write rate for single-rate models.
+	writes := usage.CacheCreationTokens
+
+	var hourWrites model.ZeroNullInt64
+	if modelPrice.CacheCreationHourPrice > 0 {
+		hourWrites = max(0, min(writes, usage.CacheCreationHourTokens))
+		writes -= hourWrites
+		inputTokens -= hourWrites
+	}
+
 	if modelPrice.CacheCreationPrice > 0 {
-		inputTokens -= usage.CacheCreationTokens
+		inputTokens -= writes
 	}
 
 	outputTokens := usage.OutputTokens
@@ -336,9 +347,16 @@ func CalculateAmountDetailWithOptions(
 		Mul(decimal.NewFromFloat(float64(modelPrice.CachedPrice))).
 		Div(decimal.NewFromInt(modelPrice.GetCachedPriceUnit()))
 
-	cacheCreationAmount := decimal.NewFromInt(int64(usage.CacheCreationTokens)).
-		Mul(decimal.NewFromFloat(float64(modelPrice.CacheCreationPrice))).
-		Div(decimal.NewFromInt(modelPrice.GetCacheCreationPriceUnit()))
+	cacheCreationAmount := decimal.NewFromInt(int64(writes)).
+		Mul(decimal.NewFromFloat(float64(modelPrice.CacheCreationPrice)))
+	if hourWrites > 0 {
+		cacheCreationAmount = cacheCreationAmount.Add(decimal.NewFromInt(int64(hourWrites)).
+			Mul(decimal.NewFromFloat(float64(modelPrice.CacheCreationHourPrice))))
+	}
+
+	cacheCreationAmount = cacheCreationAmount.Div(
+		decimal.NewFromInt(modelPrice.GetCacheCreationPriceUnit()),
+	)
 
 	webSearchAmount := decimal.NewFromInt(int64(usage.WebSearchCount)).
 		Mul(decimal.NewFromFloat(float64(modelPrice.WebSearchPrice))).

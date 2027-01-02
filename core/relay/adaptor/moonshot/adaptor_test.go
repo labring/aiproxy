@@ -365,6 +365,46 @@ func TestKimi32FlashEffortAndLimit(t *testing.T) {
 	}
 }
 
+func TestKimi32EffortNormalization(t *testing.T) {
+	for _, tc := range []struct {
+		mode       mode.Mode
+		body, want string
+	}{
+		{mode.ChatCompletions, `{"model":"kimi-k3.2-flash","reasoning_effort":"minimal"}`, "low"},
+		{mode.ChatCompletions, `{"reasoning_effort":"High"}`, "high"},
+		{mode.ChatCompletions, `{"reasoning_effort":" medium "}`, "medium"},
+		{mode.ChatCompletions, `{"reasoning_effort":"MAX"}`, "max"},
+		{mode.Anthropic, `{"output_config":{"effort":"minimal"}}`, "low"},
+		{mode.Anthropic, `{"thinking":{"type":"enabled","budget_tokens":1024}}`, "low"},
+		{mode.Gemini, `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"MINIMAL"}}}`, "low"},
+		{mode.Gemini, `{"generationConfig":{"thinkingConfig":{"thinkingBudget":512}}}`, "low"},
+		{mode.Gemini, `{"generationConfig":{"thinkingConfig":{"thinkingBudget":1024}}}`, "low"},
+	} {
+		mt := &meta.Meta{Mode: tc.mode, ActualModel: kimi32Flash}
+		got := convertAndDecodePayload(t, &Adaptor{}, mt, newJSONRequest(t, "/", tc.body))
+		assert.Equal(t, tc.want, got["reasoning_effort"], tc.body)
+	}
+}
+
+func TestKimi32ChatLimits(t *testing.T) {
+	mt := &meta.Meta{Mode: mode.ChatCompletions, ActualModel: kimi32Flash}
+	for body, want := range map[string]int{
+		`{"max_tokens":1024,"max_completion_tokens":null}`: 1024,
+		`{"max_tokens":null}`:                              0,
+		`{"max_completion_tokens":null}`:                   0,
+		`{"max_tokens":1024,"max_completion_tokens":2048}`: 2048,
+	} {
+		got := convertAndDecodePayload(t, &Adaptor{}, mt, newJSONRequest(t, "/", body))
+		assert.NotContains(t, got, "max_tokens")
+
+		if want == 0 {
+			assert.NotContains(t, got, "max_completion_tokens", body)
+		} else {
+			assert.EqualValues(t, want, got["max_completion_tokens"], body)
+		}
+	}
+}
+
 func TestKimi32FlashDeploymentAlias(t *testing.T) {
 	for m, body := range map[mode.Mode]string{
 		mode.ChatCompletions: `{"n":2,"max_tokens":44,"max_completion_tokens":88,"thinking":{"type":"disabled"}}`,
@@ -498,16 +538,62 @@ func TestKimi32NamedToolChoice(t *testing.T) {
 	}
 }
 
-func TestKimi32CacheTTL(t *testing.T) {
-	for m, body := range map[mode.Mode]string{
-		mode.ChatCompletions: `{"prompt_cache_options":{"mode":"implicit","ttl":"1h"}}`,
-		mode.Anthropic:       `{"cache_control":{"type":"ephemeral","ttl":"1h"}}`,
+func TestKimi32DynamicToolChoice(t *testing.T) {
+	const (
+		target      = `{"type":"function","function":{"name":"lookup","strict":true}}`
+		other       = `{"type":"function","function":{"name":"other"}}`
+		user        = `{"role":"user","content":"hello"}`
+		choice      = `"tool_choice":{"type":"function","function":{"name":"lookup"}}`
+		wantDynamic = `"messages":[` + user + `,{"role":"system","tools":[` + target + `]}]`
+	)
+
+	mt := &meta.Meta{Mode: mode.ChatCompletions, ActualModel: kimi32Flash}
+	for _, tc := range []struct {
+		name, top, dynamic, want string
+	}{
+		{"dynamic only", "", other + "," + target, wantDynamic},
+		{"top-level target", `"tools":[` + target + `],`, other, `"tools":[` + target + `],"messages":[` + user + `]`},
+		{"dynamic target", `"tools":[` + other + `],`, target, wantDynamic},
 	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{` + tc.top + choice + `,"messages":[` + user +
+				`,{"role":"system","tools":[` + tc.dynamic + `]}]}`
+			got := convertAndDecodePayload(t, &Adaptor{}, mt, newJSONRequest(t, "/", body))
+			data, err := json.Marshal(got)
+			require.NoError(t, err)
+			assert.JSONEq(
+				t,
+				`{"model":"kimi-k3.2-flash","tool_choice":"required",`+tc.want+`}`,
+				string(data),
+			)
+		})
+	}
+}
+
+func TestKimi32CacheTTL(t *testing.T) {
+	const cache = `"cache_control":{"type":"ephemeral","ttl":"1h"}`
+
+	for _, tc := range []struct {
+		mode mode.Mode
+		body string
+	}{
+		{mode.ChatCompletions, `{"prompt_cache_options":{"mode":"implicit","ttl":"1h"}}`},
+		{mode.Anthropic, `{` + cache + `}`},
+		{mode.Anthropic, `{"system":[{"type":"text","text":"info",` + cache + `}]}`},
+		{mode.Anthropic, `{"tools":[{"name":"lookup",` + cache + `}]}`},
+		{mode.Anthropic, `{"messages":[{"role":"user","content":[{"type":"text","text":"hi",` + cache + `}]}]}`},
+		{mode.Anthropic, `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"ok",` + cache + `}]}]}`},
+		{mode.Anthropic, `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":[{"type":"text","text":"ok",` + cache + `}]}]}]}`},
+	} {
+		m, body := tc.mode, tc.body
 		mt := &meta.Meta{Mode: m, ActualModel: "deployment", OriginModel: kimi32Flash}
 		_, err := (&Adaptor{}).ConvertRequest(mt, nil, newJSONRequest(t, "/", body))
 
 		var requestErr interface{ StatusCode() int }
-		require.ErrorAs(t, err, &requestErr)
+		if !assert.ErrorAs(t, err, &requestErr, body) {
+			continue
+		}
+
 		assert.Equal(t, http.StatusBadRequest, requestErr.StatusCode())
 		assert.ErrorContains(t, err, "1h")
 
